@@ -2,7 +2,11 @@
 
 HyperDM is a planned Android browser and download manager with built-in ad and popup blocking, automatic video detection, and a persistent download queue.
 
-Open a page or share a link into HyperDM. When the app detects downloadable media, use the browser toolbar to choose the video and quality. If the page loads its video only after playback begins, tap **Play** and HyperDM updates the picker when the stream appears. The browser should stay on the selected page while it blocks unwanted tabs, redirects, and external-app prompts.
+Open a page or share a link into HyperDM. The browser automatically detects available videos and shows a **Download** button at the top with a count for the current page. Open it to see the main video first, its available qualities grouped together, and other detected videos below. If the site only loads a video after playback begins, tap **Play** and the list updates when the stream appears. Built-in protection keeps unwanted ads, tabs, redirects, and external-app prompts from interrupting the player where possible.
+
+## Why HyperDM?
+
+A screen recording of 1DM showed what can happen before a download even starts. Tapping the video page led to popup alerts, redirects, extra tabs, and prompts to launch other apps. One redirected page showed an unrelated short clip. The intended video appeared in 1DM's picker only after the embedded player finally started. HyperDM is designed to keep the original page in view, preserve the real player, and show the right video as soon as it becomes available. HyperDM's own interface is planned to be ad-free.
 
 ## Planned features
 
@@ -10,10 +14,29 @@ Open a page or share a link into HyperDM. When the app detects downloadable medi
 |---|---|
 | Browser | Tabs, bookmarks, history, private browsing, address and search bar, session restoration, and per-site controls |
 | Browser protection | Built-in ad and tracker filtering, silent blocking of unwanted popups and redirects, and controls that preserve legitimate embedded players |
-| Media picker | Direct media, HLS, and DASH detection, video previews where available, grouped qualities, audio and subtitles, and estimated download size |
+| Media picker | Automatic direct media, HLS, and DASH detection, a page-level video list, grouped qualities, previews where available, audio, subtitles, and estimated size |
 | Download manager | Pasted and shared links, persistent queue, background progress, pause and resume where supported, retries, file merging, and destination selection |
 
+Detection and ranking run by default without an AI account or API key. An optional model can improve ranking when several candidates look alike.
+
 HyperDM can surface media as soon as it becomes available even if a page still shows a cosmetic countdown. Host-enforced waits and access requirements still apply. Separate ad requests can be blocked, and ads already embedded in the video may appear in the saved file.
+
+## Roadmap and stack
+
+1. Build the browser, picker, and persistent queue around one working direct download.
+2. Prove silent popup and redirect blocking alongside embedded playback and HLS quality selection.
+3. Add reliable HLS and DASH transfers, media assembly, and restart recovery.
+4. Complete browser features and verify release builds on Android devices.
+
+Kotlin, Jetpack Compose, Room, and DataStore are the proposed foundation. GeckoView is the browser candidate. FFmpeg, aria2, and yt-dlp remain candidates to evaluate when their capabilities are needed. The first release is planned for Android 8.0 or later, with signed arm64 APKs through GitHub Releases.
+
+## Intended use
+
+HyperDM is intended for media you own, have permission to download, or are authorized to save by the source. Recorded streams are the first release's focus. DRM-protected media and live recording are outside its planned download support.
+
+## License
+
+[GPL-3.0-only](https://www.gnu.org/licenses/gpl-3.0.html) is the proposed project license, pending maintainer approval and a review of bundled dependencies. A license grant will be published in a root `LICENSE` file after that decision.
 
 ## Project status
 
