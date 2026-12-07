@@ -1,0 +1,24 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# Local configuration (machine-specific paths)
+local.properties
+
+# Android Studio / IntelliJ
+.idea/
+*.iml
+.cxx/
+
+# Codex tooling
+.codex/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local agent handoff and conversation files
+/.aichain.json
+/docs/HERMES-HANDOFF.md
+/conversation me and gemini .txt

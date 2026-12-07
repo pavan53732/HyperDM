@@ -1,0 +1,354 @@
+package com.hyperdm.downloads
+
+import com.hyperdm.downloads.transfer.FailureClass
+import com.hyperdm.downloads.transfer.RetryPolicy
+import com.hyperdm.downloads.transfer.RetryScheduler
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Owns transfer runners independently of the browser screen.
+ *
+ * State machine (Assignment 14):
+ * - **Download now** enqueues a job; **Save for later** creates a persisted HELD job through
+ *   [saveForLater] that never starts a transfer until [promoteHeld] is called.
+ * - Transient failures transition to RETRY_PENDING and retry with bounded backoff
+ *   ([RetryPolicy]); permanent failures and action-required outcomes stop retrying and surface
+ *   FAILED / ACTION_REQUIRED.
+ * - Recovery reconciles interrupted jobs after restart, completing a FINALIZING job when its
+ *   publication committed or re-attempting publication when the file is complete but no staged
+ *   URI exists.
+ */
+class DownloadQueue(
+    private val repo: DownloadJobRepository,
+    private val publisher: OutputPublisher,
+    private val transfer: DirectTransfer,
+    prefs: TransferPreferencesProvider,
+    private val tempDir: File,
+    private val scope: CoroutineScope,
+    private val retryPolicy: RetryPolicy = RetryPolicy(),
+) {
+    private val _activeCount = MutableStateFlow(0)
+    val activeCount: StateFlow<Int> = _activeCount.asStateFlow()
+
+    private val controls = Mutex()
+    private val slots = Semaphore(prefs.current().maxConcurrent.coerceAtLeast(1))
+    private val running = mutableMapOf<String, Job>()
+    private val retryScheduler = RetryScheduler(retryPolicy)
+
+    /** Retry attempts consumed during the current active attempt cycle (not persisted). */
+    private val attempts = mutableMapOf<String, Int>()
+    private var recovered = false
+
+    suspend fun recover() = controls.withLock { recoverLocked() }
+
+    /**
+     * Enqueues a job for the next eligible slot. HELD jobs are persisted but never started;
+     * use [promoteHeld] to start them explicitly.
+     */
+    suspend fun enqueue(job: DownloadJob) = controls.withLock {
+        recoverLocked()
+        if (repo.get(job.id) == null) {
+            if (job.state == DownloadState.HELD) repo.upsert(job)
+            else startLocked(job)
+        }
+    }
+
+    /**
+     * Public held-job entry point (Assignment 11's **Save for later** action). Persists the
+     * job in HELD state without starting any transfer. Returns the job id.
+     */
+    suspend fun saveForLater(job: DownloadJob): String = controls.withLock {
+        recoverLocked()
+        val held = job.transition(DownloadState.HELD).copy(
+            errorReason = null,
+            publishedUri = null,
+            tempPath = null,
+            downloadedBytes = 0L,
+        )
+        repo.upsert(held)
+        held.id
+    }
+
+    /**
+     * Starts a HELD job. When [sourceUsable] is false (expired source or lost request context),
+     * the job moves to ACTION_REQUIRED and nothing starts.
+     */
+    suspend fun promoteHeld(id: String, sourceUsable: Boolean = true): Boolean = controls.withLock {
+        recoverLocked()
+        val job = repo.get(id) ?: return@withLock false
+        if (job.state != DownloadState.HELD) return@withLock false
+        if (!sourceUsable) {
+            repo.upsert(
+                job.transition(DownloadState.ACTION_REQUIRED).copy(
+                    errorReason = "The source expired or its session was lost. Reopen the page.",
+                ),
+            )
+            return@withLock true
+        }
+        startLocked(job)
+        true
+    }
+
+    /** Moves an active (non-terminal) job to ACTION_REQUIRED, e.g. when the session is lost. */
+    suspend fun markActionRequired(id: String, reason: String): Boolean = controls.withLock {
+        val job = repo.get(id) ?: return@withLock false
+        if (job.state == DownloadState.COMPLETED || job.state == DownloadState.CANCELLED) {
+            return@withLock false
+        }
+        stopLocked(id)
+        val latest = repo.get(id) ?: return@withLock false
+        if (latest.state == DownloadState.COMPLETED || latest.state == DownloadState.CANCELLED) {
+            return@withLock false
+        }
+        repo.upsert(latest.transition(DownloadState.ACTION_REQUIRED).copy(errorReason = reason))
+        true
+    }
+
+    suspend fun pause(id: String) = controls.withLock {
+        val job = repo.get(id) ?: return@withLock
+        if (job.state !in pauseableStates) return@withLock
+        stopLocked(id)
+        val latest = repo.get(id) ?: return@withLock
+        if (latest.state in interruptedStates && latest.state != DownloadState.FINALIZING) {
+            repo.upsert(latest.transition(DownloadState.PAUSED).copy(downloadedBytes = partial(id).length()))
+        }
+    }
+
+    suspend fun cancel(id: String) = controls.withLock {
+        stopLocked(id)
+        val job = repo.get(id) ?: return@withLock
+        if (job.state != DownloadState.COMPLETED && job.state != DownloadState.FINALIZING) {
+            removePartial(id)
+            repo.remove(id)
+        }
+    }
+
+    suspend fun retry(id: String): Boolean = controls.withLock {
+        recoverLocked()
+        val job = repo.get(id) ?: return@withLock false
+        if (job.state !in restartableStates || running[id]?.isActive == true) return@withLock false
+        startLocked(job)
+        true
+    }
+
+    private suspend fun recoverLocked() {
+        if (recovered) return
+        for (job in repo.getAll()) {
+            if (job.state !in interruptedStates) continue
+            if (job.state == DownloadState.FINALIZING) {
+                val uri = job.publishedUri
+                when {
+                    uri != null -> {
+                        if (publisher.recover(uri)) {
+                            repo.upsert(job.transition(DownloadState.COMPLETED))
+                            removePartial(job.id)
+                        } else {
+                            repo.upsert(
+                                job.transition(DownloadState.FAILED).copy(
+                                    errorReason = "Publication was interrupted and could not be recovered. Retry to re-publish.",
+                                    publishedUri = null,
+                                ),
+                            )
+                        }
+                    }
+                    job.totalBytes > 0 && job.downloadedBytes >= job.totalBytes &&
+                        partial(job.id).length() >= job.totalBytes -> {
+                        // The transfer finished but final publication never reached staging:
+                        // complete it now rather than discarding the work.
+                        publishFinalizing(job, partial(job.id))
+                    }
+                    else -> {
+                        repo.upsert(
+                            job.transition(DownloadState.PAUSED).copy(
+                                downloadedBytes = partial(job.id).length(),
+                                publishedUri = null,
+                            ),
+                        )
+                    }
+                }
+            } else {
+                repo.upsert(
+                    job.transition(DownloadState.PAUSED).copy(
+                        downloadedBytes = partial(job.id).length(),
+                        publishedUri = null,
+                    ),
+                )
+            }
+        }
+        recovered = true
+    }
+
+    private suspend fun startLocked(job: DownloadJob) {
+        attempts.remove(job.id)
+        val queued = job.transition(DownloadState.QUEUED).copy(
+            downloadedBytes = partial(job.id).length(),
+            errorReason = null,
+        )
+        repo.upsert(queued)
+        val runner = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                slots.withPermit { execute(queued) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                val latest = repo.get(job.id) ?: return@launch
+                if (latest.state != DownloadState.FINALIZING) {
+                    repo.upsert(latest.transition(DownloadState.FAILED).copy(errorReason = "Transfer failed. Retry the download."))
+                }
+            } finally {
+                attempts.remove(job.id)
+            }
+        }
+        running[job.id] = runner
+        _activeCount.value = running.size
+        runner.invokeOnCompletion {
+            scope.launch {
+                controls.withLock {
+                    if (running[job.id] === runner) forgetLocked(job.id)
+                }
+            }
+        }
+        runner.start()
+    }
+
+    private suspend fun stopLocked(id: String) {
+        running[id]?.cancelAndJoin()
+        forgetLocked(id)
+    }
+
+    private fun forgetLocked(id: String) {
+        running.remove(id)
+        _activeCount.value = running.size
+    }
+
+    private suspend fun execute(job: DownloadJob) {
+        val file = partial(job.id)
+        var current = job.transition(DownloadState.RUNNING).copy(downloadedBytes = file.length())
+        repo.upsert(current)
+        while (true) {
+            var lastProgress = 0L
+            val result = transfer.run(current, file) { bytes, total ->
+                val now = System.nanoTime()
+                if (lastProgress == 0L || now - lastProgress >= 250_000_000L) {
+                    lastProgress = now
+                    current = current.copy(downloadedBytes = bytes, totalBytes = total, updatedAt = System.currentTimeMillis())
+                    repo.upsert(current)
+                }
+            }
+            when (result) {
+                is TransferResult.Completed -> {
+                    currentCoroutineContext().ensureActive()
+                    finalize(current, file, result.totalBytes)
+                    return
+                }
+                is TransferResult.ActionRequired -> {
+                    fail(current, file, DownloadState.ACTION_REQUIRED, result.reason)
+                    return
+                }
+                is TransferResult.Failed -> {
+                    val done = attempts[job.id] ?: 0
+                    if (result.retryable && retryScheduler.shouldRetry(done, FailureClass.TRANSIENT)) {
+                        attempts[job.id] = done + 1
+                        repo.upsert(current.transition(DownloadState.RETRY_PENDING).copy(errorReason = result.reason))
+                        val backoff = retryScheduler.delayMs(done + 1)
+                        val waitMs = result.retryAfterMs?.let { minOf(it, MAX_RETRY_AFTER_MS) } ?: backoff
+                        delay(waitMs)
+                        val latest = repo.get(job.id) ?: return
+                        if (latest.state != DownloadState.RETRY_PENDING) return // paused/cancelled meanwhile
+                        current = latest.transition(DownloadState.QUEUED).copy(
+                            errorReason = null,
+                            downloadedBytes = file.length(),
+                        )
+                        repo.upsert(current)
+                        current = current.transition(DownloadState.RUNNING)
+                        repo.upsert(current)
+                    } else {
+                        fail(current, file, DownloadState.FAILED, result.reason)
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun finalize(job: DownloadJob, file: File, size: Long) {
+        val finalizing = job.transition(DownloadState.FINALIZING).copy(downloadedBytes = size, totalBytes = size)
+        repo.upsert(finalizing)
+        publishFinalizing(finalizing, file)
+    }
+
+    private suspend fun publishFinalizing(finalizing: DownloadJob, file: File) = withContext(NonCancellable) {
+        var fin = finalizing
+        val uri = try {
+            publisher.publish(file, fin) { stagedUri ->
+                fin = fin.copy(publishedUri = stagedUri)
+                repo.upsert(fin)
+            }
+        } catch (_: Exception) {
+            repo.upsert(
+                fin.transition(DownloadState.FAILED).copy(
+                    errorReason = "Could not save the file. Check storage and retry.",
+                    publishedUri = null,
+                ),
+            )
+            return@withContext
+        }
+        repo.upsert(fin.transition(DownloadState.COMPLETED).copy(publishedUri = uri, tempPath = null))
+        removePartial(fin.id)
+    }
+
+    private suspend fun fail(job: DownloadJob, file: File, state: DownloadState, reason: String) {
+        repo.upsert(job.transition(state).copy(downloadedBytes = file.length(), errorReason = reason))
+    }
+
+    private fun DownloadJob.transition(state: DownloadState) = copy(state = state, updatedAt = System.currentTimeMillis())
+
+    private fun partial(id: String) = File(tempDir, "$id.part")
+
+    private fun removePartial(id: String) {
+        val file = partial(id)
+        file.delete()
+        DirectTransfer.validatorFile(file).delete()
+        File(file.path + ".segments").delete()
+    }
+
+    private companion object {
+        const val MAX_RETRY_AFTER_MS = 5 * 60 * 1000L
+
+        val interruptedStates = setOf(
+            DownloadState.QUEUED,
+            DownloadState.RUNNING,
+            DownloadState.RETRY_PENDING,
+            DownloadState.FINALIZING,
+        )
+        val pauseableStates = setOf(
+            DownloadState.QUEUED,
+            DownloadState.RUNNING,
+            DownloadState.RETRY_PENDING,
+        )
+        val restartableStates = setOf(
+            DownloadState.PAUSED,
+            DownloadState.HELD,
+            DownloadState.FAILED,
+            DownloadState.RETRY_PENDING,
+        )
+    }
+}

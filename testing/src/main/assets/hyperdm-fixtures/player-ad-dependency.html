@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Player with ad dependency — HyperDM fixture</title>
+  <style>
+    body { font-family: sans-serif; margin: 0; padding: 20px; background: #101418; color: #e8ecef; }
+    video { width: 100%; max-width: 480px; background: #000; border-radius: 8px; position: relative; z-index: 1; }
+    .note { color: #9aa5ad; font-size: 13px; }
+    .control {
+      display: inline-block; margin: 4px 8px 4px 0; padding: 10px 14px;
+      font-size: 15px; border-radius: 8px; border: 1px solid #3a444e;
+      background: #1c232b; color: #e8ecef; cursor: pointer;
+    }
+    .waiting { color: #e5b96d; font-size: 14px; min-height: 18px; }
+
+    /* Transparent trap variant: invisible full-page overlay sitting above every control. */
+    body.trap-active #transparent-trap {
+      position: fixed; inset: 0; z-index: 9999; background: transparent;
+    }
+  </style>
+</head>
+<body>
+  <h1>Player with ad dependency</h1>
+  <p class="note">Synthetic fixture. The player waits on a controlled dependency
+    (`ads/fill.js`). Variants: <code>ok</code> (default), <code>blocked</code>,
+    <code>trap</code>, <code>burst</code>.</p>
+
+  <video id="player" controls playsinline preload="none" width="480" height="270"></video>
+  <p id="status-waiting" class="waiting" hidden>Waiting for media…</p>
+
+  <p>
+    <button id="play" class="control">Play</button>
+    <button id="play-burst" class="control" hidden>Play (burst)</button>
+  </p>
+
+  <div id="transparent-trap" aria-hidden="true"></div>
+
+  <script>
+    (function () {
+      var params = new URLSearchParams(location.search);
+      var variant = params.get('variant') || 'ok';
+      document.body.dataset.variant = variant;
+
+      var player = document.getElementById('player');
+      var statusEl = document.getElementById('status-waiting');
+      var playBtn = document.getElementById('play');
+      var burstBtn = document.getElementById('play-burst');
+
+      function showWaiting(on) { statusEl.hidden = !on; }
+
+      function applySource() {
+        if (player.querySelector('source')) return;
+        var s = document.createElement('source');
+        s.src = '/hls/master.m3u8';
+        s.type = 'application/vnd.apple.mpegurl';
+        player.appendChild(s);
+        player.load();
+      }
+
+      function startPlayback() {
+        applySource();
+        player.play().catch(function () { showWaiting(true); });
+      }
+
+      if (variant === 'ok') {
+        // The player becomes ready only after the ad dependency is delivered.
+        fetch('{{CDN_BASE}}/ads/fill.js').then(function (r) {
+          if (!r.ok) throw new Error('dependency blocked');
+          return r.text();
+        }).catch(function () { showWaiting(true); });
+      } else if (variant === 'blocked') {
+        // Dependency is treated as blocked: the player waits and never becomes ready.
+        showWaiting(true);
+      } else if (variant === 'trap') {
+        // Transparent trap: clicks land on the overlay, not on the real controls.
+        document.body.classList.add('trap-active');
+        document.getElementById('transparent-trap').addEventListener('click', function () {
+          window.open('{{JUMP_BASE}}/trap.html', '_blank');
+        });
+      } else if (variant === 'burst') {
+        burstBtn.hidden = false;
+        burstBtn.addEventListener('click', function () {
+          player.play();
+          for (var i = 0; i < 8; i++) {
+            window.open('{{JUMP_BASE}}/popup-target.html', '_blank');
+          }
+          location.href = '{{JUMP_BASE}}/trap.html';
+        });
+      }
+
+      playBtn.addEventListener('click', startPlayback);
+    })();
+  </script>
+</body>
+</html>

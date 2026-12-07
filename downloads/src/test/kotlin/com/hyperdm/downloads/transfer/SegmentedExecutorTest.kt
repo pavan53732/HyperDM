@@ -1,0 +1,195 @@
+package com.hyperdm.downloads.transfer
+
+import com.google.common.truth.Truth.assertThat
+import com.hyperdm.downloads.DownloadJob
+import com.hyperdm.downloads.DownloadState
+import com.hyperdm.downloads.TransferResult
+import kotlinx.coroutines.test.runTest
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class FakeFetcher(
+    private val handler: (SegmentRequest, File) -> SegmentFetchOutcome,
+) : SegmentFetcher {
+    val calls = mutableListOf<SegmentRequest>()
+
+    override suspend fun fetch(request: SegmentRequest, target: File): SegmentFetchOutcome {
+        calls += request
+        return handler(request, target)
+    }
+
+    companion object {
+        fun success(bytes: ByteArray): (SegmentRequest, File) -> SegmentFetchOutcome =
+            { _, target -> target.writeBytes(bytes); SegmentFetchOutcome(true, bytesTransferred = bytes.size.toLong()) }
+
+        fun fail(cls: FailureClass): (SegmentRequest, File) -> SegmentFetchOutcome =
+            { _, _ -> SegmentFetchOutcome(false, cls) }
+    }
+}
+
+fun segJob(id: String = "segjob") = DownloadJob(
+    id = id,
+    url = "https://cdn.example/manifest.m3u8",
+    hostLabel = "cdn.example/…",
+    fileName = "movie.mp4",
+    state = DownloadState.QUEUED,
+    totalBytes = 0L,
+    downloadedBytes = 0L,
+    tempPath = null,
+    publishedUri = null,
+    destination = null,
+    errorReason = null,
+    createdAt = 1L,
+    updatedAt = 1L,
+)
+
+class SegmentedExecutorTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private fun plan(init: Boolean = true, segments: Int = 3) = SegmentedTransferPlan(
+        initSegment = if (init) InitSegmentRequest("https://cdn.example/init.mp4", byteRangeOffset = 0, byteRangeLength = 4) else null,
+        requests = (0 until segments).map { i -> SegmentRequest("https://cdn.example/seg$i.ts") },
+        estimatedBytes = 100L,
+    )
+
+    @Test
+    fun `init then segments append in order and checkpoint records completion`() = runTest {
+        val file = File(tmp.root, "out.part")
+        val fetcher = FakeFetcher { request, target ->
+            val bytes = if (request.uri.contains("init")) "INIT".toByteArray()
+            else request.uri.substringAfterLast('/').substringBefore('.').toByteArray()
+            target.writeBytes(bytes)
+            SegmentFetchOutcome(true, bytesTransferred = bytes.size.toLong())
+        }
+        val executor = SegmentedExecutor(fetcher, RetryPolicy(jitterFraction = 0.0))
+        val progress = mutableListOf<Pair<Long, Long>>()
+
+        val result = executor.execute(plan(), segJob(), file) { d, t -> progress += d to t }
+
+        assertThat(result).isInstanceOf(TransferResult.Completed::class.java)
+        assertThat(fetcher.calls.map { it.uri }).containsExactly(
+            "https://cdn.example/init.mp4",
+            "https://cdn.example/seg0.ts",
+            "https://cdn.example/seg1.ts",
+            "https://cdn.example/seg2.ts",
+        ).inOrder()
+        assertThat(file.readText()).isEqualTo("INITseg0seg1seg2")
+        val checkpoint = SegmentCheckpoint(file)
+        assertThat(checkpoint.hasInit()).isTrue()
+        assertThat(checkpoint.completedSegments()).containsExactly(0, 1, 2)
+        assertThat(progress.last().first).isEqualTo(file.length())
+    }
+
+    @Test
+    fun `resume skips completed segments`() = runTest {
+        val file = File(tmp.root, "out.part")
+        file.writeBytes("seg0".toByteArray())
+        val checkpoint = SegmentCheckpoint(file)
+        checkpoint.markInit()
+        checkpoint.markSegment(0)
+        val fetcher = FakeFetcher { request, target ->
+            val bytes = request.uri.substringAfterLast('/').substringBefore('.').toByteArray()
+            target.writeBytes(bytes)
+            SegmentFetchOutcome(true, bytesTransferred = bytes.size.toLong())
+        }
+
+        val result = SegmentedExecutor(fetcher, RetryPolicy(jitterFraction = 0.0)).execute(plan(), segJob(), file) { _, _ -> }
+
+        assertThat(result).isInstanceOf(TransferResult.Completed::class.java)
+        assertThat(fetcher.calls.map { it.uri }).containsExactly(
+            "https://cdn.example/seg1.ts",
+            "https://cdn.example/seg2.ts",
+        ).inOrder()
+        assertThat(file.readText()).isEqualTo("seg0seg1seg2")
+    }
+
+    @Test
+    fun `transient segment failures retry with bounded backoff`() = runTest {
+        val file = File(tmp.root, "out.part")
+        var seg0Attempts = 0
+        val fetcher = FakeFetcher { request, target ->
+            if (request.uri.endsWith("seg0.ts")) {
+                seg0Attempts++
+                if (seg0Attempts < 3) SegmentFetchOutcome(false, FailureClass.TRANSIENT)
+                else { target.writeBytes("seg0".toByteArray()); SegmentFetchOutcome(true, bytesTransferred = 4) }
+            } else {
+                target.writeBytes(request.uri.substringAfterLast('/').substringBefore('.').toByteArray())
+                SegmentFetchOutcome(true, bytesTransferred = 4)
+            }
+        }
+        val executor = SegmentedExecutor(
+            fetcher,
+            RetryPolicy(maxAttempts = 3, baseDelayMs = 100, jitterFraction = 0.0),
+        )
+
+        val result = executor.execute(plan(init = false), segJob(), file) { _, _ -> }
+
+        assertThat(result).isInstanceOf(TransferResult.Completed::class.java)
+        assertThat(seg0Attempts).isEqualTo(3)
+        assertThat(file.readText()).isEqualTo("seg0seg1seg2")
+    }
+
+    @Test
+    fun `transient exhaustion for a segment fails the transfer`() = runTest {
+        val file = File(tmp.root, "out.part")
+        val fetcher = FakeFetcher(FakeFetcher.fail(FailureClass.TRANSIENT))
+        val executor = SegmentedExecutor(
+            fetcher,
+            RetryPolicy(maxAttempts = 2, baseDelayMs = 10, jitterFraction = 0.0),
+        )
+
+        val result = executor.execute(plan(init = false), segJob(), file) { _, _ -> }
+
+        assertThat(result).isInstanceOf(TransferResult.Failed::class.java)
+        assertThat(fetcher.calls).hasSize(2)
+        assertThat(file.length()).isEqualTo(0L)
+    }
+
+    @Test
+    fun `action required on a segment aborts the transfer`() = runTest {
+        val file = File(tmp.root, "out.part")
+        val fetcher = FakeFetcher { request, target ->
+            if (request.uri.endsWith("seg1.ts")) {
+                SegmentFetchOutcome(false, FailureClass.ACTION_REQUIRED)
+            } else {
+                val bytes = if (request.uri.contains("init")) "INIT".toByteArray()
+                else request.uri.substringAfterLast('/').substringBefore('.').toByteArray()
+                target.writeBytes(bytes)
+                SegmentFetchOutcome(true, bytesTransferred = bytes.size.toLong())
+            }
+        }
+
+        val result = SegmentedExecutor(fetcher, RetryPolicy(jitterFraction = 0.0)).execute(plan(), segJob(), file) { _, _ -> }
+
+        assertThat(result).isInstanceOf(TransferResult.ActionRequired::class.java)
+        // Only completed segments are recorded; the partial file holds them.
+        val checkpoint = SegmentCheckpoint(file)
+        assertThat(checkpoint.hasInit()).isTrue()
+        assertThat(checkpoint.completedSegments()).containsExactly(0)
+        assertThat(file.readText()).isEqualTo("INITseg0")
+    }
+
+    @Test
+    fun `permanent segment failure does not retry`() = runTest {
+        val file = File(tmp.root, "out.part")
+        val fetcher = FakeFetcher(FakeFetcher.fail(FailureClass.PERMANENT))
+
+        val result = SegmentedExecutor(fetcher, RetryPolicy(maxAttempts = 5, jitterFraction = 0.0)).execute(plan(), segJob(), file) { _, _ -> }
+
+        assertThat(result).isInstanceOf(TransferResult.Failed::class.java)
+        assertThat(fetcher.calls).hasSize(1)
+    }
+
+    @Test
+    fun `unsupported plan type is rejected`() = runTest {
+        val file = File(tmp.root, "out.part")
+        val fetcher = FakeFetcher(FakeFetcher.success(ByteArray(0)))
+        val result = SegmentedExecutor(fetcher).execute(DirectFilePlan("https://x/f.mp4"), segJob(), file) { _, _ -> }
+        assertThat(result).isInstanceOf(TransferResult.Failed::class.java)
+        assertThat(fetcher.calls).isEmpty()
+    }
+}

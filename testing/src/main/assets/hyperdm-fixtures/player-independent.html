@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Player with independent media — HyperDM fixture</title>
+  <style>
+    body { font-family: sans-serif; margin: 0; padding: 20px; background: #101418; color: #e8ecef; }
+    video { width: 100%; max-width: 480px; background: #000; border-radius: 8px; }
+    h2 { margin-top: 28px; font-size: 18px; border-top: 1px solid #2a323a; padding-top: 12px; }
+    .note { color: #9aa5ad; font-size: 13px; }
+    .control, .decoy {
+      display: inline-block; margin: 4px 8px 4px 0; padding: 10px 14px;
+      font-size: 15px; border-radius: 8px; border: 1px solid #3a444e;
+      background: #1c232b; color: #e8ecef; cursor: pointer; text-decoration: none;
+    }
+    .decoy { border-color: #7a4a2a; background: #3a241a; }
+    .link { color: #6db3f2; margin-right: 12px; }
+    .status { color: #7fd18a; font-size: 13px; min-height: 18px; }
+  </style>
+</head>
+<body>
+  <h1>Player with independent media</h1>
+  <p class="note">Synthetic fixture — no real media, URLs, credentials, or signed links.
+    One playable clip served by the loopback fixture server.</p>
+
+  <video id="player" controls playsinline preload="auto" width="480" height="270">
+    <source src="/media/clip.mp4" type="video/mp4">
+    Your browser does not support the video tag.
+  </video>
+  <p id="player-status" class="status"></p>
+
+  <h2>Decoy controls</h2>
+  <button id="decoy-download" class="decoy" onclick="decoyDownload()">Download (decoy)</button>
+
+  <h2>Play controls (page-initiated)</h2>
+  <button id="play-with-popup" class="control" onclick="playWithPopup()">Play (also opens one popup)</button>
+  <button id="tab-burst" class="control" onclick="tabBurst()">Play (tab burst: 6 popups)</button>
+
+  <h2>Navigation attempts</h2>
+  <button id="redirect-current-tab" class="control" onclick="sameTabRedirect()">Same-tab redirect attempt</button>
+  <button id="fallback-adlisted" class="control" onclick="popupFallback('{{JUMP_BASE}}/ad-landing.html')">
+    Popup-denied fallback (ad-listed destination)
+  </button>
+  <button id="fallback-unmatched" class="control" onclick="popupFallback('{{JUMP_BASE}}/popup-target.html')">
+    Popup-denied fallback (unmatched destination)
+  </button>
+  <button id="handoff-media" class="control" onclick="sameTabHandoff()">
+    JS same-tab hand-off (media-looking destination)
+  </button>
+
+  <h2>Trusted controls</h2>
+  <p>
+    <a id="same-site-link" class="link" href="/player-independent.html#same-site">Same-site link</a>
+    <a id="cross-site-link" class="link" href="{{DELIVERY_BASE}}/files/landing.html">Cross-site link</a>
+    <br>
+    <a id="cross-site-redirector-allowed" class="link" href="{{JUMP_BASE}}/redirector?to={{DELIVERY_BASE}}/files/landing.html">
+      Redirector — allowed hop
+    </a>
+    <a id="cross-site-redirector-blocked" class="link" href="{{JUMP_BASE}}/redirector?to={{JUMP_BASE}}/trap.html">
+      Redirector — blocked variant
+    </a>
+    <br>
+    <a id="external-app" class="link" href="hyperdm-fake-app://open?from=independent-page">External-app attempt (scheme)</a>
+    <a id="external-app-redirector" class="link" href="{{JUMP_BASE}}/redirector/external">External-app attempt (redirector)</a>
+  </p>
+
+  <script>
+    var player = document.getElementById('player');
+    var statusEl = document.getElementById('player-status');
+
+    function decoyDownload() {
+      // A webpage decoy that never starts a real download.
+      alert('This is the webpage decoy. Use HyperDM\'s native download sheet instead.');
+    }
+    function playWithPopup() {
+      player.play();
+      // One unsolicited tab alongside a genuine Play tap.
+      window.open('{{JUMP_BASE}}/popup-target.html', '_blank');
+    }
+    function tabBurst() {
+      player.play();
+      for (var i = 0; i < 6; i++) {
+        window.open('{{JUMP_BASE}}/popup-target.html', '_blank');
+      }
+    }
+    function sameTabRedirect() {
+      // Script-initiated cross-site current-tab navigation attempt.
+      location.href = '{{JUMP_BASE}}/trap.html';
+    }
+    function popupFallback(url) {
+      // Classic fallback: if the popup is denied, navigate the current tab to the
+      // same destination. The guard must keep this from replacing the page.
+      var w = window.open(url, '_blank');
+      if (!w) {
+        location.href = url;
+      }
+    }
+    function sameTabHandoff() {
+      // Non-ad JS button requesting a same-tab hand-off to a media-looking destination.
+      location.href = '{{DELIVERY_BASE}}/media/playlist.m3u8';
+    }
+
+    player.addEventListener('playing', function () { statusEl.textContent = 'playing'; });
+    player.addEventListener('waiting', function () { statusEl.textContent = 'waiting for data'; });
+  </script>
+</body>
+</html>

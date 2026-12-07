@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Legitimate sign-in — HyperDM fixture</title>
+  <style>
+    body { font-family: sans-serif; margin: 0; padding: 20px; background: #101418; color: #e8ecef; }
+    iframe { width: 100%; max-width: 480px; height: 270px; border: 0; border-radius: 8px; background: #000; }
+    .note { color: #9aa5ad; font-size: 13px; }
+    .control {
+      display: inline-block; margin: 4px 8px 4px 0; padding: 10px 14px;
+      font-size: 15px; border-radius: 8px; border: 1px solid #3a444e;
+      background: #1c232b; color: #e8ecef; cursor: pointer; text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <h1>Legitimate sign-in</h1>
+  <p class="note">Synthetic fixture — a visible, user-activated sign-in control plus a
+    cross-origin embedded player. Sign-in uses a synthetic destination; no real account
+    is created or contacted.</p>
+
+  <iframe id="cross-origin-player" src="{{CDN_BASE}}/embed-player.html"
+          allow="autoplay; fullscreen" title="Cross-origin embedded player (fixture)"></iframe>
+
+  <h2>Sign-in</h2>
+  <p>
+    <button id="signin-button" class="control" onclick="startSignInNewTab()">Sign in (new tab)</button>
+    <a id="signin-link" class="control" href="{{PLAYER_BASE}}/signin/destination.html">Sign in (same-tab link)</a>
+  </p>
+
+  <script>
+    function startSignInNewTab() {
+      window.open('{{PLAYER_BASE}}/signin/destination.html', '_blank');
+    }
+  </script>
+</body>
+</html>

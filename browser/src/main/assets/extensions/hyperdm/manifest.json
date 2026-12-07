@@ -1,0 +1,20 @@
+{
+  "manifest_version": 2,
+  "name": "HyperDM Media Observer",
+  "version": "1.0",
+  "description": "Observes media and manifest responses and reports them to the native download sheet.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "media-observer@hyperdm.local"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "geckoViewAddons",
+    "webRequest",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  }
+}

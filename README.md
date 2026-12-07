@@ -13,9 +13,10 @@ A screen recording of 1DM showed what can happen before a download even starts. 
 | Area | Features |
 |---|---|
 | Browser | Tabs, bookmarks, history, private browsing, address and search bar, session restoration, and per-site controls |
-| Browser protection | Built-in ad and tracker filtering, silent blocking of unwanted popups and redirects, and controls that preserve legitimate embedded players |
-| Media picker | Automatic direct media, HLS, and DASH detection, a page-level video list, grouped qualities, previews where available, audio, subtitles, and estimated size |
-| Download manager | Pasted and shared links, persistent queue, background progress, pause and resume where supported, retries, file merging, and destination selection |
+| Browser protection | Built-in ad and tracker filtering, silent blocking of known ad popups and redirects, and controls that preserve legitimate embedded players |
+| Native download sheet | Automatic direct media, HLS, and DASH detection, a page-level video list, a quiet **Video ready** shortcut, grouped qualities, previews where available, audio, subtitles, and estimated size |
+| Direct media links | A **Links** section in the native download sheet with direct media and stream links grouped by video and quality, plus session requirements when known |
+| Download manager | Pasted and shared links, selected direct links from listing pages, **Download now** and **Save for later**, persistent jobs, background progress, pause and resume where supported, retries, file merging, and destination selection |
 
 Detection and ranking run by default without an AI account or API key. An optional model can improve ranking when several candidates look alike.
 
@@ -23,9 +24,11 @@ HyperDM can surface media as soon as it becomes available even if a page still s
 
 ## Roadmap and stack
 
-1. Build the browser, picker, and persistent queue around one working direct download.
-2. Prove silent popup and redirect blocking alongside embedded playback and HLS quality selection.
-3. Add reliable HLS and DASH transfers, media assembly, and restart recovery.
+1. Build the browser, native download sheet, and persistent queue around one working direct video download. Record an unguarded baseline on paired test pages covering unwanted popups and intentional sign-in.
+2. **Playback and ad protection.**
+   - **2A — Browser protection.** Prove silent blocking for unsolicited ad popups and redirects, preserve intentional navigation and embedded playback, and compare filter engines.
+   - **2B — Media discovery.** Surface media candidates before Play when the page exposes them, confirm eligible links, and show HLS qualities and **Video ready**.
+3. Add reliable HLS and DASH transfers, media assembly, expired-link and restart recovery, and native preview where supported.
 4. Complete browser features and verify release builds on Android devices.
 
 Kotlin, Jetpack Compose, Room, and DataStore are the proposed foundation. GeckoView is the browser candidate. FFmpeg, aria2, and yt-dlp remain candidates to evaluate when their capabilities are needed. The first release is planned for Android 8.0 or later, with signed arm64 APKs through GitHub Releases.

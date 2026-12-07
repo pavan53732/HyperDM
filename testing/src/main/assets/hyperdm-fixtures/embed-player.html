@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Cross-origin embedded player — HyperDM fixture</title>
+  <style>
+    body { font-family: sans-serif; margin: 0; padding: 12px; background: #000; color: #e8ecef; }
+    video { width: 100%; max-width: 480px; }
+    .note { color: #9aa5ad; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <video id="player" controls playsinline preload="auto" width="480" height="270">
+    <source src="/media/clip.mp4" type="video/mp4">
+    Your browser does not support the video tag.
+  </video>
+  <p class="note">Cross-origin embedded player (fixture) served from cdn.media.test.</p>
+</body>
+</html>

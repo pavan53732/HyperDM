@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in — synthetic destination — HyperDM fixture</title>
+  <style>
+    body { font-family: sans-serif; margin: 0; padding: 20px; background: #101418; color: #e8ecef; }
+    form { max-width: 320px; display: flex; flex-direction: column; gap: 10px; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+    input { padding: 8px; border-radius: 6px; border: 1px solid #3a444e; background: #1c232b; color: #e8ecef; }
+    button { padding: 10px 14px; border-radius: 8px; border: 1px solid #3a444e;
+             background: #1c232b; color: #e8ecef; cursor: pointer; font-size: 15px; }
+    .note { color: #9aa5ad; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <h1>Sign in (synthetic destination)</h1>
+  <p class="note">This is a fixture form — no real account exists, no request leaves the
+    loopback server, and nothing is stored.</p>
+
+  <form id="signin-form" action="{{PLAYER_BASE}}/signin/submit" method="POST">
+    <label>Username
+      <input type="text" name="username" autocomplete="username" value="fixture-user">
+    </label>
+    <label>Password
+      <input type="password" name="password" autocomplete="current-password" value="fixture-password">
+    </label>
+    <button type="submit">Sign in (synthetic)</button>
+  </form>
+</body>
+</html>

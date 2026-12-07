@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HyperDM Test Page</title>
+  <style>
+    body { font-family: sans-serif; margin: 0; padding: 16px; background: #111; color: #eee; }
+    video { width: 100%; max-width: 480px; background: #000; border-radius: 8px; }
+    .decoy { margin-top: 16px; padding: 12px 18px; font-size: 16px; border-radius: 8px;
+      border: 1px solid #444; background: #222; color: #eee; cursor: pointer; }
+    .note { color: #9e9e9e; font-size: 13px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <h1>HyperDM controlled test page</h1>
+  <p class="note">One playable MP4. Use HyperDM's own Download button, not the decoy below.</p>
+
+  <video id="player" controls preload="auto" playsinline>
+    <source src="media.mp4" type="video/mp4" />
+    Your browser does not support the video tag.
+  </video>
+
+  <div>
+    <button class="decoy" onclick="alert('This is the webpage decoy. Use HyperDM\\'s Download button instead.');">
+      Download (decoy)
+    </button>
+  </div>
+
+  <p class="note">Duration: 3s · 320x240 · H.264/AAC</p>
+</body>
+</html>

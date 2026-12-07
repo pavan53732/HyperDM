@@ -1,0 +1,100 @@
+package com.hyperdm.storage.media
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+
+/**
+ * Storage Access Framework destination: a document tree the user selected with
+ * `ACTION_OPEN_DOCUMENT_TREE`.
+ *
+ * Usage: after the picker returns the tree, call [persistPermission] so the grant
+ * survives restarts, and verify with [hasPermission] before publishing. The user can
+ * revoke the grant at any time; [hasPermission] then returns false and the app must
+ * prompt for a new destination (see the architecture's "Storage destinations and
+ * permissions" acceptance test).
+ *
+ * Publication creates a document with [DocumentsContract.createDocument], writes the
+ * bytes, and closes the stream. A provider may expose the document to other apps while
+ * the copy is in progress, so the job is only complete after the stream closes
+ * successfully; on failure the partially written document is deleted when the provider
+ * permits it.
+ *
+ * See https://developer.android.com/training/data-storage/shared/documents-files
+ */
+class SafTreeDestination(
+    private val context: Context,
+    private val treeUri: Uri,
+) : StorageDestination {
+
+    override val key: String
+        get() = "saf:" + treeUri
+
+    companion object {
+        /** Flags to request and persist when the picker returns the tree. */
+        const val GRANT_FLAGS: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+    }
+
+    /** Persists the tree grant so it survives process and device restarts. */
+    fun persistPermission() {
+        context.contentResolver.takePersistableUriPermission(treeUri, GRANT_FLAGS)
+    }
+
+    /** True when the tree grant is still present with read+write access. */
+    fun hasPermission(): Boolean =
+        context.contentResolver.persistedUriPermissions.any {
+            it.uri == treeUri && it.isReadPermission && it.isWritePermission
+        }
+
+    override suspend fun publish(
+        source: File,
+        request: PublicationRequest,
+        stage: suspend (String) -> Unit,
+    ): String = withContext(Dispatchers.IO) {
+        if (!hasPermission()) {
+            throw IOException("Storage access was revoked; choose a new destination")
+        }
+        val displayName = FilenameSanitizer.sanitize(request.fileName)
+        val mimeType = request.mimeType ?: MimeTypes.inferForName(displayName, null)
+        val document = DocumentsContract.createDocument(context.contentResolver, treeUri, mimeType, displayName)
+            ?: throw IOException("Could not create a document in the selected folder")
+        try {
+            stage(document.toString())
+            copyBytes(source, document)
+            if (request.expectedBytes >= 0 && source.length() != request.expectedBytes) {
+                throw IOException("Source changed while publishing")
+            }
+        } catch (e: Throwable) {
+            runCatching { DocumentsContract.deleteDocument(context.contentResolver, document) }
+            if (e is CancellationException) throw e
+            throw e
+        }
+        document.toString()
+    }
+
+    override suspend fun recover(uri: String): Boolean = withContext(Dispatchers.IO) {
+        val document = Uri.parse(uri)
+        runCatching {
+            context.contentResolver.openFileDescriptor(document, "r")?.use { it.statSize >= 0 } ?: false
+        }.getOrDefault(false)
+    }
+
+    private suspend fun copyBytes(source: File, document: Uri) {
+        val coroutineContext = currentCoroutineContext()
+        this.context.contentResolver.openOutputStream(document)?.use { output ->
+            source.inputStream().use { input ->
+                ByteStreamCopy.copy(input, output, onCheckpoint = { coroutineContext.ensureActive() })
+            }
+        } ?: throw IOException("Could not open the document for writing")
+    }
+}

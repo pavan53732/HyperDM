@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">HyperDM</string>
+    <string name="navigation_drawer_open">Open navigation drawer</string>
+    <string name="navigation_drawer_close">Close navigation drawer</string>
+    <string name="home">Home</string>
+    <string name="browser">Browser</string>
+    <string name="downloads">Downloads</string>
+    <string name="settings">Settings</string>
+    <string name="welcome_to_hyperdm">Welcome to HyperDM</string>
+    <string name="download_manager">Download Manager</string>
+    <string name="media_browser">Media Browser</string>
+</resources>
