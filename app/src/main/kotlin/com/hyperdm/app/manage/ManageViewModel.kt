@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import com.hyperdm.browser.manage.Bookmark
 import com.hyperdm.browser.manage.ConfirmedBatch
 import com.hyperdm.browser.manage.HistoryEntry
+import com.hyperdm.browser.manage.ImportedBookmark
 import com.hyperdm.browser.manage.ImportedLink
 import com.hyperdm.browser.manage.SiteControlState
 import com.hyperdm.browser.protection.SiteKey
@@ -40,8 +41,14 @@ class ManageViewModel(
     private val _lastExport = MutableStateFlow<String?>(null)
     val lastExport: StateFlow<String?> = _lastExport.asStateFlow()
 
+    private val _importedBookmarks = MutableStateFlow<List<ImportedBookmark>>(emptyList())
+    val importedBookmarks: StateFlow<List<ImportedBookmark>> = _importedBookmarks.asStateFlow()
+
     private val _selectedCount = MutableStateFlow(0)
     val selectedCount: StateFlow<Int> = _selectedCount.asStateFlow()
+
+    private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
+    val selectedIds: StateFlow<Set<String>> = _selectedIds.asStateFlow()
 
     private val _batchConfirmed = MutableStateFlow<ConfirmedBatch?>(null)
     val batchConfirmed: StateFlow<ConfirmedBatch?> = _batchConfirmed.asStateFlow()
@@ -59,6 +66,7 @@ class ManageViewModel(
         _privateActive.value = coordinator.privateSessionActive
         _siteControls.value = coordinator.siteControls().snapshotAll()
         _selectedCount.value = coordinator.batchSelection().count
+        _selectedIds.value = coordinator.batchSelection().selectedIds
     }
 
     fun onQueryChange(value: String) {
@@ -114,6 +122,10 @@ class ManageViewModel(
 
     fun exportBookmarks() {
         _lastExport.value = coordinator.exportBookmarks()
+    }
+
+    fun importBookmarks(text: String) {
+        _importedBookmarks.value = coordinator.importBookmarks(text)
     }
 
     // --------------------------------------------------------------- private download gate

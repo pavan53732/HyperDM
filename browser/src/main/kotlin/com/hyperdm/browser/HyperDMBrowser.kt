@@ -1,6 +1,7 @@
 package com.hyperdm.browser
 
 import android.util.Log
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import org.json.JSONObject
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -26,6 +27,8 @@ class HyperDMBrowser(
     )
     val observations: SharedFlow<com.hyperdm.core.media.MediaObservation> = _observations.asSharedFlow()
 
+    private val tabIdsBySession = SessionTabIdMap<GeckoSession>()
+
     private val observerReady = CompletableDeferred<Unit>()
     private var installationStarted = false
 
@@ -47,7 +50,10 @@ class HyperDMBrowser(
                         message: Any,
                         sender: WebExtension.MessageSender,
                     ): org.mozilla.geckoview.GeckoResult<Any>? {
-                        (message as? JSONObject)?.let(::toObservation)?.let(_observations::tryEmit)
+                        val tabId = tabIdsBySession.tabIdFor(sender.session)
+                        (message as? JSONObject)
+                            ?.let { toObservation(it, tabId) }
+                            ?.let(_observations::tryEmit)
                         return null
                     }
                 }, NATIVE_APP_ID)
@@ -64,12 +70,39 @@ class HyperDMBrowser(
         observerReady.await()
     }
 
-    fun createSession(id: String): GeckoBrowserSession {
-        val session = GeckoSession()
-        return GeckoBrowserSession(id, session).also { session.open(runtime) }
+    /**
+     * Re-points media attribution for a pooled renderer to the tab currently leasing it
+     * (or clears it). Pooled sessions outlive any one tab, so the mapping is per lease.
+     */
+    fun attributeSession(session: GeckoBrowserSession, tabId: String?) {
+        if (tabId == null) {
+            tabIdsBySession.unregister(session.geckoSessionRef)
+        } else {
+            tabIdsBySession.register(session.geckoSessionRef, tabId)
+        }
     }
 
-    private fun toObservation(message: JSONObject): com.hyperdm.core.media.MediaObservation? {
+    fun createSession(id: String): GeckoBrowserSession {
+        val session = GeckoSession()
+        tabIdsBySession.register(session, id)
+        val browserSession = GeckoBrowserSession(
+            id = id,
+            geckoSession = session,
+            onClosed = { tabIdsBySession.unregister(session) },
+        )
+        try {
+            session.open(runtime)
+        } catch (throwable: Throwable) {
+            tabIdsBySession.unregister(session)
+            throw throwable
+        }
+        return browserSession
+    }
+
+    private fun toObservation(
+        message: JSONObject,
+        tabId: String?,
+    ): com.hyperdm.core.media.MediaObservation? {
         if (message.opt("kind") != "media") return null
         val url = message.opt("url") as? String ?: return null
         if (android.net.Uri.parse(url).scheme !in listOf("http", "https")) return null
@@ -77,7 +110,7 @@ class HyperDMBrowser(
             url = url,
             contentType = message.opt("contentType") as? String,
             statusCode = (message.opt("statusCode") as? Number)?.toInt() ?: return null,
-            tabId = message.opt("tabId") as? String,
+            tabId = tabId,
             documentId = message.opt("documentId") as? String,
             contentLength = (message.opt("contentLength") as? Number)?.toLong(),
             contentDisposition = message.opt("contentDisposition") as? String,
@@ -90,4 +123,26 @@ class HyperDMBrowser(
         private const val NATIVE_APP_ID = "hyperdm"
         private const val EXTENSION_ID = "media-observer@hyperdm.local"
     }
+}
+
+/**
+ * Maps an engine session to the HyperDM tab id that owns it.
+ *
+ * The key is generic so the mapping stays testable on the JVM; production uses
+ * [GeckoSession] identities. A missing or null session maps to null rather than to any
+ * engine-internal tab number.
+ */
+internal class SessionTabIdMap<K : Any> {
+
+    private val bySession = ConcurrentHashMap<K, String>()
+
+    fun register(session: K, tabId: String) {
+        bySession[session] = tabId
+    }
+
+    fun unregister(session: K) {
+        bySession.remove(session)
+    }
+
+    fun tabIdFor(session: K?): String? = session?.let(bySession::get)
 }

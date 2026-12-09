@@ -39,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,6 +91,7 @@ fun BrowserScreen(viewModel: BrowserViewModel, onOpenTabs: () -> Unit) {
         if (input.isNotBlank()) viewModel.openUrl(normalize(input))
         address = ""
     }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
 
     LaunchedEffect(Unit) {
         if (com.hyperdm.app.BuildConfig.DEBUG) {
@@ -118,9 +120,13 @@ fun BrowserScreen(viewModel: BrowserViewModel, onOpenTabs: () -> Unit) {
     Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             BrowserToolbar(
-                address = address.ifBlank { selected?.url ?: "" },
+                address = address,
+                currentUrl = selected?.url ?: "",
                 onAddressChange = { address = it },
-                onSubmit = ::submitAddress,
+                onSubmit = {
+                    submitAddress()
+                    focusManager.clearFocus()
+                },
                 tabCount = tabs.size,
                 onBack = { viewModel.goBack() },
                 onForward = { viewModel.goForward() },
@@ -247,6 +253,7 @@ fun BrowserScreen(viewModel: BrowserViewModel, onOpenTabs: () -> Unit) {
 @Composable
 private fun BrowserToolbar(
     address: String,
+    currentUrl: String,
     onAddressChange: (String) -> Unit,
     onSubmit: () -> Unit,
     tabCount: Int,
@@ -275,12 +282,18 @@ private fun BrowserToolbar(
             IconButton(onClick = onReload, enabled = reloadEnabled, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Reload")
             }
+            var focused by remember { mutableStateOf(false) }
             OutlinedTextField(
-                value = address,
+                // While editing, the field holds only what the user typed; the current URL
+                // reappears as a placeholder instead of being edited in place.
+                value = address.ifEmpty { if (focused) "" else currentUrl },
                 onValueChange = onAddressChange,
                 singleLine = true,
-                modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-                placeholder = { Text("Search or enter address", maxLines = 1) },
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 4.dp)
+                    .onFocusChanged { focused = it.isFocused },
+                placeholder = { Text(currentUrl.ifBlank { "Search or enter address" }, maxLines = 1) },
                 textStyle = MaterialTheme.typography.bodyMedium,
                 shape = MaterialTheme.shapes.extraLarge,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),

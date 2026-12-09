@@ -37,7 +37,7 @@ import com.hyperdm.downloads.sheet.DownloadSheetState
 import com.hyperdm.downloads.sheet.QualityOption
 import com.hyperdm.downloads.sheet.VideoGroup
 import com.hyperdm.media.MediaCandidate
-import com.hyperdm.media.MediaCatalog
+import com.hyperdm.media.MediaCatalogRegistry
 import com.hyperdm.media.ranking.CandidateSnapshot
 import com.hyperdm.media.ranking.LiveRankingConfig
 import com.hyperdm.media.ranking.LiveRankingCoordinator
@@ -47,6 +47,7 @@ import com.hyperdm.media.ranking.RankingClient
 import com.hyperdm.media.ranking.RankingTarget
 import com.hyperdm.media.ranking.RankingTransportFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -69,7 +70,7 @@ import javax.inject.Inject
 class BrowserViewModel @Inject constructor(
     application: Application,
     private val browser: com.hyperdm.browser.HyperDMBrowser,
-    private val catalog: MediaCatalog,
+    private val catalogs: MediaCatalogRegistry,
     private val queue: DownloadQueue,
     private val aiPrefs: AiRankingPreferencesProvider,
     private val destinationStore: DownloadDestinationStore,
@@ -127,6 +128,7 @@ class BrowserViewModel @Inject constructor(
 
     private val sheetModel = DownloadSheetModel()
     private val videoReadyGate = VideoReadyGate()
+    private var rankingJob: Job? = null
 
     private val _sheetState = MutableStateFlow(DownloadSheetState.EMPTY)
     val sheetState: StateFlow<DownloadSheetState> = _sheetState.asStateFlow()
@@ -181,46 +183,28 @@ class BrowserViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            // Switching tabs is a document boundary for media attribution.
-            tabManager.selected
-                .map { it?.tabId }
-                .distinctUntilChanged()
-                .collect { catalog.reset() }
-        }
-        viewModelScope.launch {
+            // Every tab keeps its own catalog: switching tabs never discards media.
             browser.observations.collect { observation ->
-                catalog.observe(observation)
+                // Background-script messages can arrive without a sender session; attribute
+                // those to the tab the user is looking at rather than dropping the media.
+                val selectedId = tabManager.selected.value?.tabId
+                val tabId = observation.tabId ?: selectedId ?: return@collect
+                catalogs.observe(observation.copy(tabId = tabId))
+                if (tabId == selectedId) refreshSheet()
             }
         }
         viewModelScope.launch {
-            catalog.candidates
-                .map { list -> sheetModel.build(list.map { it.toSheetCandidate() }) }
-                .collect { built ->
-                    // Keep selections for videos that still exist; drop stale ones.
-                    val kept = _sheetState.value.selectedQualities.filterKeys { id ->
-                        built.videos.any { it.id == id }
-                    }
-                    _sheetState.value = built.copy(selectedQualities = kept)
-
-                    val documentId = built.videos.firstOrNull()?.documentId
-                    if (videoReadyGate.evaluate(documentId, built.confirmedVideoCount)) {
-                        _videoReady.value = true
-                    }
-                }
+            tabManager.selected
+                .map { it?.tabId }
+                .distinctUntilChanged()
+                .collect { refreshSheet() }
         }
         viewModelScope.launch {
-            // Optional model ranking. Sorting by ID first means a reorder applied by the model
-            // does not retrigger ranking (no feedback loop); collectLatest drops a request whose
-            // candidate set changed while it was in flight.
-            catalog.candidates
-                .map { list -> list.sortedBy { it.id } }
+            // Bounded catalogs: drop media of tabs that no longer exist.
+            tabManager.entries
+                .map { list -> list.map { it.tabId }.toSet() }
                 .distinctUntilChanged()
-                .collectLatest { candidates ->
-                    // collectLatest restarts this block on every new candidate set, so the
-                    // delay is a quiet period and an in-flight request is cancelled.
-                    delay(RANKING_DEBOUNCE_MS)
-                    rankWithAi(candidates)
-                }
+                .collect { ids -> catalogs.prune(ids) }
         }
     }
 
@@ -228,7 +212,10 @@ class BrowserViewModel @Inject constructor(
 
     /** Opens a new tab for [url] (the address bar never replaces what the user is reading). */
     fun openUrl(url: String) {
-        viewModelScope.launch { tabManager.openTab(url) }
+        viewModelScope.launch {
+            // A URL entered by the user is what they want to see: switch to the new tab.
+            tabManager.openTab(url)?.let { tabManager.select(it) }
+        }
     }
 
     /** Opens [count] copies of [url] in one burst (used by the debug stress harness). */
@@ -385,6 +372,43 @@ class BrowserViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Rebuilds the sheet from the selected tab's own catalog. Tab switches therefore keep
+     * each tab's media, and one tab's document change never clears another tab's list.
+     */
+    private fun refreshSheet() {
+        val list = tabManager.selected.value?.tabId
+            ?.let { catalogs.active(it)?.candidates?.value }
+            ?: emptyList()
+        val built = sheetModel.build(list.map { it.toSheetCandidate() })
+        // Keep selections for videos that still exist; drop stale ones.
+        val kept = _sheetState.value.selectedQualities.filterKeys { id ->
+            built.videos.any { it.id == id }
+        }
+        _sheetState.value = built.copy(selectedQualities = kept)
+
+        val documentId = built.videos.firstOrNull()?.documentId
+        if (videoReadyGate.evaluate(documentId, built.confirmedVideoCount)) {
+            _videoReady.value = true
+        }
+        scheduleRanking()
+    }
+
+    /**
+     * Debounced optional ranking of the selected tab's catalog. Every refresh restarts the
+     * quiet period, so a burst of observations produces at most one model request, and a
+     * request for an older candidate set is cancelled.
+     */
+    private fun scheduleRanking() {
+        rankingJob?.cancel()
+        rankingJob = viewModelScope.launch {
+            delay(RANKING_DEBOUNCE_MS)
+            val tabId = tabManager.selected.value?.tabId ?: return@launch
+            val catalog = catalogs.active(tabId) ?: return@launch
+            rankWithAi(catalog.candidates.value)
+        }
+    }
+
     // ------------------------------------------------------------------------------ ranking
 
     /**
@@ -411,6 +435,7 @@ class BrowserViewModel @Inject constructor(
             return
         }
         val tabId = selectedTab.value?.tabId
+        val catalog = tabId?.let { catalogs.active(it) } ?: return
         val documentId = selectedEngine.value?.session?.state?.value?.documentId
         // The credential is captured here for this attempt only; LiveRankingConfig never holds it.
         val credential = saved.credential
@@ -428,7 +453,10 @@ class BrowserViewModel @Inject constructor(
             },
         )
         when (val outcome = result.outcome) {
-            is LiveRankingOutcome.ModelApplied -> catalog.rankWithModel(outcome.order)
+            is LiveRankingOutcome.ModelApplied -> {
+                catalog.rankWithModel(outcome.order)
+                refreshSheet()
+            }
             is LiveRankingOutcome.LocalFallback -> Unit
         }
         _aiRankingStatus.value = result.status

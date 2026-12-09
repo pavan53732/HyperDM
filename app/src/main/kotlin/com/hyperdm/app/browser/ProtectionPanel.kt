@@ -4,7 +4,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
@@ -18,6 +22,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hyperdm.browser.protection.ApprovalTimeoutPolicy
@@ -130,9 +137,16 @@ private fun hostOnly(raw: String): String {
 
 // ----------------------------------------------------------------------- composables
 
+/** Longest the recent-block list may grow before it scrolls instead of the panel. */
+private val EventListMaxHeight = 320.dp
+
 /**
  * Protection panel card: level, counts, the active relaxation row with Undo, the
  * recent block list, and Relax/Standard actions.
+ *
+ * The card fills the available width with a small horizontal margin. The event list
+ * is bounded and scrolls, so a long block history cannot push the actions off-screen
+ * on a 360 dp phone.
  */
 @Composable
 fun ProtectionPanel(
@@ -143,7 +157,7 @@ fun ProtectionPanel(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.padding(horizontal = 8.dp).fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         tonalElevation = 3.dp,
     ) {
@@ -157,7 +171,7 @@ fun ProtectionPanel(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = onClose) {
+                IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "Close protection panel")
                 }
             }
@@ -166,6 +180,8 @@ fun ProtectionPanel(
                 text = "${model.blockedCount} blocked · ${model.pendingCount} awaiting approval",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
             model.relaxation?.let { relaxation ->
                 Surface(
@@ -174,21 +190,33 @@ fun ProtectionPanel(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(
                                 text = "Relaxed for ${relaxation.siteLabel}",
                                 style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = relaxation.remainingLabel,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        TextButton(onClick = onUndo, enabled = relaxation.canUndo) {
+                        TextButton(
+                            onClick = onUndo,
+                            enabled = relaxation.canUndo,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = "Undo relaxation for ${relaxation.siteLabel}"
+                                },
+                        ) {
                             Text("Undo")
                         }
                     }
@@ -203,26 +231,47 @@ fun ProtectionPanel(
                 )
             } else {
                 Text("Recently blocked", style = MaterialTheme.typography.labelMedium)
-                model.events.forEach { event ->
-                    Text(
-                        text = event,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = EventListMaxHeight)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    model.events.forEach { event ->
+                        Text(
+                            text = event,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 val relaxation = model.relaxation
                 if (relaxation == null) {
-                    Button(onClick = onRelax, modifier = Modifier.weight(1f)) {
+                    Button(
+                        onClick = onRelax,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .semantics { stateDescription = "Protection is currently standard" },
+                    ) {
                         Text("Relax")
                     }
                 } else {
                     Button(
                         onClick = onUndo,
                         enabled = relaxation.canUndo,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .semantics { stateDescription = "Protection is currently relaxed" },
                     ) {
                         Text("Standard")
                     }
@@ -235,6 +284,9 @@ fun ProtectionPanel(
 /**
  * Compact "protection relaxed" bar shown while temporary relaxation is active.
  * Renders nothing when the model has no relaxation.
+ *
+ * The site label and countdown share the remaining width with ellipsis, leaving a
+ * 48 dp Undo target, so the bar stays on one line at 360 dp.
  */
 @Composable
 fun ProtectionRelaxedBar(
@@ -249,20 +301,34 @@ fun ProtectionRelaxedBar(
         shape = MaterialTheme.shapes.medium,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "Protection relaxed for ${relaxation.siteLabel}",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = relaxation.remainingLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onTertiaryContainer,
-            )
-            TextButton(onClick = onUndo, enabled = relaxation.canUndo) {
+            Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                Text(
+                    text = "Protection relaxed for ${relaxation.siteLabel}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = relaxation.remainingLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TextButton(
+                onClick = onUndo,
+                enabled = relaxation.canUndo,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics {
+                        contentDescription = "Undo relaxation for ${relaxation.siteLabel}"
+                    },
+            ) {
                 Text("Undo")
             }
         }

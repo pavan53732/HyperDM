@@ -14,13 +14,14 @@ class MediaCatalogTest {
         contentType: String? = "video/mp4",
         documentId: String? = "doc-a",
         statusCode: Int = 200,
+        contentLength: Long? = null,
     ) = MediaObservation(
         url = url,
         contentType = contentType,
         statusCode = statusCode,
         tabId = "tab-1",
         documentId = documentId,
-        contentLength = null,
+        contentLength = contentLength,
         contentDisposition = null,
         resourceType = "media",
     )
@@ -80,6 +81,118 @@ class MediaCatalogTest {
         val candidate = catalog.candidates.value.single()
         assertEquals("doc-b", candidate.documentId)
         assertEquals("https://media.example/b.mp4", candidate.url)
+    }
+
+    @Test
+    fun newDocumentInTheSameTabReplacesTheOldCandidates() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(documentId = "doc-a", url = "https://media.example/a.mp4"))
+
+        // No reset(): the observation itself is the document boundary.
+        catalog.observe(observation(documentId = "doc-b", url = "https://media.example/b.mp4"))
+
+        val candidate = catalog.candidates.value.single()
+        assertEquals("doc-b", candidate.documentId)
+        assertEquals("https://media.example/b.mp4", candidate.url)
+        assertEquals(1, catalog.confirmedCount.value)
+    }
+
+    @Test
+    fun lateObservationFromOldDocumentIsIgnoredAfterInTabNavigation() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(documentId = "doc-a", url = "https://media.example/a.mp4"))
+        catalog.observe(observation(documentId = "doc-b", url = "https://media.example/b.mp4"))
+
+        catalog.observe(observation(documentId = "doc-a", url = "https://media.example/late-a.mp4"))
+
+        assertEquals(listOf("https://media.example/b.mp4"), catalog.candidates.value.map { it.url })
+    }
+
+    @Test
+    fun staleDocumentIdsStayBoundedAcrossManyDocumentChanges() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(documentId = "doc-0", url = "https://media.example/0.mp4"))
+        catalog.observe(observation(documentId = "doc-1", url = "https://media.example/1.mp4"))
+
+        // doc-0 is still remembered as stale, so its late observation is rejected.
+        catalog.observe(observation(documentId = "doc-0", url = "https://media.example/late-0.mp4"))
+        assertEquals(listOf("https://media.example/1.mp4"), catalog.candidates.value.map { it.url })
+
+        // Fifty more document changes push doc-0 out of the bounded FIFO stale set.
+        for (i in 2..51) {
+            catalog.observe(observation(documentId = "doc-$i", url = "https://media.example/$i.mp4"))
+        }
+
+        // Once evicted it is no longer remembered as stale and can be adopted again.
+        catalog.observe(observation(documentId = "doc-0", url = "https://media.example/0-again.mp4"))
+
+        val candidate = catalog.candidates.value.single()
+        assertEquals("doc-0", candidate.documentId)
+        assertEquals("https://media.example/0-again.mp4", candidate.url)
+    }
+
+    @Test
+    fun resetThenObserveAcceptsTheNextDocument() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(documentId = "doc-a"))
+
+        catalog.reset()
+        catalog.observe(observation(documentId = "doc-b", url = "https://media.example/b.mp4"))
+
+        assertEquals("doc-b", catalog.candidates.value.single().documentId)
+    }
+
+    @Test
+    fun resetToAPreviouslyStaleDocumentAcceptsItsObservations() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(documentId = "doc-a", url = "https://media.example/a.mp4"))
+        catalog.observe(observation(documentId = "doc-b", url = "https://media.example/b.mp4"))
+
+        // doc-a is stale now, but an explicit reset makes it current again.
+        catalog.reset("doc-a")
+        catalog.observe(observation(documentId = "doc-a", url = "https://media.example/a2.mp4"))
+
+        assertEquals("doc-a", catalog.candidates.value.single().documentId)
+    }
+
+    @Test
+    fun clearDropsCandidatesWithoutPoisoningTheNextDocument() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(documentId = "doc-a", url = "https://media.example/a.mp4"))
+
+        // A clear for another document is ignored.
+        catalog.clear("doc-b")
+        assertEquals(1, catalog.candidates.value.size)
+
+        catalog.clear("doc-a")
+        assertTrue(catalog.candidates.value.isEmpty())
+        assertEquals(0, catalog.confirmedCount.value)
+
+        // The same document can be observed again: clear() did not mark it stale.
+        catalog.observe(observation(documentId = "doc-a", url = "https://media.example/a2.mp4"))
+        assertEquals("doc-a", catalog.candidates.value.single().documentId)
+    }
+
+    @Test
+    fun documentChangeClearsTheModelOrder() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(documentId = "doc-a", url = "https://media.example/a.mp4", contentLength = 100))
+        catalog.observe(observation(documentId = "doc-a", url = "https://media.example/b.mp4", contentLength = 200))
+        val ids = catalog.candidates.value.associateBy { it.url }
+        val reversed = listOf(ids.getValue("https://media.example/a.mp4").id, ids.getValue("https://media.example/b.mp4").id)
+
+        catalog.rankWithModel(reversed)
+        assertEquals(reversed, catalog.candidates.value.map { it.id })
+
+        // The new document observes the same URLs; the old model order must not survive.
+        catalog.observe(observation(documentId = "doc-b", url = "https://media.example/a.mp4", contentLength = 100))
+        catalog.observe(observation(documentId = "doc-b", url = "https://media.example/b.mp4", contentLength = 200))
+
+        // Local ranking prefers the larger content length.
+        assertEquals(
+            listOf("https://media.example/b.mp4", "https://media.example/a.mp4"),
+            catalog.candidates.value.map { it.url },
+        )
     }
 
     @Test

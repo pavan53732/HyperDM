@@ -37,7 +37,11 @@ class GeckoBrowserSession(
     override val id: String,
     private val geckoSession: GeckoSession = GeckoSession(),
     private val documentIds: IdGenerator = IdGenerator.random(),
+    private val onClosed: () -> Unit = {},
 ) : BrowserSession {
+
+    /** Same-module attribution wiring; never exposed outside `:browser`. */
+    internal val geckoSessionRef: GeckoSession get() = geckoSession
 
     private val _state = MutableStateFlow(BrowserTabState())
     override val state: StateFlow<BrowserTabState> = _state.asStateFlow()
@@ -239,7 +243,11 @@ class GeckoBrowserSession(
 
     fun close() {
         attachedView?.let(::detachFrom)
-        geckoSession.close()
+        try {
+            geckoSession.close()
+        } finally {
+            onClosed()
+        }
     }
 
     override fun loadUrl(url: String) {

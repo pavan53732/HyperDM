@@ -18,12 +18,12 @@ All work is local (no commit, no push). Results below are from this machine only
 | Module | Tests | Failures | Errors |
 |---|---:|---:|---:|
 | core | 2 | 0 | 0 |
-| browser | 257 | 0 | 0 |
-| media | 308 | 0 | 0 |
+| browser | 262 | 0 | 0 |
+| media | 327 | 0 | 0 |
 | downloads | 69 | 0 | 0 |
 | storage | 62 | 0 | 0 |
-| app | 68 | 0 | 0 |
-| **Total** | **766** | **0** | **0** |
+| app | 76 | 0 | 0 |
+| **Total** | **798** | **0** | **0** |
 
 New suites integrated in this pass (all executed, none skipped):
 
@@ -39,8 +39,8 @@ New suites integrated in this pass (all executed, none skipped):
 | Check | Debug | Release |
 |---|---|---|
 | Path | `app/build/outputs/apk/debug/app-debug.apk` | `app/build/outputs/apk/release/app-release-unsigned.apk` |
-| Size | 648,266,772 B | 640,857,584 B |
-| SHA-256 | `b0861eb5b7338ade712d43ab9a5a38512b683526c335894809b93c71f6bec93a` | `98244d47124dc27ba2f8571b10458d029a609272f4110d36401daf18e7b78048` |
+| Size | 648,363,261 B | 640,906,736 B |
+| SHA-256 | `e9ccf010a0684cb245f50404fffadc252f490b5e6bb6c2eff746414c4f451281` | `27357074cd3e110e1c6bdc4f71b173eaad64a90b55ea7d9f129b451ffd4cb7f9` |
 | Signature | Valid, `CN=Android Debug` (cert SHA-256 `4e8012…b307`) | Unsigned (expected) |
 | ZIP alignment (`zipalign -c -P 16 -v 4`) | Pass | Pass |
 | ABIs | arm64-v8a, armeabi-v7a, x86, x86_64 | same |
@@ -177,6 +177,21 @@ Five subagents were launched in parallel with disjoint file ownership and all fi
 - **Media attribution:** `docs/MEDIA_ATTRIBUTION_PLAN.md` - per-tab catalogs keyed by Gecko ids, the stale-document-set poisoning bug (`reset(null)` permanently rejects a document), the missing in-tab document reset, and the four incompatible id spaces; recommends per-tab catalogs first, content-script enumeration as fallback. Not implemented yet.
 - **Renderer crash on-device:** not reproducible. Loading `about:crashcontent` left the tab `LOADING` with `crashEvents=0`, and `kill -9` of Gecko content processes did not surface `onCrash` (Gecko restarts them); the app survived both. Crash → FAILED → retry remains JVM-verified only.
 - **Final 1,000-tab gate on the integrated build:** accepted=1000, ready=1000, distinctMarkers=1000, unmarked=0, failed=0, maxLive=6, maxLiveOverCap=0, peak PSS 278,208 KB, 48.5 s.
+
+## Per-tab media catalog and UI inventory batch (2026-12-10)
+
+Nine subagents were launched in parallel with disjoint file ownership and all nine completed: catalog hardening, catalog registry, observation-to-tab attribution, settings hub, downloads add-link dialog, protection UI polish, tab-switcher polish, AI-ranking polish, and Manage-screen completion.
+
+- **MediaCatalog:** a new document in the same tab is now adopted instead of ignored; the stale-document set is bounded (16, FIFO); `clear()` drops a closed tab's media without poisoning the next document; model ordering still cleared on change. 14 tests.
+- **MediaCatalogRegistry:** one bounded (32, LRU) catalog per tab, `observe` routed by tab id, `clear`/`prune`/`active`, no lock held across suspension. 12 tests.
+- **Attribution:** the extension message sender's Gecko session is mapped to the HyperDM tab id and stamped on observations (never Gecko's numeric id); the mapping is unregistered on session close and rebound per pooled lease. Unknown senders fall back to the selected tab rather than dropping media.
+- **BrowserViewModel:** observations and ranking now operate on the selected tab's own catalog; switching tabs no longer resets media; closed tabs are pruned.
+- **UI inventory items:** Settings hub with navigation; Downloads FAB + add-link dialog; tab switcher new-tab (URL + private) dialog, multi-select close, confirmed Close all; protection banners/panel wired with 360 dp and accessibility passes; AI-ranking and Manage screens polished (placeholder controls wired or explicitly disabled).
+- **On-device per-tab check (API 37):** fixture tab `Download (1)`, example.com tab `Download (0)`, then switching back to the fixture tab showed `Download (1)` again without a reload.
+- **Address bar fix:** focusing the pill no longer edits the current URL in place, and a submitted URL selects its new tab.
+- **Known gap:** media served from Gecko's cache is still not re-observed after a process restart, and per-tab catalogs are in-memory only; the content-script fallback from `docs/MEDIA_ATTRIBUTION_PLAN.md` is not implemented yet.
+
+Git: commit `9125191` ("Integrate 1000-tab manager, guard wiring, SAF destination and UI overhaul") was pushed to `origin/main` at the user's request; the work in this batch is uncommitted.
 
 ## Navigation guard
 

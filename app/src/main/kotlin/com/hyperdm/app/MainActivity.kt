@@ -37,6 +37,7 @@ import com.hyperdm.app.downloads.DownloadsViewModel
 import com.hyperdm.app.manage.ManageScreen
 import com.hyperdm.app.manage.ManageViewModel
 import com.hyperdm.app.manage.PendingShare
+import com.hyperdm.app.settings.SettingsHubScreen
 import com.hyperdm.app.settings.ai.AiRankingScreen
 import com.hyperdm.app.tabs.TabSwitcherScreen
 import com.hyperdm.app.tabs.TabsViewModel
@@ -138,8 +139,8 @@ private fun AppNav() {
                         label = { Text("Downloads") },
                     )
                     NavigationBarItem(
-                        selected = currentRoute == "settings/ai-ranking",
-                        onClick = { go("settings/ai-ranking") },
+                        selected = currentRoute?.startsWith("settings") == true,
+                        onClick = { go("settings") },
                         icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
                         label = { Text("Settings") },
                     )
@@ -169,6 +170,13 @@ private fun AppNav() {
             composable("downloads") {
                 val vm: DownloadsViewModel = hiltViewModel()
                 DownloadsScreen(vm)
+            }
+            composable("settings") {
+                SettingsHubScreen(
+                    onOpenAiRanking = { navController.navigate("settings/ai-ranking") },
+                    onOpenDownloads = { go("downloads") },
+                    versionLabel = "HyperDM ${BuildConfig.VERSION_NAME}",
+                )
             }
             composable("settings/ai-ranking") {
                 AiRankingScreen()

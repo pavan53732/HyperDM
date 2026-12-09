@@ -14,6 +14,10 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * Confirmation uses a successful browser-observed response with a supported media content type.
  * Manifests (HLS/DASH) stay under Possible links until `:media` parses them and checks eligibility.
+ *
+ * One instance is normally owned per tab: a document change in that tab is a boundary, and
+ * [reset] / [clear] handle a document disappearing. The catalog still attributes candidates by
+ * the document id carried on the observation.
  */
 class MediaCatalog {
 
@@ -25,7 +29,13 @@ class MediaCatalog {
 
     private val mutex = Mutex()
     private val byUrl = ConcurrentHashMap<String, MediaCandidate>()
-    private val staleDocumentIds = HashSet<String>()
+
+    /**
+     * Documents that have been navigated away from, oldest first. It is bounded to
+     * [MAX_STALE_DOCUMENTS] so a long-lived catalog cannot grow without limit; once an id is
+     * evicted, a late observation from it is treated as a new document again.
+     */
+    private val staleDocumentIds = LinkedHashSet<String>()
     private var currentDocumentId: String? = null
 
     /**
@@ -39,14 +49,19 @@ class MediaCatalog {
      * Drops all candidates when the active document changes.
      *
      * The previous document is remembered as stale, so observations that arrive late from it
-     * cannot repopulate the catalog. Pass [expectedDocumentId] when the next document is already
-     * known (from the tab's navigation state): it is attributed immediately, and a reset for the
-     * document the catalog is already tracking is a no-op rather than a wipe.
+     * cannot repopulate the catalog. The stale set is bounded (FIFO, [MAX_STALE_DOCUMENTS]);
+     * a document that has been evicted can be adopted again.
+     *
+     * Pass [expectedDocumentId] when the next document is already known (from the tab's
+     * navigation state): it is attributed immediately, and a reset for the document the
+     * catalog is already tracking is a no-op rather than a wipe. If that document was marked
+     * stale earlier, it becomes current again and its observations are accepted: a stale id
+     * is rejected only while it is not the current document.
      */
     suspend fun reset(expectedDocumentId: String? = null) {
         mutex.withLock {
             if (expectedDocumentId != null && currentDocumentId == expectedDocumentId) return@withLock
-            currentDocumentId?.let(staleDocumentIds::add)
+            currentDocumentId?.let(::markStale)
             currentDocumentId = expectedDocumentId
             byUrl.clear()
             modelOrder = null
@@ -54,7 +69,32 @@ class MediaCatalog {
         }
     }
 
-    /** Records a browser observation, confirming it when it identifies supported media. */
+    /**
+     * Drops the candidates for a document that is gone (a closed tab or a discarded document)
+     * without marking it stale, so the same document can be observed again if it is restored.
+     * This never leaves state that rejects the next document.
+     *
+     * When [expectedDocumentId] is given the call is guarded: nothing is cleared unless it is
+     * the document the catalog is currently tracking, so a late close for another tab cannot
+     * wipe this one.
+     */
+    suspend fun clear(expectedDocumentId: String? = null) {
+        mutex.withLock {
+            if (expectedDocumentId != null && currentDocumentId != expectedDocumentId) return@withLock
+            currentDocumentId = null
+            byUrl.clear()
+            modelOrder = null
+            publish()
+        }
+    }
+
+    /**
+     * Records a browser observation, confirming it when it identifies supported media.
+     *
+     * A document id that differs from the current one is a boundary: the previous document is
+     * marked stale, its candidates are dropped, and the new document is adopted. Observations
+     * from a document that was already navigated away from are ignored.
+     */
     suspend fun observe(observation: com.hyperdm.core.media.MediaObservation) {
         val sourceType = classify(observation.contentType) ?: return
         if (observation.statusCode !in 200..299) return
@@ -62,10 +102,19 @@ class MediaCatalog {
         val doc = observation.documentId
         mutex.withLock {
             if (doc != null) {
-                // Ignore late observations from a document that has been navigated away from.
-                if (doc in staleDocumentIds) return@withLock
-                if (currentDocumentId == null) currentDocumentId = doc
-                else if (doc != currentDocumentId) return@withLock
+                // Late observations from a document that has been navigated away from are
+                // rejected. A stale id is accepted again only when it is current, which
+                // happens through reset() or after it falls out of the bounded set.
+                if (doc in staleDocumentIds && doc != currentDocumentId) return@withLock
+                val current = currentDocumentId
+                if (current == null) {
+                    currentDocumentId = doc
+                } else if (doc != current) {
+                    // A new document in the same tab replaces the old one's media.
+                    markStale(current)
+                    currentDocumentId = doc
+                    byUrl.clear()
+                }
             }
             // A new observation changes the candidate set; a model order from the old set no
             // longer describes it and is dropped rather than guessed at.
@@ -111,6 +160,15 @@ class MediaCatalog {
         }
     }
 
+    /** Remembers [documentId] as stale, keeping the FIFO set within [MAX_STALE_DOCUMENTS]. */
+    private fun markStale(documentId: String) {
+        staleDocumentIds.remove(documentId)
+        staleDocumentIds.add(documentId)
+        while (staleDocumentIds.size > MAX_STALE_DOCUMENTS) {
+            staleDocumentIds.remove(staleDocumentIds.first())
+        }
+    }
+
     private fun publish() {
         val local = CandidateRanker.rank(byUrl.values.toList())
         val order = modelOrder
@@ -152,6 +210,9 @@ class MediaCatalog {
     private fun idFor(url: String): String = "c" + Integer.toHexString(url.hashCode())
 
     companion object {
+        /** Maximum number of remembered stale document ids. */
+        internal const val MAX_STALE_DOCUMENTS = 16
+
         /** A fresh catalog instance for tests. */
         fun empty(): MediaCatalog = MediaCatalog()
     }

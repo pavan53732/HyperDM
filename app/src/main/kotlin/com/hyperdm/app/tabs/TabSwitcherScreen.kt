@@ -51,7 +51,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -64,9 +67,10 @@ import com.hyperdm.browser.tabs.TabLoadState
  * Only [TabEntry] metadata is rendered: rows never hold a document, bitmap, listener, or file
  * descriptor, and the LazyColumn composes just the visible window, so 1,000 tabs stay cheap.
  *
- * Actions: the FAB opens a new tab (ordinary or private), "Select" enters multi-select mode
- * where rows toggle checkboxes and "Close selected" closes the batch, and the overflow menu
- * keeps the free-memory and confirmed close-all actions.
+ * Actions: the FAB opens a new tab (ordinary or private), the overflow menu holds "Select tabs"
+ * (multi-select mode, where rows toggle checkboxes and "Close selected" closes the batch) along
+ * with the free-memory and confirmed close-all actions. Keeping secondary actions in the
+ * overflow menu leaves room for the title at 360 dp.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,7 +94,8 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
     val visibleTabs = remember(tabs, query) {
         filterAndSort(tabs, query, keepSelectedFirst = true)
     }
-    // Stale ids (a tab closed elsewhere) never count and are never closed twice.
+    // O(n) set lookup, recomputed only when the tab list or the selection changes. Stale ids
+    // (a tab closed elsewhere) never count and are never closed twice.
     val selectedTabs = remember(tabs, selectedIds) {
         if (selectedIds.isEmpty()) emptyList() else tabs.filter { it.tabId in selectedIds }
     }
@@ -110,23 +115,19 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                 },
                 title = {
                     Text(
-                        if (selectionMode) {
+                        text = if (selectionMode) {
                             "Select tabs (${selectedTabs.size})"
                         } else {
                             "Tabs (${tabs.size})"
                         },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 },
                 actions = {
                     if (selectionMode) {
                         TextButton(onClick = { exitSelection() }) { Text("Cancel") }
                     } else {
-                        TextButton(
-                            onClick = { selectionMode = true },
-                            enabled = tabs.isNotEmpty(),
-                        ) {
-                            Text("Select")
-                        }
                         Box {
                             IconButton(onClick = { menuExpanded = true }) {
                                 Icon(Icons.Filled.MoreVert, contentDescription = "More actions")
@@ -135,6 +136,14 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                                 expanded = menuExpanded,
                                 onDismissRequest = { menuExpanded = false },
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text("Select tabs") },
+                                    enabled = tabs.isNotEmpty(),
+                                    onClick = {
+                                        menuExpanded = false
+                                        selectionMode = true
+                                    },
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Free memory") },
                                     onClick = {
@@ -165,29 +174,13 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
         },
         bottomBar = {
             if (selectionMode) {
-                Surface(tonalElevation = 3.dp) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "${selectedTabs.size} selected",
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(
-                            onClick = {
-                                viewModel.closeTabs(selectedTabs.map { it.tabId })
-                                exitSelection()
-                            },
-                            enabled = selectedTabs.isNotEmpty(),
-                        ) {
-                            Text("Close selected (${selectedTabs.size})")
-                        }
-                    }
-                }
+                SelectionBar(
+                    selectedCount = selectedTabs.size,
+                    onCloseSelected = {
+                        viewModel.closeTabs(selectedTabs.map { it.tabId })
+                        exitSelection()
+                    },
+                )
             }
         },
     ) { padding ->
@@ -215,6 +208,10 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                         text = if (tabs.isEmpty()) "No tabs open" else "No tabs match \"$query\"",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 24.dp),
                     )
                 }
             } else {
@@ -285,6 +282,39 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
     }
 }
 
+/**
+ * Bottom selection bar. The count takes the remaining width with an ellipsis and the action
+ * stays a short label, so both fit side by side at 360 dp.
+ */
+@Composable
+private fun SelectionBar(
+    selectedCount: Int,
+    onCloseSelected: () -> Unit,
+) {
+    Surface(tonalElevation = 3.dp) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "$selectedCount selected",
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = onCloseSelected,
+                enabled = selectedCount > 0,
+            ) {
+                Text("Close selected", maxLines = 1)
+            }
+        }
+    }
+}
+
 @Composable
 private fun NewTabDialog(
     onDismiss: () -> Unit,
@@ -308,7 +338,13 @@ private fun NewTabDialog(
                 )
                 Spacer(Modifier.height(12.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = privateTab,
+                            role = Role.Switch,
+                            onValueChange = { privateTab = it },
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -318,8 +354,13 @@ private fun NewTabDialog(
                         tint = MaterialTheme.colorScheme.tertiary,
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("Private tab", modifier = Modifier.weight(1f))
-                    Switch(checked = privateTab, onCheckedChange = { privateTab = it })
+                    Text(
+                        "Private tab",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(checked = privateTab, onCheckedChange = null)
                 }
             }
         },
@@ -349,6 +390,8 @@ private fun TabRow(
     onRetry: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    // Short, human label for the row's action buttons: the title when known, else the host.
+    val label = remember(tab.title, tab.url) { tabDisplayLabel(tab) }
     val rowModifier = if (selectionMode) {
         Modifier
             .fillMaxWidth()
@@ -357,8 +400,9 @@ private fun TabRow(
                 role = Role.Checkbox,
                 onValueChange = { onToggleChecked() },
             )
+            .semantics { contentDescription = "Select $label" }
     } else {
-        Modifier.fillMaxWidth().clickable(onClick = onSelect)
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onSelect)
     }
     Surface(
         color = when {
@@ -407,7 +451,7 @@ private fun TabRow(
                 )
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    StateBadge(tab.state)
+                    StateBadge(state = tab.state, progress = tab.progress)
                     if (tab.state == TabLoadState.LOADING) {
                         Spacer(Modifier.width(8.dp))
                         if (tab.progress in 1..99) {
@@ -432,12 +476,17 @@ private fun TabRow(
             }
             if (!selectionMode) {
                 if (tab.state == TabLoadState.FAILED) {
-                    TextButton(onClick = onRetry) { Text("Retry") }
+                    TextButton(
+                        onClick = onRetry,
+                        modifier = Modifier.semantics { contentDescription = "Retry $label" },
+                    ) {
+                        Text("Retry")
+                    }
                 }
                 IconButton(onClick = onClose) {
                     Icon(
                         Icons.Filled.Close,
-                        contentDescription = "Close tab",
+                        contentDescription = "Close $label",
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -446,20 +495,43 @@ private fun TabRow(
     }
 }
 
+/** Human-readable status text, so state is never conveyed by color alone. */
 @Composable
-private fun StateBadge(state: TabLoadState) {
-    val (label, container) = when (state) {
-        TabLoadState.QUEUED -> "QUEUED" to MaterialTheme.colorScheme.surfaceVariant
-        TabLoadState.LOADING -> "LOADING" to MaterialTheme.colorScheme.primaryContainer
-        TabLoadState.LOADED -> "LOADED" to MaterialTheme.colorScheme.secondaryContainer
-        TabLoadState.SUSPENDED -> "SUSPENDED" to MaterialTheme.colorScheme.tertiaryContainer
-        TabLoadState.FAILED -> "FAILED" to MaterialTheme.colorScheme.errorContainer
+private fun StateBadge(state: TabLoadState, progress: Int) {
+    val label = when (state) {
+        TabLoadState.QUEUED -> "Queued"
+        TabLoadState.LOADING -> if (progress in 1..99) "Loading $progress%" else "Loading"
+        TabLoadState.LOADED -> "Loaded"
+        TabLoadState.SUSPENDED -> "Suspended"
+        TabLoadState.FAILED -> "Failed"
+    }
+    val container = when (state) {
+        TabLoadState.QUEUED -> MaterialTheme.colorScheme.surfaceVariant
+        TabLoadState.LOADING -> MaterialTheme.colorScheme.primaryContainer
+        TabLoadState.LOADED -> MaterialTheme.colorScheme.secondaryContainer
+        TabLoadState.SUSPENDED -> MaterialTheme.colorScheme.tertiaryContainer
+        TabLoadState.FAILED -> MaterialTheme.colorScheme.errorContainer
     }
     Surface(color = container, shape = MaterialTheme.shapes.extraSmall) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
+    }
+}
+
+/**
+ * Accessible name for a row's close/retry actions: the page title when known, otherwise the
+ * URL host (the signed query string is never read aloud), otherwise a generic fallback.
+ */
+private fun tabDisplayLabel(tab: TabEntry): String {
+    if (tab.title.isNotBlank()) return tab.title
+    val host = runCatching { java.net.URI(tab.url).host }.getOrNull()
+    return when {
+        !host.isNullOrBlank() -> host
+        tab.url.isNotBlank() -> tab.url
+        else -> "Untitled tab"
     }
 }

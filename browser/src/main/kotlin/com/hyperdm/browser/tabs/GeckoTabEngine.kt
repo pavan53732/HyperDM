@@ -24,8 +24,16 @@ import kotlinx.coroutines.withContext
  */
 class GeckoTabEngine internal constructor(
     val session: GeckoBrowserSession,
+    private val tabId: String,
+    private val attribute: (String?) -> Unit = {},
     private val onRelease: (GeckoBrowserSession) -> Unit,
 ) : TabEngine {
+
+    init {
+        // A pooled renderer serves many tabs over time; media observations belong to the
+        // tab that currently leases it.
+        attribute(tabId)
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -71,6 +79,7 @@ class GeckoTabEngine internal constructor(
         if (released) return
         released = true
         forwarders.forEach(Job::cancel)
+        attribute(null)
         onRelease(session)
     }
 }
@@ -121,7 +130,12 @@ class GeckoTabEngineFactory(
             synchronized(lock) { open.add(it) }
         }
 
-        return GeckoTabEngine(session, ::release)
+        return GeckoTabEngine(
+            session = session,
+            tabId = tabId,
+            attribute = { id -> browser.attributeSession(session, id) },
+            onRelease = ::release,
+        )
     }
 
     /** Open Gecko sessions: leased plus idle pooled ones. */

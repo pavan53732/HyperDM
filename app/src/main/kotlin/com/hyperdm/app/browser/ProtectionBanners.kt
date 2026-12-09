@@ -1,9 +1,16 @@
 package com.hyperdm.app.browser
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -13,6 +20,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hyperdm.browser.navigation.popup.AdNoticeState
 import com.hyperdm.browser.navigation.popup.ApprovalChipState
@@ -147,10 +156,30 @@ private fun redactHost(raw: String?): String? {
 // Compose UI
 // ---------------------------------------------------------------------------------------
 
+/** Spoken name for the affirmative action, including the redacted destination host. */
+private fun primaryActionLabel(banner: ProtectionBanner): String = when (banner.kind) {
+    Kind.POPUP_APPROVAL -> "Open popup from ${banner.host}"
+    Kind.HANDOFF -> "Proceed to ${banner.host}"
+    Kind.EXTERNAL_LAUNCH -> "Open ${banner.host} in another app"
+    Kind.AD_NOTICE -> "Proceed to ${banner.host}"
+}
+
+/** Spoken name for the dismiss action, including the redacted destination host. */
+private fun dismissActionLabel(banner: ProtectionBanner): String = when (banner.kind) {
+    Kind.POPUP_APPROVAL -> "Dismiss popup from ${banner.host}"
+    Kind.HANDOFF -> "Dismiss redirect notice for ${banner.host}"
+    Kind.EXTERNAL_LAUNCH -> "Dismiss app launch for ${banner.host}"
+    Kind.AD_NOTICE -> "Dismiss ad notice for ${banner.host}"
+}
+
 /**
  * One protection banner: a container whose role depends on [ProtectionBanner.kind] -
  * tertiary for the quiet ad notice, error for approvals and hand-offs - with an
  * affirmative action and a dismiss action.
+ *
+ * Layout is 360 dp safe: the message takes the remaining width with a two-line cap and
+ * ellipsis, the affirmative action is a compact single-line button, and dismiss is a
+ * 48 dp icon button. Both actions keep at least a 48 dp touch target.
  */
 @Composable
 fun ProtectionBannerRow(
@@ -177,23 +206,38 @@ fun ProtectionBannerRow(
             Text(
                 text = banner.message,
                 style = MaterialTheme.typography.bodySmall,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             TextButton(
                 onClick = { onPrimary(banner) },
-                modifier = Modifier.semantics {
-                    contentDescription = "${banner.primaryLabel} for ${banner.host}"
-                },
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics {
+                        contentDescription = primaryActionLabel(banner)
+                        stateDescription = if (isNotice) {
+                            "Ad protection notice"
+                        } else {
+                            "Awaiting your approval"
+                        }
+                    },
             ) {
-                Text(banner.primaryLabel)
+                Text(
+                    text = banner.primaryLabel,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            TextButton(
+            IconButton(
                 onClick = { onDismiss(banner) },
-                modifier = Modifier.semantics {
-                    contentDescription = "Dismiss ${banner.host} banner"
-                },
+                modifier = Modifier.size(48.dp),
             ) {
-                Text("Dismiss")
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = dismissActionLabel(banner),
+                )
             }
         }
     }

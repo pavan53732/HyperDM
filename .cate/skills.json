@@ -1,0 +1,60 @@
+{
+  "skills": [
+    {
+      "skillId": "cate/cate-cli",
+      "name": "cate-cli",
+      "targetId": "claude-code",
+      "path": "C:\\Users\\pavan\\PROJECTS\\HyperDM\\.claude\\skills\\cate-cli\\SKILL.md",
+      "origin": "local",
+      "managedFiles": {
+        "references/agents.md": "2abc3b9feed99042323535f62fa7909d733eea6190ce18688eca490dea3f1d7f",
+        "references/browser.md": "9188f7e32846d49719e4ceb809205d8125ae42ddf1ad1a5f6d74db280d147f95",
+        "SKILL.md": "3eb4505c4f07cb7f76853929159607635f77bef70aadb78374a3849974a3e7d5"
+      }
+    },
+    {
+      "skillId": "cate/cate-cli",
+      "name": "cate-cli",
+      "targetId": "codex",
+      "path": "C:\\Users\\pavan\\PROJECTS\\HyperDM\\.codex\\skills\\cate-cli\\SKILL.md",
+      "origin": "local",
+      "managedFiles": {
+        "references/agents.md": "2abc3b9feed99042323535f62fa7909d733eea6190ce18688eca490dea3f1d7f",
+        "references/browser.md": "9188f7e32846d49719e4ceb809205d8125ae42ddf1ad1a5f6d74db280d147f95",
+        "SKILL.md": "3eb4505c4f07cb7f76853929159607635f77bef70aadb78374a3849974a3e7d5"
+      }
+    },
+    {
+      "skillId": "cate/cate-theme",
+      "name": "cate-theme",
+      "targetId": "claude-code",
+      "path": "C:\\Users\\pavan\\PROJECTS\\HyperDM\\.claude\\skills\\cate-theme\\SKILL.md",
+      "origin": "local",
+      "managedFiles": {
+        "examples/midnight-ember.cate-theme.json": "195afd61b0125072548bfc0248c5bc8bb4e821b8fad478a2e2fa9724705cb375",
+        "examples/paper-light.cate-theme.json": "75c9a5f40c9b33102c4e3611648c29559f75e2c54102fb6f63bd0ef081ce7de8",
+        "SKILL.md": "b121c29a2618a79ed04f2d4e06a20325cbf6b7c2bfb7071e47741f094a742fae",
+        "theme.schema.json": "557d3ba8431a179c342857ab5f0a41663a645c0bfae08e420bc04967e260c4f6"
+      }
+    },
+    {
+      "skillId": "cate/cate-theme",
+      "name": "cate-theme",
+      "targetId": "codex",
+      "path": "C:\\Users\\pavan\\PROJECTS\\HyperDM\\.codex\\skills\\cate-theme\\SKILL.md",
+      "origin": "local",
+      "managedFiles": {
+        "examples/midnight-ember.cate-theme.json": "195afd61b0125072548bfc0248c5bc8bb4e821b8fad478a2e2fa9724705cb375",
+        "examples/paper-light.cate-theme.json": "75c9a5f40c9b33102c4e3611648c29559f75e2c54102fb6f63bd0ef081ce7de8",
+        "SKILL.md": "b121c29a2618a79ed04f2d4e06a20325cbf6b7c2bfb7071e47741f094a742fae",
+        "theme.schema.json": "557d3ba8431a179c342857ab5f0a41663a645c0bfae08e420bc04967e260c4f6"
+      }
+    }
+  ],
+  "seeded": [
+    "cate/cate-cli:claude-code@32cd9a219de4",
+    "cate/cate-cli:codex@32cd9a219de4",
+    "cate/cate-theme:claude-code@d8026c5afff4",
+    "cate/cate-theme:codex@d8026c5afff4"
+  ]
+}

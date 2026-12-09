@@ -18,7 +18,7 @@ import com.hyperdm.downloads.DownloadJobRepository
 import com.hyperdm.downloads.DownloadQueue
 import com.hyperdm.downloads.OutputPublisher
 import com.hyperdm.downloads.TransferPreferencesProvider
-import com.hyperdm.media.MediaCatalog
+import com.hyperdm.media.MediaCatalogRegistry
 import com.hyperdm.storage.database.HyperDatabase
 import com.hyperdm.storage.database.RoomDownloadJobRepository
 import com.hyperdm.storage.files.RoutingOutputPublisher
@@ -58,7 +58,7 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun mediaCatalog(): MediaCatalog = MediaCatalog()
+    fun mediaCatalogRegistry(): MediaCatalogRegistry = MediaCatalogRegistry()
 
     @Provides
     @Singleton

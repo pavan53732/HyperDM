@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,20 +18,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,17 +46,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hyperdm.downloads.DownloadJob
 import com.hyperdm.downloads.DownloadState
+import kotlinx.coroutines.launch
 
 /** Local filter over the job list; counts are derived from the live jobs. */
 private enum class DownloadFilter(val label: String) {
@@ -82,6 +92,7 @@ fun DownloadsScreen(viewModel: DownloadsViewModel) {
     val destination by viewModel.destination.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var filter by rememberSaveable { mutableStateOf(DownloadFilter.ALL.name) }
+    var showAddLink by rememberSaveable { mutableStateOf(false) }
     val activeFilter = DownloadFilter.entries.firstOrNull { it.name == filter } ?: DownloadFilter.ALL
 
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -112,6 +123,11 @@ fun DownloadsScreen(viewModel: DownloadsViewModel) {
                 },
             )
         },
+        floatingActionButton = {
+            FloatingActionButton(onClick = { showAddLink = true }) {
+                Icon(Icons.Filled.Add, contentDescription = "Add link")
+            }
+        },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             DestinationBar(
@@ -131,7 +147,8 @@ fun DownloadsScreen(viewModel: DownloadsViewModel) {
                 LazyColumn(
                     Modifier.fillMaxSize().padding(horizontal = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp),
+                    // Bottom inset keeps the FAB from covering the last row.
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
                 ) {
                     items(visible, key = { it.id }) { job ->
                         JobCard(
@@ -147,6 +164,90 @@ fun DownloadsScreen(viewModel: DownloadsViewModel) {
             }
         }
     }
+
+    if (showAddLink) {
+        AddLinkDialog(
+            isSupported = viewModel::isSupportedLink,
+            onDismiss = { showAddLink = false },
+            onAdd = { url, fileName ->
+                val added = viewModel.addLink(url, fileName)
+                if (added) {
+                    showAddLink = false
+                } else {
+                    Toast.makeText(context, "Could not add that download", Toast.LENGTH_SHORT).show()
+                }
+                added
+            },
+        )
+    }
+}
+
+@Composable
+private fun AddLinkDialog(
+    isSupported: (String) -> Boolean,
+    onDismiss: () -> Unit,
+    onAdd: suspend (url: String, fileName: String?) -> Boolean,
+) {
+    var url by rememberSaveable { mutableStateOf("") }
+    var fileName by rememberSaveable { mutableStateOf("") }
+    var submitting by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val valid = isSupported(url)
+    val showUrlError = url.isNotBlank() && !valid
+
+    AlertDialog(
+        onDismissRequest = { if (!submitting) onDismiss() },
+        title = { Text("Add download link") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("URL") },
+                    placeholder = { Text("https://example.com/file.mp4") },
+                    singleLine = true,
+                    isError = showUrlError,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Next,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (showUrlError) {
+                    Text(
+                        "Enter an http(s) link",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                OutlinedTextField(
+                    value = fileName,
+                    onValueChange = { fileName = it },
+                    label = { Text("File name (optional)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valid && !submitting,
+                onClick = {
+                    submitting = true
+                    scope.launch {
+                        // A false result (queue rejected the job) keeps the dialog open for a retry.
+                        if (!onAdd(url.trim(), fileName.trim().takeIf { it.isNotEmpty() })) {
+                            submitting = false
+                        }
+                    }
+                },
+            ) { Text("Download") }
+        },
+        dismissButton = {
+            TextButton(enabled = !submitting, onClick = onDismiss) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable
