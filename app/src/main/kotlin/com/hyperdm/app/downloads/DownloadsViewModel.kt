@@ -21,9 +21,15 @@ class DownloadsViewModel @Inject constructor(
     private val application: Application,
     repo: DownloadJobRepository,
     private val queue: DownloadQueue,
+    private val destinationStore: DownloadDestinationStore,
 ) : AndroidViewModel(application) {
 
     val jobs = repo.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Persisted SAF tree URI, or null for the default MediaStore destination. */
+    val destination = destinationStore.treeUri
+
+    fun setDestination(treeUri: String?) = destinationStore.setTreeUri(treeUri)
 
     init {
         viewModelScope.launch { queue.recover() }
@@ -40,6 +46,13 @@ class DownloadsViewModel @Inject constructor(
     fun retry(job: DownloadJob) {
         viewModelScope.launch {
             if (queue.retry(job.id)) DownloadForegroundService.start(application)
+        }
+    }
+
+    /** Starts a job saved for later (HELD). */
+    fun downloadNow(job: DownloadJob) {
+        viewModelScope.launch {
+            if (queue.promoteHeld(job.id)) DownloadForegroundService.start(application)
         }
     }
 

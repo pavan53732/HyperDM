@@ -6,6 +6,10 @@ import com.hyperdm.app.settings.ai.AiRankingTester
 import com.hyperdm.app.settings.ai.DefaultAiEndpointCaller
 import com.hyperdm.browser.GeckoRuntimeProvider
 import com.hyperdm.browser.HyperDMBrowser
+import com.hyperdm.browser.session.TabStore
+import com.hyperdm.browser.tabs.GeckoTabEngineFactory
+import com.hyperdm.browser.tabs.TabLimits
+import com.hyperdm.browser.tabs.TabManager
 import com.hyperdm.core.network.HttpClient
 import com.hyperdm.core.preferences.AiRankingPreferencesProvider
 import com.hyperdm.core.preferences.CredentialFingerprinter
@@ -17,7 +21,8 @@ import com.hyperdm.downloads.TransferPreferencesProvider
 import com.hyperdm.media.MediaCatalog
 import com.hyperdm.storage.database.HyperDatabase
 import com.hyperdm.storage.database.RoomDownloadJobRepository
-import com.hyperdm.storage.files.MediaStorePublisher
+import com.hyperdm.storage.files.RoutingOutputPublisher
+import com.hyperdm.storage.tabs.FileTabStore
 import com.hyperdm.storage.preferences.DataStoreAiRankingPreferences
 import com.hyperdm.storage.preferences.DataStoreTransferPreferences
 import com.hyperdm.storage.security.KeystoreSecretCipher
@@ -57,6 +62,30 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun tabStore(@ApplicationContext context: Context): TabStore =
+        FileTabStore(File(context.filesDir, "open_tabs.txt"))
+
+    /**
+     * App-wide tab manager. Its scope uses the main dispatcher (not `Main.immediate`) because
+     * the scheduler starts loads synchronously from inside the manager's lock; launching on
+     * immediate would re-enter the manager before that lock is released.
+     */
+    @Provides
+    @Singleton
+    fun tabManager(browser: HyperDMBrowser, tabStore: TabStore): TabManager {
+        // One budget for both the manager's leases and the factory's pooled sessions, so the
+        // real Gecko session count can never exceed maxLiveSessions.
+        val limits = TabLimits()
+        return TabManager(
+            engineFactory = GeckoTabEngineFactory(browser, poolSize = limits.maxLiveSessions),
+            tabStore = tabStore,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
+            limits = limits,
+        )
+    }
+
+    @Provides
+    @Singleton
     fun database(@ApplicationContext context: Context): HyperDatabase = HyperDatabase.create(context)
 
     @Provides
@@ -67,7 +96,7 @@ object AppModule {
     @Provides
     @Singleton
     fun outputPublisher(@ApplicationContext context: Context): OutputPublisher =
-        MediaStorePublisher(context)
+        RoutingOutputPublisher(context)
 
     @Provides
     @Singleton

@@ -4,15 +4,31 @@ import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.hyperdm.app.downloads.DownloadDestinationStore
 import com.hyperdm.app.downloads.DownloadForegroundService
 import com.hyperdm.app.downloads.VideoReadyGate
 import com.hyperdm.app.downloads.toSheetCandidate
-import com.hyperdm.browser.BrowserTabState
-import com.hyperdm.browser.GeckoBrowserSession
-import com.hyperdm.browser.HyperDMBrowser
+import com.hyperdm.browser.geckoview.HandoffApproval
+import com.hyperdm.browser.geckoview.PendingExternalLaunch
+import com.hyperdm.browser.navigation.popup.AdNoticeState
+import com.hyperdm.browser.navigation.popup.ApprovalChipState
+import com.hyperdm.browser.navigation.popup.RequestDisposition
+import com.hyperdm.browser.navigation.redirect.DefaultSiteKeyProvider
+import com.hyperdm.browser.protection.SiteKey
+import com.hyperdm.browser.protection.TabProtectionState
+import com.hyperdm.browser.session.PrivacyMode
+import com.hyperdm.browser.tabs.GeckoTabEngine
+import com.hyperdm.browser.tabs.OpenResult
+import com.hyperdm.browser.tabs.TabEntry
+import com.hyperdm.browser.tabs.TabEvent
+import com.hyperdm.browser.tabs.TabLimits
+import com.hyperdm.browser.tabs.TabManager
+import com.hyperdm.core.preferences.AiRankingPreferencesProvider
 import com.hyperdm.downloads.DownloadJob
 import com.hyperdm.downloads.DownloadQueue
 import com.hyperdm.downloads.DownloadState
@@ -20,27 +36,94 @@ import com.hyperdm.downloads.sheet.DownloadSheetModel
 import com.hyperdm.downloads.sheet.DownloadSheetState
 import com.hyperdm.downloads.sheet.QualityOption
 import com.hyperdm.downloads.sheet.VideoGroup
+import com.hyperdm.media.MediaCandidate
 import com.hyperdm.media.MediaCatalog
+import com.hyperdm.media.ranking.CandidateSnapshot
+import com.hyperdm.media.ranking.LiveRankingConfig
+import com.hyperdm.media.ranking.LiveRankingCoordinator
+import com.hyperdm.media.ranking.LiveRankingOutcome
+import com.hyperdm.media.ranking.OkHttpRankingTransport
+import com.hyperdm.media.ranking.RankingClient
+import com.hyperdm.media.ranking.RankingTarget
+import com.hyperdm.media.ranking.RankingTransportFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import org.mozilla.geckoview.GeckoView
 import java.util.UUID
 import javax.inject.Inject
 
 @HiltViewModel
 class BrowserViewModel @Inject constructor(
     application: Application,
-    private val browser: HyperDMBrowser,
+    private val browser: com.hyperdm.browser.HyperDMBrowser,
     private val catalog: MediaCatalog,
     private val queue: DownloadQueue,
+    private val aiPrefs: AiRankingPreferencesProvider,
+    private val destinationStore: DownloadDestinationStore,
+    private val tabManager: TabManager,
 ) : AndroidViewModel(application) {
 
-    private val session: GeckoBrowserSession = browser.createSession("tab-1")
+    /** Every tab record (virtualized by the UI; at most [TabLimits.maxTabs]). */
+    val tabs: StateFlow<List<TabEntry>> = tabManager.entries
 
-    val state: StateFlow<BrowserTabState> = session.state
+    /** The tab the browser is showing. */
+    val selectedTab: StateFlow<TabEntry?> = tabManager.selected
+
+    /** Limit and crash notifications for the UI. */
+    val tabEvents: SharedFlow<TabEvent> = tabManager.events
+
+    private val _selectedEngine = MutableStateFlow<GeckoTabEngine?>(null)
+
+    /** Live engine of the selected tab, or null while its renderer is being created. */
+    val selectedEngine: StateFlow<GeckoTabEngine?> = _selectedEngine.asStateFlow()
+
+    /** Navigation state of the selected tab's page (back/forward availability, title). */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val selectedPage: StateFlow<com.hyperdm.browser.BrowserTabState?> = _selectedEngine
+        .flatMapLatest { engine -> engine?.session?.state ?: flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val _pendingHandoff = MutableStateFlow<HandoffApproval?>(null)
+
+    /** Same-tab hand-off the guard policy is holding for an explicit user decision. */
+    val pendingHandoff: StateFlow<HandoffApproval?> = _pendingHandoff.asStateFlow()
+
+    private val _pendingExternalLaunch = MutableStateFlow<PendingExternalLaunch?>(null)
+
+    /** External-app hand-off awaiting confirmation; nothing is launched before it. */
+    val pendingExternalLaunch: StateFlow<PendingExternalLaunch?> = _pendingExternalLaunch.asStateFlow()
+
+    private val _popupApproval = MutableStateFlow<ApprovalChipState?>(null)
+
+    /** Popup the guard policy blocked and is offering to open once. */
+    val popupApproval: StateFlow<ApprovalChipState?> = _popupApproval.asStateFlow()
+
+    private val _adNotice = MutableStateFlow<AdNoticeState?>(null)
+
+    /** Quiet ad-protection notice with its one-time Proceed action. */
+    val adNotice: StateFlow<AdNoticeState?> = _adNotice.asStateFlow()
+
+    private val _protectionPanelOpen = MutableStateFlow(false)
+    val protectionPanelOpen: StateFlow<Boolean> = _protectionPanelOpen.asStateFlow()
+
+    /** Protection state (blocks, approvals, relaxation) of the selected tab. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val protectionState: StateFlow<TabProtectionState?> = _selectedEngine
+        .flatMapLatest { engine -> engine?.session?.protection?.state ?: flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val sheetModel = DownloadSheetModel()
     private val videoReadyGate = VideoReadyGate()
@@ -57,7 +140,53 @@ class BrowserViewModel @Inject constructor(
     private val _sheetOpen = MutableStateFlow(false)
     val sheetOpen: StateFlow<Boolean> = _sheetOpen.asStateFlow()
 
+    /** Short, redacted status of the last optional AI ranking attempt, or null when never run. */
+    private val _aiRankingStatus = MutableStateFlow<String?>(null)
+    val aiRankingStatus: StateFlow<String?> = _aiRankingStatus.asStateFlow()
+
     init {
+        // Memory-pressure callbacks reach the manager only once the browser exists.
+        TabMemoryPressure.attach(tabManager)
+        // Restore persisted ordinary tabs (metadata only) now that an Activity owns Gecko.
+        viewModelScope.launch { tabManager.restoreSaved() }
+        // The tab switcher drives which engine is attached; a selected tab that has to
+        // reload gets a fresh engine, so key on both identity and residency.
+        viewModelScope.launch {
+            combine(
+                tabManager.selected,
+                tabManager.entries,
+                tabManager.rendererGeneration,
+            ) { selected, list, generation ->
+                Triple(selected?.tabId, list.firstOrNull { it.tabId == selected?.tabId }?.live == true, generation)
+            }
+                .distinctUntilChanged()
+                .collect { (tabId, _, _) ->
+                    _selectedEngine.value = tabId?.let { tabManager.engineFor(it) as? GeckoTabEngine }
+                }
+        }
+        viewModelScope.launch {
+            // Guard decisions belong to the selected tab's policy; follow the engine.
+            _selectedEngine.collectLatest { engine ->
+                if (engine == null) {
+                    _pendingHandoff.value = null
+                    _pendingExternalLaunch.value = null
+                    _popupApproval.value = null
+                    _adNotice.value = null
+                    return@collectLatest
+                }
+                launch { engine.session.policy.pendingHandoff.collect { _pendingHandoff.value = it } }
+                launch { engine.session.policy.pendingExternalLaunch.collect { _pendingExternalLaunch.value = it } }
+                launch { engine.session.policy.popupApproval.collect { _popupApproval.value = it } }
+                launch { engine.session.policy.popupAdNotice.collect { _adNotice.value = it } }
+            }
+        }
+        viewModelScope.launch {
+            // Switching tabs is a document boundary for media attribution.
+            tabManager.selected
+                .map { it?.tabId }
+                .distinctUntilChanged()
+                .collect { catalog.reset() }
+        }
         viewModelScope.launch {
             browser.observations.collect { observation ->
                 catalog.observe(observation)
@@ -79,36 +208,129 @@ class BrowserViewModel @Inject constructor(
                     }
                 }
         }
-    }
-
-    fun attach(view: org.mozilla.geckoview.GeckoView) {
-        session.attachTo(view)
-    }
-
-    fun detach(view: org.mozilla.geckoview.GeckoView) {
-        session.detachFrom(view)
-    }
-
-    fun openUrl(url: String) {
         viewModelScope.launch {
-            browser.awaitObserver()
-            catalog.reset()
-            session.loadUrl(url)
+            // Optional model ranking. Sorting by ID first means a reorder applied by the model
+            // does not retrigger ranking (no feedback loop); collectLatest drops a request whose
+            // candidate set changed while it was in flight.
+            catalog.candidates
+                .map { list -> list.sortedBy { it.id } }
+                .distinctUntilChanged()
+                .collectLatest { candidates ->
+                    // collectLatest restarts this block on every new candidate set, so the
+                    // delay is a quiet period and an in-flight request is cancelled.
+                    delay(RANKING_DEBOUNCE_MS)
+                    rankWithAi(candidates)
+                }
         }
     }
 
-    override fun onCleared() {
-        session.close()
-        super.onCleared()
+    // ------------------------------------------------------------------------------- tabs
+
+    /** Opens a new tab for [url] (the address bar never replaces what the user is reading). */
+    fun openUrl(url: String) {
+        viewModelScope.launch { tabManager.openTab(url) }
     }
 
-    fun goBack() = session.goBack()
-    fun goForward() = session.goForward()
-    fun reload() = session.reload()
+    /** Opens [count] copies of [url] in one burst (used by the debug stress harness). */
+    suspend fun openBurst(urls: List<String>): OpenResult = tabManager.openTabs(urls)
+
+    fun openTabHere(url: String, privateTab: Boolean = false) {
+        viewModelScope.launch {
+            tabManager.openTab(url, if (privateTab) PrivacyMode.PRIVATE else PrivacyMode.NORMAL)
+        }
+    }
+
+    fun selectTab(tabId: String) {
+        viewModelScope.launch { tabManager.select(tabId) }
+    }
+
+    fun closeTab(tabId: String) {
+        viewModelScope.launch { tabManager.close(tabId) }
+    }
+
+    fun closeAllTabs() {
+        viewModelScope.launch { tabManager.closeAll() }
+    }
+
+    fun retryTab(tabId: String) {
+        viewModelScope.launch { tabManager.retry(tabId) }
+    }
+
+    /** Memory pressure entry point: releases renderers of every tab except the selected one. */
+    fun releaseInactiveTabs() {
+        viewModelScope.launch { tabManager.suspendInactive() }
+    }
+
+    fun goBack() = selectedEngine.value?.goBack()
+    fun goForward() = selectedEngine.value?.goForward()
+    fun reload() = selectedEngine.value?.reload()
+
+    // ---------------------------------------------------------------------------- downloads
 
     fun openSheet() { _sheetOpen.value = true }
     fun closeSheet() { _sheetOpen.value = false }
     fun dismissVideoReady() { _videoReady.value = false }
+
+    /** Approves the pending hand-off and re-issues navigation to its exact destination. */
+    fun approveHandoff() {
+        val engine = selectedEngine.value?.session ?: return
+        val pending = engine.policy.pendingHandoff.value ?: return
+        if (engine.policy.approvePendingHandoff()) {
+            viewModelScope.launch { engine.loadUrl(pending.destinationUrl) }
+        }
+    }
+
+    fun dismissHandoff() = selectedEngine.value?.session?.policy?.dismissPendingHandoff()
+
+    /** Opens the approved popup once: a new tab for a new-tab request, else the current tab. */
+    fun approvePopup() {
+        val engine = selectedEngine.value?.session ?: return
+        val chip = engine.policy.popupApproval.value ?: return
+        when (engine.policy.approvePendingPopup()) {
+            RequestDisposition.NEW_TAB -> openUrl(chip.destination)
+            RequestDisposition.SAME_TAB -> viewModelScope.launch { engine.loadUrl(chip.destination) }
+            null -> Unit
+        }
+    }
+
+    fun dismissPopup() = selectedEngine.value?.session?.policy?.dismissPendingPopup()
+
+    fun proceedAdNotice() = selectedEngine.value?.session?.policy?.proceedAdNotice()
+
+    fun dismissAdNotice() = selectedEngine.value?.session?.policy?.dismissAdNotice()
+
+    // --------------------------------------------------------------------------- protection
+
+    fun openProtectionPanel() { _protectionPanelOpen.value = true }
+
+    fun closeProtectionPanel() { _protectionPanelOpen.value = false }
+
+    /** Temporarily relaxes protection for the selected tab's current site. */
+    fun relaxProtection() {
+        val engine = _selectedEngine.value ?: return
+        val url = engine.session.state.value.url
+        if (url.isBlank()) return
+        engine.session.protection.relaxForSite(SiteKey(DefaultSiteKeyProvider.siteKey(url)))
+    }
+
+    fun undoRelaxation() {
+        _selectedEngine.value?.session?.protection?.undoRelaxation()
+    }
+
+    /** Re-evaluates expiry so an elapsed relaxation restores the previous level. */
+    fun refreshProtection() {
+        _selectedEngine.value?.session?.protection?.snapshot()
+    }
+
+    /** Launches the confirmed external destination exactly once. */
+    fun confirmExternalLaunch() {
+        val url = selectedEngine.value?.session?.policy?.confirmExternalLaunch() ?: return
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        runCatching { getApplication<Application>().startActivity(intent) }
+            .onFailure { Toast.makeText(getApplication(), "No app can open this link", Toast.LENGTH_SHORT).show() }
+    }
+
+    fun dismissExternalLaunch() = selectedEngine.value?.session?.policy?.dismissExternalLaunch()
 
     fun selectQuality(videoId: String, qualityId: String) {
         _sheetState.value = sheetModel.withSelectedQuality(_sheetState.value, videoId, qualityId)
@@ -122,12 +344,15 @@ class BrowserViewModel @Inject constructor(
     }
 
     /**
-     * Save the selected quality for later. The transfer contracts currently start jobs only as
-     * QUEUED — the HELD state has no public entry point yet — so this intent is not wired until
-     * held-job creation exists in [DownloadQueue]. The sheet hides the action accordingly.
+     * Save the selected quality for later. The job is persisted in HELD state and starts only
+     * when the user promotes it from the downloads screen.
      */
     fun saveForLater(videoId: String) {
-        // Held-job creation is not yet exposed by the transfer contracts.
+        val group = _sheetState.value.videos.firstOrNull { it.id == videoId } ?: return
+        val quality = sheetModel.selectedQuality(_sheetState.value, group)
+        val job = buildJob(group, quality, DownloadState.HELD)
+        _sheetOpen.value = false
+        viewModelScope.launch { queue.saveForLater(job) }
     }
 
     /** Explicit user action: reveal the full media URL for the selected quality. */
@@ -152,30 +377,85 @@ class BrowserViewModel @Inject constructor(
     }
 
     private fun enqueueQuality(group: VideoGroup, quality: QualityOption) {
+        val job = buildJob(group, quality, DownloadState.QUEUED)
+        _sheetOpen.value = false
+        viewModelScope.launch {
+            queue.enqueue(job)
+            DownloadForegroundService.start(getApplication())
+        }
+    }
+
+    // ------------------------------------------------------------------------------ ranking
+
+    /**
+     * Asks the configured model to reorder [candidates], then applies the order to the catalog.
+     *
+     * Best effort: the request carries only opaque IDs and fixed metadata fields (never URLs,
+     * page text, cookies, or the API key in any status), and any failure leaves local ranking
+     * in effect without surfacing an error to the browser.
+     */
+    private suspend fun rankWithAi(candidates: List<MediaCandidate>) {
+        if (candidates.isEmpty()) {
+            _aiRankingStatus.value = null
+            return
+        }
+        val saved = aiPrefs.current()
+        val config = LiveRankingConfig(
+            enabled = saved.config.enabled,
+            baseUrl = saved.config.baseUrl,
+            modelId = saved.config.modelId.ifBlank { RankingClient.DEFAULT_MODEL_ID },
+            hasCredential = !saved.credential.isNullOrBlank(),
+        )
+        if (!config.enabled) {
+            _aiRankingStatus.value = null
+            return
+        }
+        val tabId = selectedTab.value?.tabId
+        val documentId = selectedEngine.value?.session?.state?.value?.documentId
+        // The credential is captured here for this attempt only; LiveRankingConfig never holds it.
+        val credential = saved.credential
+        val coordinator = LiveRankingCoordinator(
+            transportFactory = RankingTransportFactory { cfg ->
+                OkHttpRankingTransport(cfg.baseUrl, credential)
+            },
+        )
+        val result = coordinator.rank(
+            target = RankingTarget(tabId, documentId),
+            candidates = candidates,
+            config = config,
+            currentSnapshot = {
+                CandidateSnapshot.of(catalog.candidates.value, tabId, documentId)
+            },
+        )
+        when (val outcome = result.outcome) {
+            is LiveRankingOutcome.ModelApplied -> catalog.rankWithModel(outcome.order)
+            is LiveRankingOutcome.LocalFallback -> Unit
+        }
+        _aiRankingStatus.value = result.status
+    }
+
+    // ---------------------------------------------------------------------------- job build
+
+    private fun buildJob(group: VideoGroup, quality: QualityOption, state: DownloadState): DownloadJob {
         val now = System.currentTimeMillis()
-        val fileName = ensureExtension(group.displayName, quality.contentType)
-        val job = DownloadJob(
+        return DownloadJob(
             id = UUID.randomUUID().toString(),
             url = quality.url,
             hostLabel = group.hostLabel,
-            fileName = fileName,
-            state = DownloadState.QUEUED,
+            fileName = ensureExtension(group.displayName, quality.contentType),
+            state = state,
             totalBytes = group.contentLength ?: 0L,
             downloadedBytes = 0L,
             tempPath = null,
             publishedUri = null,
-            destination = null,
+            // Snapshot the chosen destination so a later change never moves an in-flight job.
+            destination = destinationStore.current(),
             errorReason = null,
             createdAt = now,
             updatedAt = now,
             tabId = group.tabId,
             documentId = group.documentId,
         )
-        _sheetOpen.value = false
-        viewModelScope.launch {
-            queue.enqueue(job)
-            DownloadForegroundService.start(getApplication())
-        }
     }
 
     private fun ensureExtension(displayName: String?, contentType: String?): String {
@@ -190,4 +470,9 @@ class BrowserViewModel @Inject constructor(
     }
 
     private fun now(): Long = System.currentTimeMillis()
+
+    private companion object {
+        /** Quiet period before an optional ranking request, so a page's bursts coalesce. */
+        const val RANKING_DEBOUNCE_MS = 700L
+    }
 }

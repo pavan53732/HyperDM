@@ -1,9 +1,13 @@
 package com.hyperdm.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
@@ -17,12 +21,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.hyperdm.app.browser.BrowserScreen
 import com.hyperdm.app.browser.BrowserViewModel
@@ -32,14 +38,19 @@ import com.hyperdm.app.manage.ManageScreen
 import com.hyperdm.app.manage.ManageViewModel
 import com.hyperdm.app.manage.PendingShare
 import com.hyperdm.app.settings.ai.AiRankingScreen
+import com.hyperdm.app.tabs.TabSwitcherScreen
+import com.hyperdm.app.tabs.TabsViewModel
 import com.hyperdm.app.ui.theme.HyperDMTheme
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        requestNotificationPermission()
         handleSendIntent(intent)
+        maybeRunTabStress(intent)
         setContent {
             HyperDMTheme {
                 val context = LocalContext.current
@@ -55,6 +66,18 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
+     * Android 13+ requires POST_NOTIFICATIONS for the download progress notification to be
+     * visible. The foreground service itself still runs when it is denied.
+     */
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_POST_NOTIFICATIONS)
+        }
+    }
+
+    /**
      * Accepts a shared text link (ACTION_SEND) into [PendingShare] so the Manage screen can
      * offer it for import. In-memory only; shared text is never persisted.
      */
@@ -63,38 +86,70 @@ class MainActivity : ComponentActivity() {
             PendingShare.accept(intent.getStringExtra(Intent.EXTRA_TEXT))
         }
     }
+
+    /**
+     * Starts the 1000-tab stress harness when the launch intent carries its extras.
+     * The harness lives in `src/debug`; reflection keeps it out of the release build.
+     */
+    private fun maybeRunTabStress(intent: Intent) {
+        if (!BuildConfig.DEBUG) return
+        runCatching {
+            val runner = Class.forName("com.hyperdm.app.stress.TabStressRunner")
+            val instance = runner.getField("INSTANCE").get(null)
+            runner.getMethod("maybeRun", ComponentActivity::class.java, Intent::class.java)
+                .invoke(instance, this, intent)
+        }
+    }
+
+    private companion object {
+        const val REQUEST_POST_NOTIFICATIONS = 1001
+    }
 }
 
 @Composable
 private fun AppNav() {
     val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+
+    fun go(route: String) {
+        // Single top-level instance each; no duplicate back-stack entries.
+        navController.navigate(route) {
+            launchSingleTop = true
+            popUpTo(navController.graph.startDestinationId) { saveState = true }
+            restoreState = true
+        }
+    }
+
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = false,
-                    onClick = { navController.navigate("browser") { popUpTo("browser") } },
-                    icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                    label = { Text("Browser") },
-                )
-                NavigationBarItem(
-                    selected = false,
-                    onClick = { navController.navigate("downloads") { popUpTo("downloads") } },
-                    icon = { Icon(Icons.Filled.Download, contentDescription = null) },
-                    label = { Text("Downloads") },
-                )
-                NavigationBarItem(
-                    selected = false,
-                    onClick = { navController.navigate("settings/ai-ranking") { popUpTo("settings/ai-ranking") } },
-                    icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                    label = { Text("Settings") },
-                )
-                NavigationBarItem(
-                    selected = false,
-                    onClick = { navController.navigate("manage") { popUpTo("manage") } },
-                    icon = { Icon(Icons.Filled.Star, contentDescription = null) },
-                    label = { Text("Manage") },
-                )
+            if (currentRoute != "tabs") {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = currentRoute == "browser",
+                        onClick = { go("browser") },
+                        icon = { Icon(Icons.Filled.Home, contentDescription = null) },
+                        label = { Text("Browser") },
+                    )
+                    NavigationBarItem(
+                        selected = currentRoute == "downloads",
+                        onClick = { go("downloads") },
+                        icon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                        label = { Text("Downloads") },
+                    )
+                    NavigationBarItem(
+                        selected = currentRoute == "settings/ai-ranking",
+                        onClick = { go("settings/ai-ranking") },
+                        icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
+                        label = { Text("Settings") },
+                    )
+                    NavigationBarItem(
+                        selected = currentRoute == "manage",
+                        onClick = { go("manage") },
+                        icon = { Icon(Icons.Filled.Star, contentDescription = null) },
+                        label = { Text("Manage") },
+                    )
+                }
             }
         },
     ) { padding ->
@@ -105,7 +160,11 @@ private fun AppNav() {
         ) {
             composable("browser") {
                 val vm: BrowserViewModel = hiltViewModel()
-                BrowserScreen(vm)
+                BrowserScreen(vm, onOpenTabs = { navController.navigate("tabs") })
+            }
+            composable("tabs") {
+                val vm: TabsViewModel = hiltViewModel()
+                TabSwitcherScreen(vm, onBack = { navController.popBackStack() })
             }
             composable("downloads") {
                 val vm: DownloadsViewModel = hiltViewModel()

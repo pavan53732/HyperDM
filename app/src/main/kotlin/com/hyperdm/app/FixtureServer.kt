@@ -2,21 +2,86 @@ package com.hyperdm.app
 
 import android.content.Context
 import android.content.res.AssetManager
-import java.net.ServerSocket
-import java.net.Socket
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.Collections
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
- * Debug-only loopback server that serves the synthetic fixtures under
- * `assets/hyperdm-fixtures/`. It is inert in release builds (guarded by BuildConfig.DEBUG).
+ * Debug-only loopback server for the synthetic fixtures.
+ *
+ * Routes:
+ *  - `/stress/<id>?mode=fast|slow|timeout|heavy` serves generated stress pages. Every page has a
+ *    unique `STRESS-<id>-READY` document title (and a visible body marker), so a completion is
+ *    observed from the page itself through GeckoView's onTitleChange, never from a request count.
+ *  - Any other path keeps the original asset behaviour: `/` serves `test_page.html`, and
+ *    `/media.mp4`, `/test_page.html`, ... are read from `assets/hyperdm-fixtures/`.
+ *
+ * Every connection is handled on a bounded daemon worker pool: one stalled page can no longer
+ * block the accept loop or every other tab. `timeout` connections are held open without a
+ * response and closed by a daemon scheduler, so a 120 s hold costs no worker thread and does not
+ * block shutdown.
+ *
+ * It is inert in release builds (guarded by [BuildConfig.DEBUG]).
  */
 object FixtureServer {
 
     private const val FIXTURE_DIR = "hyperdm-fixtures"
+    private const val STRESS_PREFIX = "/stress/"
+    private const val SLOW_DELAY_MS = 300L
+    private const val TIMEOUT_HOLD_MS = 120_000L
+    private const val REQUEST_TIMEOUT_MS = 2_000
+    private const val WORKER_THREADS = 16
+    private const val WORKER_QUEUE = 512
+    private const val HEAVY_PAGE_MIN_CHARS = 200_000
+    private const val HEAVY_ROWS = 2_000
+    private val STRESS_ID = Regex("[A-Za-z0-9_-]{1,32}")
+
+    @Volatile
     private var port: Int = -1
+
     private val ready = CountDownLatch(1)
+
+    /** Serializes reads from the asset manager, which is shared by every worker thread. */
+    private val assetLock = Any()
+
+    /** Bounded worker pool: at most [WORKER_THREADS] requests are handled at once. */
+    private val workers: ThreadPoolExecutor by lazy {
+        ThreadPoolExecutor(
+            WORKER_THREADS,
+            WORKER_THREADS,
+            30L,
+            TimeUnit.SECONDS,
+            ArrayBlockingQueue<Runnable>(WORKER_QUEUE),
+            ThreadFactory { runnable ->
+                Thread(runnable, "HyperDMFixtureWorker").apply { isDaemon = true }
+            },
+        ).apply { allowCoreThreadTimeOut(true) }
+    }
+
+    /** Closes held `timeout` connections; daemon so it never blocks process shutdown. */
+    private val holds: ScheduledThreadPoolExecutor by lazy {
+        ScheduledThreadPoolExecutor(
+            1,
+            ThreadFactory { runnable ->
+                Thread(runnable, "HyperDMFixtureHold").apply { isDaemon = true }
+            },
+        ).apply { removeOnCancelPolicy = true }
+    }
+
+    /** Sockets held open for `timeout` pages, closed by [holds] or never (process exit). */
+    private val heldSockets: MutableSet<Socket> =
+        Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
 
     @Synchronized
     fun start(context: Context): String? {
@@ -29,19 +94,36 @@ object FixtureServer {
             isDaemon = true
             start()
         }
-        runCatching { ready.await() }
+        runCatching { ready.await(5, TimeUnit.SECONDS) }
         return if (port > 0) pageUrl() else null
     }
 
     fun pageUrl(): String = "http://127.0.0.1:$port/test_page.html"
 
+    /** Loopback base URL, or null before [start] bound the port. */
+    fun baseUrl(): String? = port.takeIf { it > 0 }?.let { "http://127.0.0.1:$it" }
+
     private fun runServer(assets: AssetManager) {
         try {
-            ServerSocket(0).use { socket ->
+            // Bound to loopback only: the fixtures are for this device, not the network.
+            ServerSocket(0, 64, InetAddress.getByName("127.0.0.1")).use { socket ->
                 port = socket.localPort
                 ready.countDown()
-                while (true) {
-                    handle(socket.accept(), assets)
+                while (!socket.isClosed) {
+                    val client = try {
+                        socket.accept()
+                    } catch (_: Exception) {
+                        if (socket.isClosed) break else {
+                            Thread.sleep(10)
+                            continue
+                        }
+                    }
+                    try {
+                        workers.execute { handle(client, assets) }
+                    } catch (_: RejectedExecutionException) {
+                        // Bounded pool saturated: drop this connection instead of blocking accept.
+                        runCatching { client.close() }
+                    }
                 }
             }
         } catch (_: Exception) {
@@ -50,28 +132,131 @@ object FixtureServer {
     }
 
     private fun handle(client: Socket, assets: AssetManager) {
-        client.use { s ->
-            val reader = BufferedReader(InputStreamReader(s.getInputStream()))
+        var held = false
+        try {
+            client.tcpNoDelay = true
+            client.soTimeout = REQUEST_TIMEOUT_MS
+            val reader = BufferedReader(InputStreamReader(client.getInputStream(), Charsets.ISO_8859_1))
             val requestLine = reader.readLine() ?: return
-            val path = requestLine.split(" ").getOrNull(1)?.substringBefore('?') ?: "/"
-            val assetPath = if (path == "/") "$FIXTURE_DIR/test_page.html" else "$FIXTURE_DIR$path"
-            val bytes = runCatching {
-                assets.open(assetPath).use { it.readBytes() }
-            }.getOrNull()
-            val out = s.getOutputStream()
-            if (bytes == null) {
-                out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".toByteArray())
-            } else {
-                val contentType = contentTypeFor(assetPath)
-                out.write(
-                    ("HTTP/1.1 200 OK\r\nContent-Type: $contentType\r\n" +
-                        "Content-Length: ${bytes.size}\r\nAccess-Control-Allow-Origin: *\r\n\r\n")
-                        .toByteArray(),
-                )
-                out.write(bytes)
+            val parts = requestLine.split(' ')
+            val method = parts.getOrNull(0)?.uppercase() ?: return
+            val target = parts.getOrNull(1) ?: "/"
+            val headOnly = method == "HEAD"
+            if (method != "GET" && !headOnly) {
+                respond(client, "405 Method Not Allowed", null, ByteArray(0), headOnly = true)
+                return
             }
-            out.flush()
+
+            val path = target.substringBefore('?')
+            if (path.startsWith(STRESS_PREFIX)) {
+                val id = path.removePrefix(STRESS_PREFIX)
+                val mode = queryParameter(target, "mode") ?: "fast"
+                if (!STRESS_ID.matches(id)) {
+                    respond(client, "400 Bad Request", TEXT, "bad stress id".toByteArray(), headOnly)
+                    return
+                }
+                when (mode) {
+                    "fast" -> servePage(client, stressPage(id, mode), headOnly)
+                    "slow" -> {
+                        Thread.sleep(SLOW_DELAY_MS)
+                        servePage(client, stressPage(id, mode), headOnly)
+                    }
+                    "heavy" -> servePage(client, stressPage(id, mode), headOnly)
+                    "timeout" -> {
+                        holdOpen(client)
+                        held = true
+                    }
+                    else -> respond(client, "400 Bad Request", TEXT, "unknown mode".toByteArray(), headOnly)
+                }
+                return
+            }
+
+            val assetPath = if (path == "/") "$FIXTURE_DIR/test_page.html" else "$FIXTURE_DIR$path"
+            val bytes = synchronized(assetLock) {
+                runCatching { assets.open(assetPath).use { it.readBytes() } }.getOrNull()
+            }
+            if (bytes == null) {
+                respond(client, "404 Not Found", null, ByteArray(0), headOnly)
+            } else {
+                respond(client, "200 OK", contentTypeFor(assetPath), bytes, headOnly)
+            }
+        } catch (_: Exception) {
+            // Client went away or the request was malformed; the socket is closed below.
+        } finally {
+            if (!held) runCatching { client.close() }
         }
+    }
+
+    /** Holds [client] without sending a response; a daemon task closes it after the hold. */
+    private fun holdOpen(client: Socket) {
+        heldSockets.add(client)
+        holds.schedule({
+            heldSockets.remove(client)
+            runCatching { client.close() }
+        }, TIMEOUT_HOLD_MS, TimeUnit.MILLISECONDS)
+    }
+
+    private fun servePage(client: Socket, body: ByteArray, headOnly: Boolean) =
+        respond(client, "200 OK", "text/html; charset=utf-8", body, headOnly)
+
+    private fun respond(
+        client: Socket,
+        status: String,
+        contentType: String?,
+        body: ByteArray,
+        headOnly: Boolean,
+    ) {
+        val header = buildString {
+            append("HTTP/1.1 ").append(status).append("\r\n")
+            if (contentType != null) append("Content-Type: ").append(contentType).append("\r\n")
+            append("Content-Length: ").append(body.size).append("\r\n")
+            append("Cache-Control: no-store\r\n")
+            append("Access-Control-Allow-Origin: *\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        val out = client.getOutputStream()
+        out.write(header.toByteArray(Charsets.ISO_8859_1))
+        if (!headOnly && body.isNotEmpty()) out.write(body)
+        out.flush()
+    }
+
+    /**
+     * One synthetic page. Its title is the unique ready marker; the body repeats it visibly so a
+     * screenshot or a DOM read can confirm the same document.
+     */
+    private fun stressPage(id: String, mode: String): ByteArray {
+        val marker = "STRESS-$id-READY"
+        val page = StringBuilder(if (mode == "heavy") HEAVY_PAGE_MIN_CHARS else 512)
+        page.append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n")
+        page.append("<meta charset=\"utf-8\" />\n")
+        page.append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n")
+        page.append("<title>").append(marker).append("</title>\n")
+        page.append("<style>body{font-family:sans-serif;margin:0;padding:16px;background:#111;color:#eee}")
+        page.append(".row{font-size:12px;color:#888;margin:2px 0}</style>\n")
+        page.append("</head>\n<body>\n")
+        page.append("<h1 id=\"marker\">").append(marker).append("</h1>\n")
+        page.append("<p id=\"mode\">mode=").append(mode).append("</p>\n")
+        if (mode == "heavy") {
+            repeat(HEAVY_ROWS) { index ->
+                page.append("<div class=\"row\" data-i=\"").append(index).append("\">row ")
+                    .append(index).append(" lorem ipsum dolor sit amet consectetur adipiscing elit</div>\n")
+            }
+            var pad = 0
+            while (page.length < HEAVY_PAGE_MIN_CHARS) {
+                page.append("<p class=\"pad\">padding ").append(pad++)
+                    .append(" text for memory pressure runs</p>\n")
+            }
+        }
+        page.append("</body>\n</html>\n")
+        return page.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    private fun queryParameter(target: String, name: String): String? {
+        val query = target.substringAfter('?', "")
+        if (query.isEmpty()) return null
+        return query.split('&')
+            .firstOrNull { it.substringBefore('=') == name }
+            ?.substringAfter('=', "")
     }
 
     private fun contentTypeFor(path: String): String = when {
@@ -80,4 +265,6 @@ object FixtureServer {
         path.endsWith(".webm") -> "video/webm"
         else -> "application/octet-stream"
     }
+
+    private const val TEXT = "text/plain; charset=utf-8"
 }

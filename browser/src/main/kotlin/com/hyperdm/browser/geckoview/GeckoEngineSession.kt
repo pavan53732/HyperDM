@@ -157,7 +157,7 @@ class GeckoEngineSession(
 }
 
 /** Translates a GeckoView [GeckoSession.NavigationDelegate.LoadRequest] into the engine-neutral [NavigationRequest]. */
-private fun GeckoSession.NavigationDelegate.LoadRequest.toHyperDm(
+internal fun GeckoSession.NavigationDelegate.LoadRequest.toHyperDm(
     isSubframe: Boolean = false,
 ): NavigationRequest = NavigationRequest(
     url = uri,

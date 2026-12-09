@@ -6,95 +6,166 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Tab
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hyperdm.app.downloads.DownloadSheetContent
 import com.hyperdm.app.downloads.VideoReadyBanner
+import com.hyperdm.browser.tabs.TabEvent
+import com.hyperdm.browser.tabs.TabLoadState
 import org.mozilla.geckoview.GeckoView
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BrowserScreen(viewModel: BrowserViewModel) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+fun BrowserScreen(viewModel: BrowserViewModel, onOpenTabs: () -> Unit) {
+    val tabs by viewModel.tabs.collectAsStateWithLifecycle()
+    val selected by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val engine by viewModel.selectedEngine.collectAsStateWithLifecycle()
+    val page by viewModel.selectedPage.collectAsStateWithLifecycle()
     val sheetState by viewModel.sheetState.collectAsStateWithLifecycle()
     val videoReady by viewModel.videoReady.collectAsStateWithLifecycle()
     val revealed by viewModel.revealed.collectAsStateWithLifecycle()
     val sheetOpen by viewModel.sheetOpen.collectAsStateWithLifecycle()
+    val pendingHandoff by viewModel.pendingHandoff.collectAsStateWithLifecycle()
+    val pendingExternalLaunch by viewModel.pendingExternalLaunch.collectAsStateWithLifecycle()
+    val popupApproval by viewModel.popupApproval.collectAsStateWithLifecycle()
+    val adNotice by viewModel.adNotice.collectAsStateWithLifecycle()
+    val protection by viewModel.protectionState.collectAsStateWithLifecycle()
+    val protectionOpen by viewModel.protectionPanelOpen.collectAsStateWithLifecycle()
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(protection?.relaxation?.expiresAtEpochMs) {
+        while (protection?.relaxation != null) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1_000)
+        }
+        // The controller restores the previous level only when asked after expiry.
+        if (protection?.relaxation?.expiresAtEpochMs?.let { it in 1..nowMs } == true) {
+            viewModel.refreshProtection()
+        }
+    }
+    val protectionModel = protection?.let { panelModel(it, nowMs) }
 
     var address by remember { mutableStateOf("") }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
 
-    val context = androidx.compose.ui.platform.LocalContext.current
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        if (com.hyperdm.app.BuildConfig.DEBUG && state.url.isBlank()) {
-            com.hyperdm.app.FixtureServer.start(context)?.let { viewModel.openUrl(it) }
+    fun submitAddress() {
+        val input = address.ifBlank { selected?.url ?: "" }
+        if (input.isNotBlank()) viewModel.openUrl(normalize(input))
+        address = ""
+    }
+
+    LaunchedEffect(Unit) {
+        if (com.hyperdm.app.BuildConfig.DEBUG) {
+            // Give restoration a moment so a restarted app does not gain an extra fixture tab.
+            kotlinx.coroutines.delay(500)
+            if (tabs.isEmpty()) {
+                com.hyperdm.app.FixtureServer.start(context)?.let { viewModel.openUrl(it) }
+            }
+        }
+    }
+    LaunchedEffect(selected?.tabId) {
+        // Never carry a half-typed address into a different tab.
+        address = ""
+    }
+    LaunchedEffect(Unit) {
+        viewModel.tabEvents.collect { event ->
+            when (event) {
+                is TabEvent.LimitReached ->
+                    snackbarHostState.showSnackbar("Tab limit reached: ${event.limit} tabs open.")
+                is TabEvent.TabCrashed ->
+                    snackbarHostState.showSnackbar("A tab's renderer crashed. Open Tabs to retry it.")
+            }
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    OutlinedTextField(
-                        value = address.ifBlank { state.url },
-                        onValueChange = { address = it },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Search or enter address") },
-                    )
-                },
-                navigationIcon = {
-                    Row {
-                        IconButton(onClick = { viewModel.goBack() }) {
-                            Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                        IconButton(onClick = { viewModel.goForward() }) {
-                            Icon(Icons.Filled.ArrowForward, contentDescription = "Forward")
-                        }
-                        IconButton(onClick = { viewModel.reload() }) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
-                        }
+    Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            BrowserToolbar(
+                address = address.ifBlank { selected?.url ?: "" },
+                onAddressChange = { address = it },
+                onSubmit = ::submitAddress,
+                tabCount = tabs.size,
+                onBack = { viewModel.goBack() },
+                onForward = { viewModel.goForward() },
+                onReload = { viewModel.reload() },
+                backEnabled = page?.canGoBack == true,
+                forwardEnabled = page?.canGoForward == true,
+                reloadEnabled = !page?.url.isNullOrBlank(),
+                onDownload = { viewModel.openSheet() },
+                downloadCount = sheetState.confirmedVideoCount,
+                onOpenTabs = onOpenTabs,
+                onProtection = { viewModel.openProtectionPanel() },
+            )
+            protectionModel?.let { model ->
+                ProtectionRelaxedBar(model = model, onUndo = { viewModel.undoRelaxation() })
+            }
+            selected?.takeIf { it.state == TabLoadState.LOADING }?.let {
+                LinearProgressIndicator(
+                    progress = { it.progress / 100f },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            ProtectionBannerColumn(
+                banners = bannersFor(
+                    popupApproval = popupApproval,
+                    adNotice = adNotice,
+                    handoffHost = pendingHandoff?.destinationHost,
+                    externalHost = pendingExternalLaunch?.destinationHost,
+                ),
+                onPrimary = { banner ->
+                    when (banner.kind) {
+                        Kind.POPUP_APPROVAL -> viewModel.approvePopup()
+                        Kind.AD_NOTICE -> viewModel.proceedAdNotice()
+                        Kind.HANDOFF -> viewModel.approveHandoff()
+                        Kind.EXTERNAL_LAUNCH -> viewModel.confirmExternalLaunch()
                     }
                 },
-                actions = {
-                    IconButton(onClick = { viewModel.openSheet() }) {
-                        Icon(
-                            Icons.Filled.Download,
-                            contentDescription = "Download (${sheetState.confirmedVideoCount})",
-                        )
+                onDismiss = { banner ->
+                    when (banner.kind) {
+                        Kind.POPUP_APPROVAL -> viewModel.dismissPopup()
+                        Kind.AD_NOTICE -> viewModel.dismissAdNotice()
+                        Kind.HANDOFF -> viewModel.dismissHandoff()
+                        Kind.EXTERNAL_LAUNCH -> viewModel.dismissExternalLaunch()
                     }
-                    Text(
-                        text = "Download (${sheetState.confirmedVideoCount})",
-                        modifier = Modifier.padding(end = 12.dp).align(Alignment.CenterVertically),
-                    )
                 },
             )
-        },
-    ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
             if (videoReady) {
                 VideoReadyBanner(
                     onOpenSheet = {
@@ -104,35 +175,51 @@ fun BrowserScreen(viewModel: BrowserViewModel) {
                     onDismiss = { viewModel.dismissVideoReady() },
                 )
             }
-            Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = state.title.ifBlank { state.url },
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Button(onClick = {
-                        val input = address.ifBlank { state.url }
-                        viewModel.openUrl(normalize(input))
-                        address = ""
-                    }) {
-                        Text("Go")
+            selected?.takeIf { it.state == TabLoadState.FAILED }?.let { failed ->
+                Surface(color = MaterialTheme.colorScheme.errorContainer) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = failed.lastError ?: "This tab failed to load.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { viewModel.retryTab(failed.tabId) }) { Text("Retry") }
                     }
                 }
             }
             Box(Modifier.fillMaxSize()) {
-                AndroidView(
-                    factory = { context ->
-                        GeckoView(context).also { viewModel.attach(it) }
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                    onRelease = { viewModel.detach(it) },
-                )
+                val current = engine
+                if (current == null) {
+                    Text(
+                        text = if (tabs.isEmpty()) "Open a tab to start browsing." else "Preparing tab…",
+                        modifier = Modifier.align(Alignment.Center),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                } else {
+                    // A different engine must get a fresh GeckoView, never a re-set session.
+                    key(current.session) {
+                        AndroidView(
+                            factory = { ctx ->
+                                GeckoView(ctx).also { current.session.attachTo(it) }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                            onRelease = { current.session.detachFrom(it) },
+                        )
+                    }
+                }
+                if (protectionOpen && protectionModel != null) {
+                    ProtectionPanel(
+                        model = protectionModel,
+                        onUndo = { viewModel.undoRelaxation() },
+                        onRelax = { viewModel.relaxProtection() },
+                        onClose = { viewModel.closeProtectionPanel() },
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
             }
         }
     }
@@ -140,7 +227,7 @@ fun BrowserScreen(viewModel: BrowserViewModel) {
     if (sheetOpen) {
         DownloadSheetContent(
             state = sheetState,
-            saveForLaterSupported = false,
+            saveForLaterSupported = true,
             revealed = revealed,
             onDismiss = { viewModel.closeSheet() },
             onSelectQuality = { videoId, qualityId -> viewModel.selectQuality(videoId, qualityId) },
@@ -150,6 +237,74 @@ fun BrowserScreen(viewModel: BrowserViewModel) {
             onCopy = { videoId, qualityId -> viewModel.copyUrl(videoId, qualityId) },
             onHideReveal = { viewModel.clearReveal() },
         )
+    }
+}
+
+/**
+ * One compact toolbar: navigation icons, a full-width address pill, the media download entry,
+ * and the tab-count chip. There is no second URL row - submitting happens from the pill.
+ */
+@Composable
+private fun BrowserToolbar(
+    address: String,
+    onAddressChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    tabCount: Int,
+    downloadCount: Int,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onReload: () -> Unit,
+    backEnabled: Boolean,
+    forwardEnabled: Boolean,
+    reloadEnabled: Boolean,
+    onDownload: () -> Unit,
+    onOpenTabs: () -> Unit,
+    onProtection: () -> Unit,
+) {
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack, enabled = backEnabled, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+            IconButton(onClick = onForward, enabled = forwardEnabled, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
+            }
+            IconButton(onClick = onReload, enabled = reloadEnabled, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Filled.Refresh, contentDescription = "Reload")
+            }
+            OutlinedTextField(
+                value = address,
+                onValueChange = onAddressChange,
+                singleLine = true,
+                modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                placeholder = { Text("Search or enter address", maxLines = 1) },
+                textStyle = MaterialTheme.typography.bodyMedium,
+                shape = MaterialTheme.shapes.extraLarge,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { onSubmit() }),
+                trailingIcon = {
+                    IconButton(onClick = onSubmit) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Go")
+                    }
+                },
+            )
+            IconButton(onClick = onProtection, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Filled.Shield, contentDescription = "Site protection")
+            }
+            IconButton(onClick = onDownload, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Filled.Download, contentDescription = "Download ($downloadCount)")
+            }
+            AssistChip(
+                onClick = onOpenTabs,
+                label = { Text("$tabCount") },
+                leadingIcon = {
+                    Icon(Icons.Filled.Tab, contentDescription = null, modifier = Modifier.size(14.dp))
+                },
+            )
+        }
     }
 }
 

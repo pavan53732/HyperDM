@@ -1,0 +1,206 @@
+# HyperDM verification report
+
+Date: 2026-12-08 · Branch: `main` · Base commit: `aceddb5`
+
+All work is local (no commit, no push). Results below are from this machine only.
+
+## Environment
+
+- Windows 11, Microsoft JDK 21 (`jdk-21.0.9.10-hotspot`), Android SDK at `%LOCALAPPDATA%/Android/Sdk`
+- Gradle wrapper 8.11.1, AGP 8.10.1, Kotlin/Compose 2.2.21, compile/target SDK 36, min SDK 26
+- GeckoView `130.0.20240913135723`
+- Emulator: `Medium_Phone_API_37.0`, serial `emulator-5554`, API 37, x86_64, **page size 4096**
+
+## Build and unit tests
+
+`gradlew.bat testDebugUnitTest :app:assembleDebug` → **BUILD SUCCESSFUL**
+
+| Module | Tests | Failures | Errors |
+|---|---:|---:|---:|
+| core | 2 | 0 | 0 |
+| browser | 257 | 0 | 0 |
+| media | 308 | 0 | 0 |
+| downloads | 69 | 0 | 0 |
+| storage | 62 | 0 | 0 |
+| app | 68 | 0 | 0 |
+| **Total** | **766** | **0** | **0** |
+
+New suites integrated in this pass (all executed, none skipped):
+
+- `browser/src/test/.../geckoview/LiveNavigationPolicyHooksTest.kt` — 8 tests (popup blocking/approval, sign-in allow, popup fallback, ad notice, document-change invalidation, redirect hops, external launch).
+- `media/src/test/.../manifest/ManifestResolverTest.kt` — 15 tests (HLS/DASH ready, live/DRM/encryption unsupported, status mapping, cap, redaction, context passthrough).
+- `media/src/test/.../ranking/LiveRankingCoordinatorTest.kt` — 16 tests (permutation validation, outdated snapshot, fallback, metadata-only request).
+- `media/src/test/.../MediaCatalogTest.kt` — 9 tests (document attribution, stale-document rejection, model-order apply/ignore/drop).
+
+`gradlew.bat :app:assembleRelease` → **BUILD SUCCESSFUL** (unsigned, no minify).
+
+## APK verification
+
+| Check | Debug | Release |
+|---|---|---|
+| Path | `app/build/outputs/apk/debug/app-debug.apk` | `app/build/outputs/apk/release/app-release-unsigned.apk` |
+| Size | 648,266,772 B | 640,857,584 B |
+| SHA-256 | `b0861eb5b7338ade712d43ab9a5a38512b683526c335894809b93c71f6bec93a` | `98244d47124dc27ba2f8571b10458d029a609272f4110d36401daf18e7b78048` |
+| Signature | Valid, `CN=Android Debug` (cert SHA-256 `4e8012…b307`) | Unsigned (expected) |
+| ZIP alignment (`zipalign -c -P 16 -v 4`) | Pass | Pass |
+| ABIs | arm64-v8a, armeabi-v7a, x86, x86_64 | same |
+
+### 16 KB page compatibility: blocked
+
+- Every GeckoView native library in the APK (48 libraries, including `libxul.so`, `libnss3.so`, `libmozglue.so`) has `PT_LOAD p_align = 4096`. ZIP alignment is fine; **ELF LOAD alignment is not 16 KB compatible**.
+- A cached GeckoView `161.0.20261118180411` AAR was inspected: its native libs have minimum `p_align = 16384`, so an upgrade would fix the ELF check.
+- Upgrading was attempted and reverted: GeckoView 161 pulls `androidx.core 1.19.1`, `lifecycle 2.11.0`, `media3 1.11.1` and `kotlin-stdlib 2.4.21`, which require **AGP 9.1.0+, compileSdk 37, and a newer Kotlin**. That is a platform migration, not a version bump; the pin stays at 130.
+- **Runtime 16 KB support is unverified and must not be claimed.** The only AVD uses 4 KB pages, so it cannot exercise a 16 KB device.
+
+## Emulator regression (API 37, `emulator-5554`)
+
+Controlled fixture page (`http://127.0.0.1:34865/test_page.html`, served by the debug `FixtureServer`) with one 46,609-byte H.264/AAC MP4.
+
+1. **Detection:** page loaded, "Video ready" banner shown, Download count = 1.
+2. **Download:** sheet listed `127.0.0.1/… · 47 KB`; "Download now" → job `COMPLETED` on the Downloads screen.
+3. **Publication:** `/sdcard/Download/HyperDM/video-1796673345218.mp4`, pulled and hashed:
+   `1b76ed649fc8cf6f29ff01c866f20e077b97a135a112f8cabac0a5f081f45fee` — **matches the source asset**.
+4. **Playback:** "Open" launched `com.google.android.apps.photos` (`HostPhotoPagerActivity`); no AndroidRuntime crash.
+5. **Held job:** "Save for later" → `HELD`; Downloads → "Download now" → `COMPLETED`; second file published (`video-1796673705204.mp4`).
+6. **Service lifecycle:** after completion no HyperDM foreground service remains and no download notification is posted; channel `hyperdm_downloads` is registered.
+7. **SAF destination:** Downloads → Change → system folder picker → created and selected `Download/HyperDM/SafTest` → label showed `Save to: Download/HyperDM/SafTest`. A new download was written to that tree (`video-1796679840582.mp4`) and its SHA-256 matched the source. "Default" restored `Downloads/HyperDM`.
+
+### Defects found and fixed by these runs
+
+- `SafTreeDestination.publish` passed the bare tree URI to `DocumentsContract.createDocument`, which the DocumentsProvider rejects (`IllegalArgumentException: Invalid URI`), failing every SAF publication. It now resolves the tree's document URI with `buildDocumentUriUsingTree`. There is no unit test for this adapter (no Robolectric in `:storage`); the fix is verified on-device only.
+- `RoutingOutputPublisher` initially routed only `saf:`-prefixed destinations, but the picker stores the raw tree URI, so the first SAF download silently went to MediaStore. It now accepts both forms.
+
+No `FATAL EXCEPTION` / `AndroidRuntime` crash occurred during the run. GeckoView logs `No listener for GeckoView:ContentPermission`, because no `permissionDelegate` is installed yet.
+
+## 1,000-tab reliability (`docs/TAB_STRESS_PLAN.md`)
+
+Emulator: `Medium_Phone_API_37.0`, serial `emulator-5554`, API 37, x86_64, 4,006,180 kB RAM
+(~3.9 GB), **4 KB pages**. Harness: `tools/stress/run_tab_stress.sh <count> <mode> [extras]`,
+which launches the debug app with `stress_*` intent extras, reads `HYPERDM_STRESS` logcat
+lines, and independently recounts distinct page-ready markers.
+
+Every fixture page carries a unique `STRESS-<id>-READY` document title; completion means
+that marker was observed through GeckoView's title callback, not that a request was made.
+
+| Run | accepted | ready | distinct markers | failed | closed | max live | max queued | peak PSS | elapsed |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 fast | 100 | 100 | 100 | 0 | 0 | 6 | 100 | 279,010 KB | 7.3 s |
+| 500 fast | 500 | 500 | 500 | 0 | 0 | 6 | 500 | 294,154 KB | 14.1 s |
+| 1,000 fast (one burst) | 1000 | 1000 | 1000 | 0 | 0 | 6 | 1000 | 284,946 KB | 23.7 s |
+| 100 mixed + switch/close-5/pressure/retry | 100 | 91 | 91 | 4 | 5 | 7 | 100 | 254,271 KB | 76.1 s |
+
+The mixed run used 1/20 timeout pages, 1/7 heavy (~200 KB, 2,000 DOM rows), 1/5 slow
+(300 ms) and the rest fast. All 100 are accounted for (91 ready + 4 failed + 5 closed).
+Its selected-tab switch measured `switchSelectMs=639` (the `select()` call) and
+`switchReadyMs=20,061` (until the switched tab was ready - it was queued behind a
+20 s timeout fixture). Start PSS was ~105 MB in every run.
+
+Additional checks:
+
+- **Restart / restore:** after the 1,000-tab run, force-stop + relaunch restored 100
+  ordinary tabs (`Tabs (100)`), metadata file 101 lines (header + 100). Restored tabs are
+  suspended and reload on demand; private tabs are never written.
+- **Close all:** the tab switcher's "Close all" showed `No tabs open`, `Tabs (0)`, and the
+  metadata file contained only the version header.
+- **Limit feedback:** the manager caps at 1,000 and emits `TabEvent.LimitReached`; a
+  1,001st request is rejected rather than dropped (TabManagerTest).
+- **Memory pressure:** `stress_pressure` calls `suspendInactive()` mid-run; the run still
+  completed with all tabs accounted for.
+- **Close during load:** 5 loading/queued tabs were closed; their results were discarded
+  and the remaining run completed.
+- **Renderer crash:** covered by JVM tests (crash → FAILED → retry recovers). On-device
+  induction by `run-as ... kill -9` of Gecko content processes did not surface an
+  `onCrash` event (Gecko restarts content processes), so the live crash path is
+  **unverified on-device**; the app survived the kills.
+
+### Startup defect found and fixed
+
+Injecting the tab manager (and through it the Gecko runtime) in `Application.onCreate`
+made the app die silently with SIGKILL ~7 s after every launch on this AVD (no Java
+exception, no OOM: RSS ~406 MB with ~2 GB available, main thread idle). The same APK with
+the manager constructed from the browser Activity is stable. `HyperDMApp` no longer
+touches the tab manager; the browser screen restores tabs and registers the
+memory-pressure bridge (`TabMemoryPressure`).
+
+### Limits and tradeoffs (measured)
+
+- `maxTabs=1000`, `maxLoading=4`, `maxLiveSessions=6`, per-load timeout 20 s.
+- **Live-session overshoot:** measured `maxLive=7` in the mixed scenario and 9 after
+  forced process kills, versus the configured 6. Eviction only reclaims idle loaded
+  renderers, so when every resident renderer is loading a new session may be added
+  temporarily. PSS stayed ~254-304 MB.
+- Renderers are pooled (`GeckoTabEngineFactory`): a released session is navigated to
+  `about:blank` and reused, so the app owns a constant number of Gecko sessions instead
+  of spawning a process per tab. Before pooling, bursts churned hundreds of Gecko
+  processes.
+- **No history/JavaScript preservation across suspension:** GeckoView 130 exposes
+  `restoreState` but no way to obtain a `SessionState`, so a suspended tab restores by
+  reloading its URL. This matches the plan's "where GeckoView supports it".
+- In mixed runs a timeout error page can be counted ready without a marker; the marker
+  count is the strict measure and is reported separately.
+- **Physical phone coverage is still needed** for real low-memory kills, a 16 KB-page
+  device, and vendor Gecko builds. The emulator gives scoped evidence only.
+
+### Milestone 1 hardening (2026-12-09/10)
+
+- **Baseline reproduced:** 736 unit tests green (245 browser incl. the new admission and persistence suites), 1,000-tab gate 1000/1000 markers.
+- **Renderer admission is now a hard cap.** `ensureEngineLocked` evicts idle loaded renderers first and otherwise refuses admission instead of creating an extra engine; the engine pool closes overflow sessions and reports its open-session count (`TabManager.rendererCount()`). Measured `maxLiveOverCap=0` on the 100/500/1,000 runs (previously 7 live with a cap of 6).
+- **Selected-tab preemption.** The scheduler exposes running ids; `select()` queues the selected tab first and preempts the oldest non-selected load, which is re-queued by its cancellation handler (its slot is released exactly once). Before/after on the mixed scenario: `switchSelectMs` 639 → **168 ms**, `switchReadyMs` 20,061 → **3,583 ms**, with `switchLoadStartMs=3,059 ms`.
+- **1,000-tab regression gate after hardening:** accepted=1000, ready=1000, **distinctMarkers=1000**, unmarked=0, failed=0, maxLive=6, maxLiveOverCap=0, peak PSS 284,120 KB, 21.3 s.
+- **Limit:** a 1,005-tab burst gave accepted=1000, rejected=5.
+- **Restart:** force-stop + relaunch restored `Tabs (1000)` (metadata file 1,001 lines); Close all produced `Tabs (0)` and a header-only file.
+- **Mixed 100 with switch/close-5/pressure/retry:** ready 90, unmarked 1, failed 4, closed 5 (all 100 accounted for), maxLive 4, retried 23.
+- **Downloads are independent of tabs:** a HELD job survived leaving and closing tabs and was promoted to COMPLETED afterwards, publishing the file.
+- **Renderer crash on-device:** `run-as … kill -9` of Gecko content processes did not surface an `onCrash` event (Gecko restarts them); the app survived. Crash → FAILED → retry is covered by JVM tests only.
+- **Selected-tab display fix:** a renderer replacement did not change entry metadata, so the attached engine could go stale; `rendererGeneration` now drives the UI attachment.
+
+## UI redesign from the 1DM reference pass
+
+- **Reference captures:** 25 1DM+ screens in `captures/1dm/` (PNG + UI Automator XML), indexed in `captures/1dm/NOTES.md`; `DESIGN_TOKENS.md` (159 colors, 131 dimensions, 517 layouts: primary `#5E35B1`, tab indicator `#FFD54F`, 64 dp download rows, 48 dp targets, 5 dp grid); `SCREEN_MAP.md` (52 activities, 51 menus, 517 layouts, suggested capture tour).
+- **Current-UI inventory:** `captures/hyperdm/CURRENT_UI_INVENTORY.md` (6 Compose surfaces, 4 unused protection components, top-5 priorities).
+- **Implemented in HyperDM:**
+  - Material 3 design system (`HyperDMTheme`): violet/teal/amber palette, typography weights, shape scale.
+  - Downloads screen rebuilt: destination bar, filter chips with live counts, job cards with state icon, progress, size and actions, designed empty state.
+  - Browser chrome consolidated: one compact toolbar (back/forward/reload, full-width address pill with IME Go, download, tab-count chip); the duplicate URL row is gone.
+  - Edge-to-edge rendering; bottom navigation now reflects the selected destination and pushes no duplicate back-stack entries.
+  - Back/forward/reload enabled states, honest "Page failed to load" + Retry, and the renderer-generation attachment fix.
+- **Rebuilt-screen captures:** `captures/hyperdm/01…15`.
+- **Remaining UI priorities (not done):** settings hub, browser overflow/site indicator/shield wired to the protection panel, downloads add-link FAB, tab-switcher new-tab/multi-select, shared status colors/components, string resources, and a 360 dp layout pass.
+
+## Milestone 2 batch (2026-12-10)
+
+Five subagents were launched in parallel with disjoint file ownership and all five completed: permission delegate, protection banners, protection panel, tab-switcher actions, and the media-attribution investigation.
+
+- **GeckoView permission delegate:** `HyperDmPermissionDelegate` (`browser/.../permissions/`) is wired into `GeckoBrowserSession`. Default policy allows autoplay (so controlled MP4 playback keeps working) and denies geolocation, notifications, persistent storage and capture; held requests expose a host-only prompt that can be answered once. 12 unit tests.
+- **Protection UI:** `ProtectionBannerColumn` is wired into `BrowserScreen` for popup approvals, ad notices, same-tab hand-offs and external launches, with approve/dismiss/proceed actions. The protection panel (blocks, approvals, relaxation countdown, Undo, Relax/Standard) and the relaxed-site bar are wired through a shield button; expiry is re-evaluated by a ticker. 9 + 9 unit tests.
+- **Tab switcher:** new-tab dialog with URL plus private-tab switch, multi-select close, confirmed Close all, and an overflow menu; the keyed virtualized list is unchanged.
+- **Media attribution:** `docs/MEDIA_ATTRIBUTION_PLAN.md` - per-tab catalogs keyed by Gecko ids, the stale-document-set poisoning bug (`reset(null)` permanently rejects a document), the missing in-tab document reset, and the four incompatible id spaces; recommends per-tab catalogs first, content-script enumeration as fallback. Not implemented yet.
+- **Renderer crash on-device:** not reproducible. Loading `about:crashcontent` left the tab `LOADING` with `crashEvents=0`, and `kill -9` of Gecko content processes did not surface `onCrash` (Gecko restarts them); the app survived both. Crash → FAILED → retry remains JVM-verified only.
+- **Final 1,000-tab gate on the integrated build:** accepted=1000, ready=1000, distinctMarkers=1000, unmarked=0, failed=0, maxLive=6, maxLiveOverCap=0, peak PSS 278,208 KB, 48.5 s.
+
+## Navigation guard
+
+`LiveNavigationPolicyHooks` is now composed into the live `GeckoBrowserSession` (popup context, per-tab `TabProtectionController`, router hooks for load requests, new sessions, and external responses).
+
+- Direct navigation to `https://example.com` was allowed.
+- A user click on the page's cross-site "Learn more" link navigated to `https://iana.org/help/example-domains` (ordinary browsing is not blocked).
+- Popup blocking/approval and external-launch behavior are covered by the 8 unit tests; no popup fixture was driven on-device.
+- The browser now shows an explicit banner for a pending same-tab hand-off ("Open") and an external-app hand-off ("Open app"), so a blocked redirect is never a dead end; the popup approval chip and ad notice remain unconsumed (single-tab app).
+
+## AI ranking and privacy
+
+- `MediaCatalog.rankWithModel` only accepts a permutation of existing IDs; a model result can never add, remove, or rewrite a candidate. It is cleared on any new observation or reset.
+- `BrowserViewModel` runs ranking best-effort with a 700 ms quiet period, sends only opaque IDs plus fixed metadata fields (`RankingRequestBuilder`), and falls back to local ranking on any failure. The credential stays in the transport, never in `LiveRankingConfig` or status text.
+- `OkHttpRankingTransport` enforces HTTPS (cleartext only for keyless loopback) and never sends cookies, referrer, or browser headers.
+- The AI settings screen renders on-device (enable toggle, Base URL, Model ID, key state, test status). No live endpoint was configured, so no real model request was made.
+
+## Known gaps / observations
+
+- **16 KB runtime:** blocked as above; needs a 16 KB AVD/device after a GeckoView upgrade.
+- **Cached media after navigation:** after leaving the app and returning to a cached page, the Download count showed 0 until the page was reloaded (media from cache is not re-observed while the catalog was reset for the new document). Reproduced once; not caused by the guard policy.
+- **Approval UI:** `pendingHandoff` and `pendingExternalLaunch` are consumed by browser banners; `popupApproval` and `popupAdNotice` are still not shown (no multi-tab support to act on a popup approval).
+- **SAF revocation** is handled in code (`hasPermission()` → clear failure reason) but was not exercised at runtime; there is also no unit test for the SAF adapter.
+- **Permission delegate:** GeckoView content permission requests are unhandled (logged warning).
+- **Release signing / ProGuard:** release is unsigned with minify disabled; signing keys are not in the repository.
+- **No androidTest sources:** on-device checks were driven through adb/UI Automator, not instrumentation tests.
+- Only API 37 was exercised; API 26 behavior is untested at runtime.

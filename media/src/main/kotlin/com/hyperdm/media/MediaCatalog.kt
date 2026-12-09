@@ -25,13 +25,31 @@ class MediaCatalog {
 
     private val mutex = Mutex()
     private val byUrl = ConcurrentHashMap<String, MediaCandidate>()
+    private val staleDocumentIds = HashSet<String>()
     private var currentDocumentId: String? = null
 
-    /** Drops all candidates when the active document changes. */
-    suspend fun reset() {
+    /**
+     * The last model-provided order, or null for local ranking. It is a preference over the same
+     * candidates, never a source of them: [publish] applies it only while it is still a
+     * permutation of the locally ranked IDs, and any new observation or reset drops it.
+     */
+    private var modelOrder: List<String>? = null
+
+    /**
+     * Drops all candidates when the active document changes.
+     *
+     * The previous document is remembered as stale, so observations that arrive late from it
+     * cannot repopulate the catalog. Pass [expectedDocumentId] when the next document is already
+     * known (from the tab's navigation state): it is attributed immediately, and a reset for the
+     * document the catalog is already tracking is a no-op rather than a wipe.
+     */
+    suspend fun reset(expectedDocumentId: String? = null) {
         mutex.withLock {
-            currentDocumentId = null
+            if (expectedDocumentId != null && currentDocumentId == expectedDocumentId) return@withLock
+            currentDocumentId?.let(staleDocumentIds::add)
+            currentDocumentId = expectedDocumentId
             byUrl.clear()
+            modelOrder = null
             publish()
         }
     }
@@ -42,11 +60,16 @@ class MediaCatalog {
         if (observation.statusCode !in 200..299) return
 
         val doc = observation.documentId
-        // Ignore late observations from a previous document.
-        if (doc != null && currentDocumentId != null && doc != currentDocumentId) return
-
         mutex.withLock {
-            if (doc != null && currentDocumentId == null) currentDocumentId = doc
+            if (doc != null) {
+                // Ignore late observations from a document that has been navigated away from.
+                if (doc in staleDocumentIds) return@withLock
+                if (currentDocumentId == null) currentDocumentId = doc
+                else if (doc != currentDocumentId) return@withLock
+            }
+            // A new observation changes the candidate set; a model order from the old set no
+            // longer describes it and is dropped rather than guessed at.
+            modelOrder = null
             val key = observation.url
             val existing = byUrl[key]
             val confirmed = sourceType == SourceType.DIRECT
@@ -72,11 +95,37 @@ class MediaCatalog {
         }
     }
 
+    /**
+     * Applies an optional model-provided order over the current candidates.
+     *
+     * [order] must list exactly the current candidate IDs once each; anything else (unknown,
+     * missing, duplicated, or extra IDs) is ignored and local ranking stays. Applying an order
+     * never adds, removes, or rewrites a candidate, so a model response cannot introduce a URL.
+     */
+    suspend fun rankWithModel(order: List<String>) {
+        mutex.withLock {
+            val ids = byUrl.keys.map(::idFor)
+            if (!isPermutation(order, ids)) return@withLock
+            modelOrder = order
+            publish()
+        }
+    }
+
     private fun publish() {
-        val ranked = CandidateRanker.rank(byUrl.values.toList())
+        val local = CandidateRanker.rank(byUrl.values.toList())
+        val order = modelOrder
+        val ranked = if (order != null && isPermutation(order, local.map { it.id })) {
+            val byId = local.associateBy { it.id }
+            order.map { byId.getValue(it) }
+        } else {
+            local
+        }
         _candidates.value = ranked
         _confirmedCount.value = ranked.count { it.confirmed && it.availability == Availability.AVAILABLE }
     }
+
+    private fun isPermutation(order: List<String>, ids: List<String>): Boolean =
+        order.size == ids.size && order.distinct().size == order.size && order.toSet() == ids.toSet()
 
     private fun classify(contentType: String?): SourceType? {
         val base = contentType?.substringBefore(';')?.trim()?.lowercase() ?: return null

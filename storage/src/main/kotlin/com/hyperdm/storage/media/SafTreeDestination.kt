@@ -66,7 +66,13 @@ class SafTreeDestination(
         }
         val displayName = FilenameSanitizer.sanitize(request.fileName)
         val mimeType = request.mimeType ?: MimeTypes.inferForName(displayName, null)
-        val document = DocumentsContract.createDocument(context.contentResolver, treeUri, mimeType, displayName)
+        // createDocument takes the tree's *document* URI; a bare tree URI is rejected by
+        // the DocumentsProvider ("Invalid URI").
+        val parent = DocumentsContract.buildDocumentUriUsingTree(
+            treeUri,
+            DocumentsContract.getTreeDocumentId(treeUri),
+        )
+        val document = DocumentsContract.createDocument(context.contentResolver, parent, mimeType, displayName)
             ?: throw IOException("Could not create a document in the selected folder")
         try {
             stage(document.toString())
