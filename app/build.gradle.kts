@@ -24,12 +24,19 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8: shrink/obfuscate code and drop resources no code references.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Deliberately no signingConfig: signing material is not available in this
+            // repository, so assembleRelease produces an UNSIGNED APK. Sign it out of band
+            // with a keystore kept outside the repo before distributing it.
         }
+        // The debug build type is left at its defaults (no minification), so the debug
+        // build is unchanged by these release settings.
     }
 
     compileOptions {

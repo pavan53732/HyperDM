@@ -13,8 +13,10 @@ object GeckoRuntimeProvider {
         runtime?.let { return it }
         return synchronized(this) {
             runtime ?: run {
+                // Gecko console output carries page console text and source URLs into logcat.
+                // Keep it for debug builds only; release builds stay silent.
                 val settings = GeckoRuntimeSettings.Builder()
-                    .consoleOutput(true)
+                    .consoleOutput(BuildConfig.DEBUG)
                     .build()
                 GeckoRuntime.create(context.applicationContext, settings).also { runtime = it }
             }

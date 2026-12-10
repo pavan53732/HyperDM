@@ -27,6 +27,19 @@ class HyperDMBrowser(
     )
     val observations: SharedFlow<com.hyperdm.core.media.MediaObservation> = _observations.asSharedFlow()
 
+    /**
+     * Media declared by the page DOM (content script) rather than observed on the wire.
+     *
+     * These are always unconfirmed: the declaration carries no response status, content length or
+     * disposition, so it can never count as browser-confirmed media on its own. The tab id is
+     * attributed exactly like [observations]; the app decides how to merge them into the catalog.
+     */
+    private val _declaredMedia = MutableSharedFlow<com.hyperdm.core.media.MediaObservation>(
+        extraBufferCapacity = 128,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+    )
+    val declaredMedia: SharedFlow<com.hyperdm.core.media.MediaObservation> = _declaredMedia.asSharedFlow()
+
     private val tabIdsBySession = SessionTabIdMap<GeckoSession>()
 
     private val observerReady = CompletableDeferred<Unit>()
@@ -51,9 +64,13 @@ class HyperDMBrowser(
                         sender: WebExtension.MessageSender,
                     ): org.mozilla.geckoview.GeckoResult<Any>? {
                         val tabId = tabIdsBySession.tabIdFor(sender.session)
-                        (message as? JSONObject)
-                            ?.let { toObservation(it, tabId) }
-                            ?.let(_observations::tryEmit)
+                        (message as? JSONObject)?.let { json ->
+                            when (json.opt("kind")) {
+                                "media" -> toObservation(json, tabId)?.let(_observations::tryEmit)
+                                "pageMedia" ->
+                                    toDeclaredObservation(json, tabId)?.let(_declaredMedia::tryEmit)
+                            }
+                        }
                         return null
                     }
                 }, NATIVE_APP_ID)
@@ -118,6 +135,23 @@ class HyperDMBrowser(
         )
     }
 
+    /**
+     * Parses a `pageMedia` message from the extension into an unconfirmed observation.
+     *
+     * [com.hyperdm.core.media.MediaObservation.statusCode] is [PageMediaMapper.NO_RESPONSE_STATUS]
+     * because no response was seen; [resourceType] carries the declaring element.
+     */
+    private fun toDeclaredObservation(
+        message: JSONObject,
+        tabId: String?,
+    ): com.hyperdm.core.media.MediaObservation? = PageMediaMapper.map(
+        url = message.opt("url") as? String,
+        contentType = message.opt("contentType") as? String,
+        element = message.opt("element") as? String,
+        documentId = message.opt("documentId") as? String,
+        tabId = tabId,
+    )
+
     companion object {
         private const val TAG = "HyperDMBrowser"
         private const val NATIVE_APP_ID = "hyperdm"
@@ -145,4 +179,46 @@ internal class SessionTabIdMap<K : Any> {
     }
 
     fun tabIdFor(session: K?): String? = session?.let(bySession::get)
+}
+
+/**
+ * Pure mapper for the extension's `pageMedia` message.
+ *
+ * It deliberately uses only JVM types (no `android.net.Uri`, no GeckoView) so the message shape
+ * can be unit-tested. The content script resolves relative references against the document base
+ * URL; this mapper therefore accepts only absolute http(s) URLs. It never carries page text or
+ * headers: the URL is the media URL itself, [element] is the declaring tag name, and
+ * [contentType] is the declared MIME type when the page provided one.
+ */
+internal object PageMediaMapper {
+
+    /** No HTTP response was observed for declared media, so there is no status code. */
+    const val NO_RESPONSE_STATUS = 0
+
+    private const val MAX_URL_LENGTH = 2048
+    private val HTTP_SCHEMES = setOf("http", "https")
+
+    fun map(
+        url: String?,
+        contentType: String?,
+        element: String?,
+        documentId: String?,
+        tabId: String?,
+    ): com.hyperdm.core.media.MediaObservation? {
+        val trimmed = url?.trim() ?: return null
+        if (trimmed.isEmpty() || trimmed.length > MAX_URL_LENGTH) return null
+        val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+        if (uri.scheme?.lowercase() !in HTTP_SCHEMES) return null
+        if (uri.host.isNullOrBlank()) return null
+        return com.hyperdm.core.media.MediaObservation(
+            url = trimmed,
+            contentType = contentType?.trim()?.takeIf { it.isNotEmpty() },
+            statusCode = NO_RESPONSE_STATUS,
+            tabId = tabId,
+            documentId = documentId,
+            contentLength = null,
+            contentDisposition = null,
+            resourceType = element?.trim()?.takeIf { it.isNotEmpty() },
+        )
+    }
 }

@@ -12,9 +12,19 @@
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
 
+    <!--
+        Privacy: keep browsing and download state off Android backup. With allowBackup enabled,
+        files/open_tabs.txt (tab URLs/titles), databases/hyperdm.db (download URLs and job rows),
+        DataStore hyperdm_prefs (AI Base URL, Model ID) and shared_prefs/download_destination.xml
+        (SAF tree URI) are eligible for Auto Backup and device transfer. The API-key ciphertext
+        already lives in noBackupFilesDir. allowBackup="false" covers cloud Auto Backup on all
+        supported releases; fullBackupContent="false" states the same intent explicitly for
+        pre-API 31 key/value and full backup.
+    -->
     <application
         android:name=".HyperDMApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"

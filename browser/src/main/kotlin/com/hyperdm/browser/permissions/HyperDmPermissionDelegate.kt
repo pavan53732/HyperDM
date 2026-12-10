@@ -148,6 +148,16 @@ class HyperDmPermissionDelegate(
     /** The most recent permission request, redacted to its host; null before the first. */
     val lastRequest: StateFlow<PermissionPrompt?> = _lastRequest.asStateFlow()
 
+    private val _heldRequest = MutableStateFlow<PermissionPrompt?>(null)
+
+    /**
+     * The request currently waiting for a UI answer, or null when nothing is held.
+     *
+     * Unlike [lastRequest] this never shows an already-resolved request, so a prompt UI can
+     * observe it directly.
+     */
+    val heldRequest: StateFlow<PermissionPrompt?> = _heldRequest.asStateFlow()
+
     private var pending: PendingPermission? = null
 
     // ------------------------------------------------------------- content permissions
@@ -172,6 +182,7 @@ class HyperDmPermissionDelegate(
             return decision
         }
         pending = PendingPermission(prompt, decision, onLaterDecision)
+        _heldRequest.value = prompt
         return null
     }
 
@@ -238,6 +249,7 @@ class HyperDmPermissionDelegate(
         val request = pending ?: return false
         if (request.prompt.id != id) return false
         pending = null
+        _heldRequest.value = null
         val decision = if (allow && request.policyDecision == PermissionDecision.ALLOW) {
             PermissionDecision.ALLOW
         } else {
@@ -267,6 +279,7 @@ class HyperDmPermissionDelegate(
     private fun supersedePending() {
         val stale = pending ?: return
         pending = null
+        _heldRequest.value = null
         stale.onDecision(PermissionDecision.DENY)
     }
 

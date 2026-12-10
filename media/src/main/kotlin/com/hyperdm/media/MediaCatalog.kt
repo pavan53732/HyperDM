@@ -145,6 +145,73 @@ class MediaCatalog {
     }
 
     /**
+     * Records media declared by the page DOM (a content script), not observed on the wire.
+     *
+     * Declared media is always inferred: the candidate is created with `confirmed = false` and
+     * never contributes to [confirmedCount], even when its declared MIME type looks like direct
+     * media. A later [observe] of the same URL can confirm it; a declaration can never demote an
+     * already-confirmed candidate.
+     *
+     * The document boundary is the same as [observe]: a different document id marks the previous
+     * document stale and drops its candidates, and a late declaration from a stale document is
+     * ignored. Candidates are deduplicated by URL.
+     */
+    suspend fun observeDeclared(observation: com.hyperdm.core.media.MediaObservation) {
+        val url = observation.url
+        if (url.isBlank()) return
+        val doc = observation.documentId
+
+        mutex.withLock {
+            if (doc != null) {
+                if (doc in staleDocumentIds && doc != currentDocumentId) return@withLock
+                val current = currentDocumentId
+                if (current == null) {
+                    currentDocumentId = doc
+                } else if (doc != current) {
+                    markStale(current)
+                    currentDocumentId = doc
+                    byUrl.clear()
+                }
+            }
+
+            val existing = byUrl[url]
+            if (existing != null) {
+                // An already-confirmed candidate keeps its evidence; a declaration adds nothing.
+                if (existing.confirmed) return@withLock
+                // Same URL: fill in provenance we did not have yet, but never change the source
+                // type or availability that an earlier observation established.
+                byUrl[url] = existing.copy(
+                    tabId = existing.tabId ?: observation.tabId,
+                    documentId = existing.documentId ?: doc ?: currentDocumentId,
+                    contentType = existing.contentType ?: observation.contentType,
+                )
+                modelOrder = null
+                publish()
+                return@withLock
+            }
+
+            val sourceType = classify(observation.contentType) ?: SourceType.UNKNOWN
+            byUrl[url] = MediaCandidate(
+                id = idFor(url),
+                url = url,
+                hostLabel = UrlRedaction.hostLabel(url),
+                sourceType = sourceType,
+                confirmed = false,
+                tabId = observation.tabId,
+                documentId = doc ?: currentDocumentId,
+                contentType = observation.contentType,
+                contentLength = null,
+                durationMs = null,
+                displayName = null,
+                sessionRequirement = SessionRequirement.UNKNOWN,
+                availability = availabilityFor(sourceType),
+            )
+            modelOrder = null
+            publish()
+        }
+    }
+
+    /**
      * Applies an optional model-provided order over the current candidates.
      *
      * [order] must list exactly the current candidate IDs once each; anything else (unknown,
@@ -207,7 +274,15 @@ class MediaCatalog {
         return match.groupValues[1].trim().takeIf { it.isNotEmpty() }
     }
 
-    private fun idFor(url: String): String = "c" + Integer.toHexString(url.hashCode())
+    /**
+     * Opaque candidate id. The per-instance random salt makes it non-correlatable with the
+     * URL across runs (a bare URL hash would be dictionary-guessable by a ranking model),
+     * while staying stable within this catalog's lifetime.
+     */
+    private fun idFor(url: String): String =
+        "c" + Integer.toHexString((url + idSalt).hashCode())
+
+    private val idSalt: String = java.util.UUID.randomUUID().toString()
 
     companion object {
         /** Maximum number of remembered stale document ids. */

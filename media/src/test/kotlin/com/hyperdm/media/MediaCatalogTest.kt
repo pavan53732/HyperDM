@@ -246,4 +246,121 @@ class MediaCatalogTest {
 
         assertTrue(catalog.candidates.value.isEmpty())
     }
+
+    // --- page-declared media -------------------------------------------------
+
+    private fun declared(
+        url: String = "https://media.example/declared.mp4",
+        contentType: String? = null,
+        documentId: String? = "doc-a",
+        element: String = "video",
+    ) = MediaObservation(
+        url = url,
+        contentType = contentType,
+        statusCode = 0,
+        tabId = "tab-1",
+        documentId = documentId,
+        contentLength = null,
+        contentDisposition = null,
+        resourceType = element,
+    )
+
+    @Test
+    fun declaredMediaIsUnconfirmedAndNeverCounted() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observeDeclared(declared(contentType = "video/mp4"))
+
+        val candidate = catalog.candidates.value.single()
+        assertFalse(candidate.confirmed)
+        assertEquals(0, catalog.confirmedCount.value)
+        assertEquals("doc-a", candidate.documentId)
+    }
+
+    @Test
+    fun declaredMediaDeduplicatesByUrl() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observeDeclared(declared(url = "https://media.example/a.mp4", element = "video"))
+        catalog.observeDeclared(declared(url = "https://media.example/a.mp4", element = "source"))
+
+        assertEquals(1, catalog.candidates.value.size)
+        assertEquals(0, catalog.confirmedCount.value)
+    }
+
+    @Test
+    fun declaredMediaThatIsLaterObservedBecomesConfirmedOnce() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observeDeclared(declared(url = "https://media.example/a.mp4"))
+        assertEquals(0, catalog.confirmedCount.value)
+
+        catalog.observe(observation(url = "https://media.example/a.mp4"))
+
+        val candidate = catalog.candidates.value.single()
+        assertTrue(candidate.confirmed)
+        assertEquals(1, catalog.confirmedCount.value)
+    }
+
+    @Test
+    fun confirmedMediaIsNotDemotedByADeclaration() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(url = "https://media.example/a.mp4"))
+
+        catalog.observeDeclared(declared(url = "https://media.example/a.mp4"))
+
+        val candidate = catalog.candidates.value.single()
+        assertTrue(candidate.confirmed)
+        assertEquals(1, catalog.confirmedCount.value)
+    }
+
+    @Test
+    fun declaredMediaFromAStaleDocumentIsIgnored() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observeDeclared(declared(documentId = "doc-a", url = "https://media.example/a.mp4"))
+        catalog.reset("doc-b")
+
+        catalog.observeDeclared(declared(documentId = "doc-a", url = "https://media.example/late.mp4"))
+
+        assertTrue(catalog.candidates.value.isEmpty())
+    }
+
+    @Test
+    fun aNewDocumentFromDeclaredMediaIsABoundary() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observeDeclared(declared(documentId = "doc-a", url = "https://media.example/a.mp4"))
+
+        // No reset(): the declaration itself carries the new document id.
+        catalog.observeDeclared(declared(documentId = "doc-b", url = "https://media.example/b.mp4"))
+
+        val candidate = catalog.candidates.value.single()
+        assertEquals("doc-b", candidate.documentId)
+        assertEquals("https://media.example/b.mp4", candidate.url)
+    }
+
+    @Test
+    fun declaredMediaWithoutADocumentAttachesToTheCurrentOne() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(documentId = "doc-a", url = "https://media.example/a.mp4"))
+
+        catalog.observeDeclared(declared(documentId = null, url = "https://media.example/b.mp4"))
+
+        assertEquals(
+            mapOf(
+                "https://media.example/a.mp4" to "doc-a",
+                "https://media.example/b.mp4" to "doc-a",
+            ),
+            catalog.candidates.value.associate { it.url to it.documentId },
+        )
+    }
+
+    @Test
+    fun declaredManifestStaysUnconfirmedAndUnsupported() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observeDeclared(
+            declared(contentType = "application/vnd.apple.mpegurl", url = "https://media.example/a.m3u8"),
+        )
+
+        val candidate = catalog.candidates.value.single()
+        assertFalse(candidate.confirmed)
+        assertEquals(Availability.UNSUPPORTED, candidate.availability)
+        assertEquals(0, catalog.confirmedCount.value)
+    }
 }

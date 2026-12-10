@@ -1,5 +1,6 @@
-// Reports confirmed media/manifest responses to the native HyperDM shell.
-// Only response metadata is forwarded; page bodies and credentials never leave the browser.
+// Reports confirmed media/manifest responses and page-declared media to the native HyperDM shell.
+// Only response metadata and media element attributes are forwarded; page bodies, page text and
+// credentials never leave the browser.
 
 const MEDIA_CONTENT_TYPES = [
   "video/mp4",
@@ -57,3 +58,21 @@ browser.webRequest.onHeadersReceived.addListener(
   { urls: ["<all_urls>"] },
   ["responseHeaders"]
 );
+
+// Content scripts cannot reach the native app directly, so they report declared
+// media here and this background script forwards it over the same bridge.
+// Only an http(s) URL and the element/type that declared it are forwarded; the
+// top-level document id is included for catalog attribution, never the page URL.
+browser.runtime.onMessage.addListener(function (message, sender) {
+  if (!message || message.kind !== "pageMedia") return;
+  const url = typeof message.url === "string" ? message.url : null;
+  if (!url || url.length > 2048 || !/^https?:\/\//i.test(url)) return;
+  const topLevel = !sender || sender.frameId === undefined || sender.frameId === 0;
+  browser.runtime.sendNativeMessage("hyperdm", {
+    kind: "pageMedia",
+    url: url,
+    contentType: typeof message.contentType === "string" ? message.contentType : null,
+    element: typeof message.element === "string" ? message.element : null,
+    documentId: topLevel && sender && sender.documentId != null ? String(sender.documentId) : null,
+  });
+});

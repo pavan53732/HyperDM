@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Static VOD MPD for the debug fixture server.
+  Two video representations, three 2 s segments each (mediaPresentationDuration PT6S).
+  DashParser in this project reads SegmentTemplate@duration as an ISO-8601 duration, so
+  duration="PT2S" is used instead of the plain timescale integer of a production MPD.
+  BaseURL is relative to /dash/manifest.mpd, so segments resolve under /dash/media/.
+-->
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"
+     type="static"
+     profiles="urn:mpeg:dash:profile:isoff-live:2011"
+     mediaPresentationDuration="PT6S"
+     minBufferTime="PT2S">
+  <BaseURL>media/</BaseURL>
+  <Period id="p0" start="PT0S" duration="PT6S">
+    <AdaptationSet id="1" contentType="video" mimeType="video/mp4" segmentAlignment="true">
+      <SegmentTemplate timescale="1000"
+                       duration="PT2S"
+                       startNumber="1"
+                       initialization="$RepresentationID$/init.mp4"
+                       media="$RepresentationID$/seg-$Number$.m4s" />
+      <Representation id="v0" bandwidth="400000" width="640" height="360" codecs="avc1.4d401e" />
+      <Representation id="v1" bandwidth="1200000" width="1280" height="720" codecs="avc1.4d401f" />
+    </AdaptationSet>
+  </Period>
+</MPD>

@@ -27,6 +27,25 @@ import java.util.concurrent.TimeUnit
  *  - Any other path keeps the original asset behaviour: `/` serves `test_page.html`, and
  *    `/media.mp4`, `/test_page.html`, ... are read from `assets/hyperdm-fixtures/`.
  *
+ * HLS and DASH fixtures (all served from `assets/hyperdm-fixtures/`, same origin as the page):
+ *
+ * | Route | Body | Content-Type | Exercises |
+ * |---|---|---|---|
+ * | `GET /hls/master.m3u8` | Master playlist, 2 variants (`v0` 640x360, `v1` 1280x720) | `application/vnd.apple.mpegurl` | variant listing and selection |
+ * | `GET /hls/v0/index.m3u8` | Finite VOD media playlist, 3 segments, `EXT-X-ENDLIST` | `application/vnd.apple.mpegurl` | eligible VOD plan |
+ * | `GET /hls/v1/index.m3u8` | Finite VOD media playlist, 3 segments, `EXT-X-ENDLIST` | `application/vnd.apple.mpegurl` | eligible VOD plan (higher variant) |
+ * | `GET /hls/v0/seg{0,1,2}.ts`, `/hls/v1/seg{0,1,2}.ts` | Synthetic MPEG-TS packets (not playable) | `video/mp2t` | segment transfer |
+ * | `GET /hls/live.m3u8` | Media playlist without `EXT-X-ENDLIST` | `application/vnd.apple.mpegurl` | live/ongoing unsupported state |
+ * | `GET /hls/drm.m3u8` | Media playlist with a Widevine `EXT-X-KEY` (`SAMPLE-AES`) | `application/vnd.apple.mpegurl` | DRM unsupported state |
+ * | `GET /hls/key.bin` | 16 synthetic key bytes | `application/octet-stream` | key reference (not fetched for DRM) |
+ * | `GET /dash/manifest.mpd` | Static MPD, 2 representations, 3 segments each via `SegmentTemplate` | `application/dash+xml` | eligible static DASH plan |
+ * | `GET /dash/live.mpd` | `type="dynamic"` MPD | `application/dash+xml` | live/ongoing unsupported state |
+ * | `GET /dash/media/{v0,v1}/init.mp4` | Synthetic fMP4 initialization box | `video/mp4` | initialization segment |
+ * | `GET /dash/media/{v0,v1}/seg-{1,2,3}.m4s` | Synthetic fMP4 media segments (not playable) | `video/mp4` | segment transfer |
+ *
+ * Every response carries an accurate `Content-Length`; the HLS/DASH segment bytes are synthetic,
+ * so manifests parse and plan, but the media is not expected to play.
+ *
  * Every connection is handled on a bounded daemon worker pool: one stalled page can no longer
  * block the accept loop or every other tab. `timeout` connections are held open without a
  * response and closed by a daemon scheduler, so a 120 s hold costs no worker thread and does not
@@ -261,6 +280,10 @@ object FixtureServer {
 
     private fun contentTypeFor(path: String): String = when {
         path.endsWith(".html") -> "text/html; charset=utf-8"
+        path.endsWith(".m3u8") -> "application/vnd.apple.mpegurl"
+        path.endsWith(".mpd") -> "application/dash+xml"
+        path.endsWith(".ts") -> "video/mp2t"
+        path.endsWith(".m4s") -> "video/mp4"
         path.endsWith(".mp4") -> "video/mp4"
         path.endsWith(".webm") -> "video/webm"
         else -> "application/octet-stream"

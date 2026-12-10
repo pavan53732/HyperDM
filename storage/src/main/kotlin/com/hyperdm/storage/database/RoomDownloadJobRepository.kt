@@ -4,10 +4,19 @@ import com.hyperdm.downloads.DownloadJob
 import com.hyperdm.downloads.DownloadJobRepository
 import com.hyperdm.downloads.DownloadState
 import kotlinx.coroutines.flow.map
-import org.json.JSONObject
 
-/** Room-backed [DownloadJobRepository]. */
+/**
+ * Room-backed [DownloadJobRepository].
+ *
+ * Request headers and the referrer are deliberately not persisted: they may contain credentials
+ * and are re-supplied in memory when a transfer resumes after process death.
+ */
 class RoomDownloadJobRepository(private val dao: DownloadJobDao) : DownloadJobRepository {
+
+    private companion object {
+        /** Redacted value for the [DownloadJobEntity.headersJson] column. */
+        const val REDACTED_HEADERS_JSON = "{}"
+    }
 
     override suspend fun upsert(job: DownloadJob) = dao.upsert(job.toEntity())
 
@@ -35,8 +44,9 @@ class RoomDownloadJobRepository(private val dao: DownloadJobDao) : DownloadJobRe
         updatedAt = updatedAt,
         tabId = tabId,
         documentId = documentId,
-        headersJson = JSONObject(headers as Map<*, *>).toString(),
-        referrer = referrer,
+        // Never persist request headers or the referrer verbatim: both can carry credentials.
+        headersJson = REDACTED_HEADERS_JSON,
+        referrer = null,
     )
 
     private fun DownloadJobEntity.toDomain() = DownloadJob(
@@ -55,12 +65,8 @@ class RoomDownloadJobRepository(private val dao: DownloadJobDao) : DownloadJobRe
         updatedAt = updatedAt,
         tabId = tabId,
         documentId = documentId,
-        headers = runCatching {
-            val json = JSONObject(headersJson)
-            buildMap {
-                json.keys().forEach { key -> put(key, json.getString(key)) }
-            }
-        }.getOrDefault(emptyMap()),
-        referrer = referrer,
+        // Redacted on write and ignored on read, including rows written before this fix.
+        headers = emptyMap(),
+        referrer = null,
     )
 }

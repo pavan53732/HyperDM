@@ -3,7 +3,18 @@ package com.hyperdm.storage.database
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
-/** Room row for a persisted download job. Headers are stored as a JSON object string. */
+/**
+ * Room row for a persisted download job.
+ *
+ * [headersJson] and [referrer] are redacted and never persisted. Request headers and referrers can
+ * carry credentials (`Cookie`, `Authorization`, `Proxy-Authorization`, signed query parameters),
+ * and a resumed transfer is re-supplied with that context in memory after process death. The
+ * repository always writes the empty JSON object for [headersJson] and `null` for [referrer], and
+ * never reads them back into a domain job.
+ *
+ * [headersJson] stays a non-null TEXT column so the Room schema (and its identity hash) is
+ * unchanged; no migration is needed.
+ */
 @Entity(tableName = "download_jobs")
 data class DownloadJobEntity(
     @PrimaryKey val id: String,

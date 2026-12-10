@@ -18,12 +18,12 @@ All work is local (no commit, no push). Results below are from this machine only
 | Module | Tests | Failures | Errors |
 |---|---:|---:|---:|
 | core | 2 | 0 | 0 |
-| browser | 262 | 0 | 0 |
-| media | 327 | 0 | 0 |
-| downloads | 69 | 0 | 0 |
-| storage | 62 | 0 | 0 |
-| app | 76 | 0 | 0 |
-| **Total** | **798** | **0** | **0** |
+| browser | 270 | 0 | 0 |
+| media | 335 | 0 | 0 |
+| downloads | 77 | 0 | 0 |
+| storage | 64 | 0 | 0 |
+| app | 90 | 0 | 0 |
+| **Total** | **838** | **0** | **0** |
 
 New suites integrated in this pass (all executed, none skipped):
 
@@ -39,8 +39,8 @@ New suites integrated in this pass (all executed, none skipped):
 | Check | Debug | Release |
 |---|---|---|
 | Path | `app/build/outputs/apk/debug/app-debug.apk` | `app/build/outputs/apk/release/app-release-unsigned.apk` |
-| Size | 648,363,261 B | 640,906,736 B |
-| SHA-256 | `e9ccf010a0684cb245f50404fffadc252f490b5e6bb6c2eff746414c4f451281` | `27357074cd3e110e1c6bdc4f71b173eaad64a90b55ea7d9f129b451ffd4cb7f9` |
+| Size | 648,328,752 B | 626,196,456 B |
+| SHA-256 | `8c3c8880a7e12b88c40911b63172ef1608145f65cc85defb0c495504bc919acc` | `6a1f4718bc4ae72c346c1c20796a73bf7cc03dc5eba7b419b1b43f11fce22284` |
 | Signature | Valid, `CN=Android Debug` (cert SHA-256 `4e8012…b307`) | Unsigned (expected) |
 | ZIP alignment (`zipalign -c -P 16 -v 4`) | Pass | Pass |
 | ABIs | arm64-v8a, armeabi-v7a, x86, x86_64 | same |
@@ -192,6 +192,21 @@ Nine subagents were launched in parallel with disjoint file ownership and all ni
 - **Known gap:** media served from Gecko's cache is still not re-observed after a process restart, and per-tab catalogs are in-memory only; the content-script fallback from `docs/MEDIA_ATTRIBUTION_PLAN.md` is not implemented yet.
 
 Git: commit `9125191` ("Integrate 1000-tab manager, guard wiring, SAF destination and UI overhaul") was pushed to `origin/main` at the user's request; the work in this batch is uncommitted.
+
+## Final parallel batch (2026-12-10)
+
+Ten subagents were launched in parallel; eight completed directly and two (release R8, privacy audit) hit API failures and were resumed successfully. Another two agents were launched afterwards for the privacy fixes.
+
+- **Page-declared media:** the built-in extension now has a content script that enumerates `<video>/<audio>/<source>`/`og:video` on page show; the background script forwards it; `HyperDMBrowser.declaredMedia` maps it (status 0, no response) and `MediaCatalog.observeDeclared` catalogs it as unconfirmed (never counted as a confirmed download). 8 + 8 tests.
+- **Permission prompt UI:** `PermissionPromptBanner` + pure model (host-only, sensitive kinds highlighted). Wired to the delegate's new `heldRequest` flow.
+- **Browser 360 dp/a11y:** adaptive toolbar (compact mode moves reload/protection/download into an overflow at < 480 dp), 48 dp targets, content descriptions, loading state description.
+- **R8 release hardening:** release now enables minification + resource shrinking with keep rules for GeckoView/JNI, native messaging, Hilt, Room, coroutines, OkHttp/JSON; the debug build is unchanged. Missing snakeyaml `java.beans` warnings were suppressed with documented `-dontwarn` rules. Release is still unsigned (no signing material).
+- **HLS/DASH fixtures:** `/hls/master.m3u8`, VOD media playlists, segments, live and DRM playlists; `/dash/manifest.mpd`, live MPD and segments, with correct content types.
+- **Transfer recovery tests:** interrupted transfer keeps the partial file and resumes on retry; recover pauses RUNNING/QUEUED jobs without duplicating transfers; finalizing reconciliation; cancel cannot be resurrected; pause/resume keeps the id; concurrency cap; tab-independent completion.
+- **16 KB plan (`docs/SIXTEEN_KB_PLAN.md`):** **deferred** - GeckoView 161 requires compileSdk 37 (its AAR metadata says minCompileSdk=37), AGP 9.1 is not cached, there is no android-37 platform, and no 16 KB system image is installed. GeckoView 161 is 16 KB aligned for arm64/x86_64; 130 is 4 KB everywhere.
+- **Foreground-service tests:** constant/manifest invariants tested; behavior tests are blocked because Robolectric and Hilt testing are not on the app test classpath.
+- **Privacy audit (`docs/PRIVACY_AUDIT.md`):** 32 findings (19 OK, 9 review, 4 fix). Fixed: Gecko console output now debug-only, `allowBackup=false` (Auto Backup excluded), and download headers/referrer are no longer persisted or read back. Ranking candidate ids are now salted per catalog (no URL-hash correlation). **Remaining:** private tabs are not private at the engine level (one shared runtime, no `usePrivateMode`/storage clear) - recorded as an open blocker.
+- **Verification runner:** `tools/verify/run_all_checks.sh` (environment, Gradle tests, test-count gate, signature, ZIP alignment, hashes, optional emulator stress).
 
 ## Navigation guard
 

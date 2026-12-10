@@ -18,6 +18,7 @@ import com.hyperdm.browser.geckoview.PendingExternalLaunch
 import com.hyperdm.browser.navigation.popup.AdNoticeState
 import com.hyperdm.browser.navigation.popup.ApprovalChipState
 import com.hyperdm.browser.navigation.popup.RequestDisposition
+import com.hyperdm.browser.permissions.PermissionPrompt
 import com.hyperdm.browser.navigation.redirect.DefaultSiteKeyProvider
 import com.hyperdm.browser.protection.SiteKey
 import com.hyperdm.browser.protection.TabProtectionState
@@ -107,6 +108,11 @@ class BrowserViewModel @Inject constructor(
     /** External-app hand-off awaiting confirmation; nothing is launched before it. */
     val pendingExternalLaunch: StateFlow<PendingExternalLaunch?> = _pendingExternalLaunch.asStateFlow()
 
+    private val _permissionPrompt = MutableStateFlow<PermissionPrompt?>(null)
+
+    /** A content permission waiting for the user's answer, or null. */
+    val permissionPrompt: StateFlow<PermissionPrompt?> = _permissionPrompt.asStateFlow()
+
     private val _popupApproval = MutableStateFlow<ApprovalChipState?>(null)
 
     /** Popup the guard policy blocked and is offering to open once. */
@@ -174,8 +180,10 @@ class BrowserViewModel @Inject constructor(
                     _pendingExternalLaunch.value = null
                     _popupApproval.value = null
                     _adNotice.value = null
+                    _permissionPrompt.value = null
                     return@collectLatest
                 }
+                launch { engine.session.permissions.heldRequest.collect { _permissionPrompt.value = it } }
                 launch { engine.session.policy.pendingHandoff.collect { _pendingHandoff.value = it } }
                 launch { engine.session.policy.pendingExternalLaunch.collect { _pendingExternalLaunch.value = it } }
                 launch { engine.session.policy.popupApproval.collect { _popupApproval.value = it } }
@@ -190,6 +198,16 @@ class BrowserViewModel @Inject constructor(
                 val selectedId = tabManager.selected.value?.tabId
                 val tabId = observation.tabId ?: selectedId ?: return@collect
                 catalogs.observe(observation.copy(tabId = tabId))
+                if (tabId == selectedId) refreshSheet()
+            }
+        }
+        viewModelScope.launch {
+            // Page-declared media (cached or inline) has no network response of its own; it is
+            // catalogued as unconfirmed for the same tab.
+            browser.declaredMedia.collect { observation ->
+                val selectedId = tabManager.selected.value?.tabId
+                val tabId = observation.tabId ?: selectedId ?: return@collect
+                catalogs.catalogFor(tabId).observeDeclared(observation.copy(tabId = tabId))
                 if (tabId == selectedId) refreshSheet()
             }
         }
@@ -285,6 +303,18 @@ class BrowserViewModel @Inject constructor(
     fun proceedAdNotice() = selectedEngine.value?.session?.policy?.proceedAdNotice()
 
     fun dismissAdNotice() = selectedEngine.value?.session?.policy?.dismissAdNotice()
+
+    /** Grants the held content permission [id]. */
+    fun allowPermission(id: Long) {
+        _selectedEngine.value?.session?.permissions?.answer(id, allow = true)
+        _permissionPrompt.value = null
+    }
+
+    /** Denies (dismisses) the held content permission [id]. */
+    fun denyPermission(id: Long) {
+        _selectedEngine.value?.session?.permissions?.dismiss(id)
+        _permissionPrompt.value = null
+    }
 
     // --------------------------------------------------------------------------- protection
 

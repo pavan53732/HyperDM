@@ -1,6 +1,7 @@
 package com.hyperdm.app.browser
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,11 +14,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -41,6 +45,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +73,7 @@ fun BrowserScreen(viewModel: BrowserViewModel, onOpenTabs: () -> Unit) {
     val pendingExternalLaunch by viewModel.pendingExternalLaunch.collectAsStateWithLifecycle()
     val popupApproval by viewModel.popupApproval.collectAsStateWithLifecycle()
     val adNotice by viewModel.adNotice.collectAsStateWithLifecycle()
+    val permissionPrompt by viewModel.permissionPrompt.collectAsStateWithLifecycle()
     val protection by viewModel.protectionState.collectAsStateWithLifecycle()
     val protectionOpen by viewModel.protectionPanelOpen.collectAsStateWithLifecycle()
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -142,10 +150,13 @@ fun BrowserScreen(viewModel: BrowserViewModel, onOpenTabs: () -> Unit) {
             protectionModel?.let { model ->
                 ProtectionRelaxedBar(model = model, onUndo = { viewModel.undoRelaxation() })
             }
-            selected?.takeIf { it.state == TabLoadState.LOADING }?.let {
+            selected?.takeIf { it.state == TabLoadState.LOADING }?.let { loading ->
+                val percent = loading.progress
                 LinearProgressIndicator(
-                    progress = { it.progress / 100f },
-                    modifier = Modifier.fillMaxWidth(),
+                    progress = { percent / 100f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { stateDescription = "Loading page: $percent%" },
                 )
             }
             ProtectionBannerColumn(
@@ -171,6 +182,11 @@ fun BrowserScreen(viewModel: BrowserViewModel, onOpenTabs: () -> Unit) {
                         Kind.EXTERNAL_LAUNCH -> viewModel.dismissExternalLaunch()
                     }
                 },
+            )
+            PermissionPromptBanner(
+                prompt = permissionPrompt,
+                onAllow = { id -> viewModel.allowPermission(id) },
+                onDeny = { id -> viewModel.denyPermission(id) },
             )
             if (videoReady) {
                 VideoReadyBanner(
@@ -249,6 +265,10 @@ fun BrowserScreen(viewModel: BrowserViewModel, onOpenTabs: () -> Unit) {
 /**
  * One compact toolbar: navigation icons, a full-width address pill, the media download entry,
  * and the tab-count chip. There is no second URL row - submitting happens from the pill.
+ *
+ * At phone width (360 dp and up to [COMPACT_TOOLBAR_MAX_WIDTH]) the reload, protection and
+ * download actions collapse into a single overflow button so the address pill keeps the
+ * remaining width; wider layouts show them inline. Every icon button is a 48 dp target.
  */
 @Composable
 private fun BrowserToolbar(
@@ -269,57 +289,136 @@ private fun BrowserToolbar(
     onProtection: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surface) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack, enabled = backEnabled, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-            }
-            IconButton(onClick = onForward, enabled = forwardEnabled, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
-            }
-            IconButton(onClick = onReload, enabled = reloadEnabled, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Reload")
-            }
-            var focused by remember { mutableStateOf(false) }
-            OutlinedTextField(
-                // While editing, the field holds only what the user typed; the current URL
-                // reappears as a placeholder instead of being edited in place.
-                value = address.ifEmpty { if (focused) "" else currentUrl },
-                onValueChange = onAddressChange,
-                singleLine = true,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 4.dp)
-                    .onFocusChanged { focused = it.isFocused },
-                placeholder = { Text(currentUrl.ifBlank { "Search or enter address" }, maxLines = 1) },
-                textStyle = MaterialTheme.typography.bodyMedium,
-                shape = MaterialTheme.shapes.extraLarge,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { onSubmit() }),
-                trailingIcon = {
-                    IconButton(onClick = onSubmit) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Go")
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val compact = maxWidth < COMPACT_TOOLBAR_MAX_WIDTH
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack, enabled = backEnabled, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+                IconButton(onClick = onForward, enabled = forwardEnabled, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
+                }
+                if (!compact) {
+                    IconButton(onClick = onReload, enabled = reloadEnabled, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Reload")
                     }
+                }
+                AddressField(
+                    address = address,
+                    currentUrl = currentUrl,
+                    onAddressChange = onAddressChange,
+                    onSubmit = onSubmit,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                )
+                if (compact) {
+                    BrowserOverflowMenu(
+                        reloadEnabled = reloadEnabled,
+                        downloadCount = downloadCount,
+                        onReload = onReload,
+                        onProtection = onProtection,
+                        onDownload = onDownload,
+                    )
+                } else {
+                    IconButton(onClick = onProtection, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Filled.Shield, contentDescription = "Site protection")
+                    }
+                    IconButton(onClick = onDownload, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Filled.Download, contentDescription = "Download media ($downloadCount)")
+                    }
+                }
+                AssistChip(
+                    onClick = onOpenTabs,
+                    label = { Text("$tabCount") },
+                    leadingIcon = {
+                        Icon(Icons.Filled.Tab, contentDescription = null, modifier = Modifier.size(14.dp))
+                    },
+                    modifier = Modifier.semantics { contentDescription = "Tabs ($tabCount)" },
+                )
+            }
+        }
+    }
+}
+
+/** Address pill: labelled field, IME Go, and an explicit Go action. */
+@Composable
+private fun AddressField(
+    address: String,
+    currentUrl: String,
+    onAddressChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        // While editing, the field holds only what the user typed; the current URL
+        // reappears as a placeholder instead of being edited in place.
+        value = address.ifEmpty { if (focused) "" else currentUrl },
+        onValueChange = onAddressChange,
+        singleLine = true,
+        modifier = modifier.onFocusChanged { focused = it.isFocused },
+        label = { Text("Address") },
+        placeholder = { Text(currentUrl.ifBlank { "Search or enter address" }, maxLines = 1) },
+        textStyle = MaterialTheme.typography.bodyMedium,
+        shape = MaterialTheme.shapes.extraLarge,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(onGo = { onSubmit() }),
+        trailingIcon = {
+            IconButton(onClick = onSubmit) {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Go to address")
+            }
+        },
+    )
+}
+
+/** Compact replacement for the inline reload, protection and download buttons. */
+@Composable
+private fun BrowserOverflowMenu(
+    reloadEnabled: Boolean,
+    downloadCount: Int,
+    onReload: () -> Unit,
+    onProtection: () -> Unit,
+    onDownload: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text("Reload") },
+                onClick = {
+                    expanded = false
+                    onReload()
                 },
+                enabled = reloadEnabled,
+                leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
             )
-            IconButton(onClick = onProtection, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Filled.Shield, contentDescription = "Site protection")
-            }
-            IconButton(onClick = onDownload, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Filled.Download, contentDescription = "Download ($downloadCount)")
-            }
-            AssistChip(
-                onClick = onOpenTabs,
-                label = { Text("$tabCount") },
-                leadingIcon = {
-                    Icon(Icons.Filled.Tab, contentDescription = null, modifier = Modifier.size(14.dp))
+            DropdownMenuItem(
+                text = { Text("Site protection") },
+                onClick = {
+                    expanded = false
+                    onProtection()
                 },
+                leadingIcon = { Icon(Icons.Filled.Shield, contentDescription = null) },
+            )
+            DropdownMenuItem(
+                text = { Text("Download media ($downloadCount)") },
+                onClick = {
+                    expanded = false
+                    onDownload()
+                },
+                leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
             )
         }
     }
 }
+
+/** Below this toolbar width the secondary actions move into the overflow menu. */
+private val COMPACT_TOOLBAR_MAX_WIDTH = 480.dp
 
 private fun normalize(input: String): String = when {
     input.startsWith("http://") || input.startsWith("https://") -> input
