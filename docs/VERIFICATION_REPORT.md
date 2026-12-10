@@ -18,12 +18,12 @@ All work is local (no commit, no push). Results below are from this machine only
 | Module | Tests | Failures | Errors |
 |---|---:|---:|---:|
 | core | 2 | 0 | 0 |
-| browser | 273 | 0 | 0 |
-| media | 335 | 0 | 0 |
-| downloads | 77 | 0 | 0 |
-| storage | 64 | 0 | 0 |
-| app | 94 | 0 | 0 |
-| **Total** | **845** | **0** | **0** |
+| browser | 294 | 0 | 0 |
+| media | 363 | 0 | 0 |
+| downloads | 90 | 0 | 0 |
+| storage | 68 | 0 | 0 |
+| app | 112 | 0 | 0 |
+| **Total** | **929** | **0** | **0** |
 
 New suites integrated in this pass (all executed, none skipped):
 
@@ -39,8 +39,8 @@ New suites integrated in this pass (all executed, none skipped):
 | Check | Debug | Release |
 |---|---|---|
 | Path | `app/build/outputs/apk/debug/app-debug.apk` | `app/build/outputs/apk/release/app-release-unsigned.apk` |
-| Size | 648,379,591 B | 626,196,456 B |
-| SHA-256 | `4a17eaa3f9e7ebc8b309268844f9e5a4140b1bbd9e98a17104fd39d913991728` | `2c0c2248ca21445fdbff664434f8dc2989631b543643e20c625e98710497031c` |
+| Size | 649,238,726 B | 626,232,432 B |
+| SHA-256 | `a870608758828f5cf2470b8ec17bfcc8a1927c424863fbeb4e62abb7a26a58fe` | `6a5a0bc64ee505e3cab35d6af4fcda8867bfc22b5e0829d733dca8c31b974062` |
 | Signature | Valid, `CN=Android Debug` (cert SHA-256 `4e8012…b307`) | Unsigned (expected) |
 | ZIP alignment (`zipalign -c -P 16 -v 4`) | Pass | Pass |
 | ABIs | arm64-v8a, armeabi-v7a, x86, x86_64 | same |
@@ -207,6 +207,23 @@ Ten subagents were launched in parallel; eight completed directly and two (relea
 - **Foreground-service tests:** behavior tests now run under Robolectric on **API 35** (Robolectric 4.14.1's newest SDK): foreground start with the `dataSync` type, notification channel/actions and `MainActivity` content intent, `ACTION_PAUSE`, `ACTION_CANCEL`, and stop when `activeCount` reaches 0, with only the injected ports simulated. **API 37 device coverage of those scenarios is still pending.**
 - **Privacy audit (`docs/PRIVACY_AUDIT.md`):** 32 findings (19 OK, 9 review, 4 fix). Fixed: Gecko console output now debug-only, `allowBackup=false` (Auto Backup excluded), and download headers/referrer are no longer persisted or read back. Ranking candidate ids are now salted per catalog (no URL-hash correlation). **Private tabs are now engine-private:** private tabs get a `usePrivateMode` Gecko session with a unique session context, the context storage is cleared on close, and private renderers are never returned to the shared pool. Remaining gap: the shared Gecko runtime/profile still exists, and private-tab media observations still reach the in-memory catalog (documented in the audit).
 - **Verification runner:** `tools/verify/run_all_checks.sh` (environment, Gradle tests, test-count gate, signature, ZIP alignment, hashes, optional emulator stress).
+
+## Milestone integration batch (2026-12-11)
+
+Ten subagents were launched in parallel with disjoint ownership; all ten completed and were integrated by the lead (one compile fix per stream where interfaces disagreed):
+
+- **Manage on the real registry:** `ManageViewModel` is now Hilt-provided over the same `TabRegistry` as `TabManager`; the history recorder attaches once and records ordinary committed visits only.
+- **Bookmarks/history persistence:** Room tables for bookmarks and history (schema v2 with a real `MIGRATION_1_2`, download jobs preserved), persistence ports in `:browser`, stores survive restart, private visits never persisted.
+- **Manifest enrichment:** `ManifestEnricher` maps HLS/DASH `ManifestResolution` to variants/tracks/availability with a redacted status, preserving the authorized `RequestContext`.
+- **Segmented transfers:** range-based transfers behind a `segments` preference with proven range support, 416/200 fallback, resumable checkpoints and segment failure reasons.
+- **Probe pipeline:** `MediaProber` over `DiscoveryStore`/`ProbeEligibility`: bounded (2), duplicate-suppressed, signed/session URLs skipped, confirmed candidates never demoted.
+- **Privacy round 2:** `dataExtractionRules` for device transfer; FileProvider narrowed to `completed_downloads/` only.
+- **Media preview:** Media3 preview in the sheet backed by a `:core`-client `DataSource`, disabled for non-reusable sources, no disk cache.
+- **Instrumentation tests:** `androidTest` source set with a Compose smoke test for the toolbar, tab switcher and bottom navigation; run with `gradlew.bat :app:connectedDebugAndroidTest`.
+- **Site controls:** screen for per-site overrides, relaxation countdown/Undo and saved popup exceptions, reachable from the Settings hub.
+- **Document identity:** `DocumentObserver` reconciles in Gecko's id space, adopts new documents, rejects superseded ones, bounds per-tab state and drops state for unregistered tabs.
+
+Verification after integration: **929 unit tests, 0 failures**; debug and R8 release APKs build. Still not wired: `ManifestEnricher`, `MediaProber` and the Media3 preview are integrated as libraries but not yet called from `BrowserViewModel`; `SiteControlStore` is a singleton shared by Manage and the site-controls screen but is memory-only; the instrumentation test has not run on a device yet.
 
 ## Navigation guard
 

@@ -70,3 +70,34 @@ data class DiscoveryCandidate(
     val confidence: Confidence,
     val contentTypeSeen: String? = null,
 )
+
+/**
+ * Lifecycle of one explicit bounded probe for a candidate URL within one document.
+ *
+ * [IN_FLIGHT] is claimed before the request starts, so a second `consider` for the same URL in
+ * the same document is suppressed. Every other value is terminal for that document: the URL is
+ * not probed again until the document changes. Only [SUPPORTED] may promote a candidate to
+ * [Confidence.CONFIRMED]; a manifest needs the later stream-eligibility stage.
+ */
+enum class ProbeStatus {
+    IN_FLIGHT,
+
+    /** Supported direct media (content type or container signature). */
+    SUPPORTED,
+
+    /** Supported manifest bytes (HLS/DASH); stays possible until eligibility is parsed. */
+    SUPPORTED_MANIFEST,
+
+    /** The server answered, but the response is not supported media. */
+    UNSUPPORTED,
+
+    /** Transport failure or a non-2xx response. */
+    FAILED,
+}
+
+/** Recorded probe state for one candidate URL. Never contains a raw URL in a label. */
+data class ProbeRecord(
+    val key: String,
+    val status: ProbeStatus,
+    val contentType: String? = null,
+)

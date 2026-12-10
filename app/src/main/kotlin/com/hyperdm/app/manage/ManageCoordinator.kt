@@ -24,6 +24,10 @@ import com.hyperdm.browser.session.TabSession
  *
  * Wires the tab registry to the history recorder and exposes the manage surface the UI consumes.
  * Pure JVM (no Android dependencies) so it is unit-testable.
+ *
+ * [registry] is the single source of truth for open tabs. Production passes the same instance
+ * [com.hyperdm.browser.tabs.TabManager] is built with, so a tab opened by either side is visible
+ * to the other; a test may pass its own registry to exercise the same sharing.
  */
 class ManageCoordinator(
     private val registry: TabRegistry = TabRegistry(),
@@ -36,7 +40,12 @@ class ManageCoordinator(
 ) {
 
     init {
-        registry.historyRecorder = history
+        // Attach exactly once per registry. Tabs capture the recorder when they are created, so
+        // a second coordinator over the same registry (for example a recreated ViewModel) must
+        // never replace the recorder that live tabs already hold.
+        if (registry.historyRecorder == null) {
+            registry.historyRecorder = history
+        }
     }
 
     // --------------------------------------------------------------- tabs / private session

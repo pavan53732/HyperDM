@@ -196,6 +196,48 @@ class DiscoveryStoreTest {
     }
 
     @Test
+    fun `probe claims suppress duplicates until the document changes`() {
+        begin()
+        val url = "https://cdn.example/v.mp4"
+
+        assertTrue(store.tryBeginProbe("d1", url)) // in flight
+        assertFalse(store.tryBeginProbe("d1", url))
+
+        store.finishProbe("d1", url, ProbeStatus.FAILED)
+        assertFalse(store.tryBeginProbe("d1", url)) // terminal in this document
+
+        store.beginDocument("t1", "d2")
+        assertTrue(store.probeRecords().isEmpty())
+        assertTrue(store.tryBeginProbe("d2", url))
+    }
+
+    @Test
+    fun `abandoned probe can be retried in the same document`() {
+        begin()
+        val url = "https://cdn.example/v.mp4"
+
+        assertTrue(store.tryBeginProbe("d1", url))
+        store.abandonProbe("d1", url)
+
+        assertTrue(store.tryBeginProbe("d1", url))
+    }
+
+    @Test
+    fun `supported probe promotes but never demotes`() {
+        begin()
+        val url = "https://cdn.example/v.mp4"
+        store.submitDeclarations("d1", listOf(declared(url)))
+
+        store.tryBeginProbe("d1", url)
+        store.finishProbe("d1", url, ProbeStatus.SUPPORTED, contentType = "video/mp4")
+        assertEquals(Confidence.CONFIRMED, store.snapshot().single().confidence)
+
+        // A later terminal failure for the same URL cannot demote the confirmed candidate.
+        store.finishProbe("d1", url, ProbeStatus.FAILED)
+        assertEquals(Confidence.CONFIRMED, store.snapshot().single().confidence)
+    }
+
+    @Test
     fun `confirmed candidates rank before possible candidates`() {
         begin()
         store.submitDeclarations(

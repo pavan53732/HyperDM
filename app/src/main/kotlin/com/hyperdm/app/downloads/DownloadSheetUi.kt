@@ -20,12 +20,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.media3.datasource.DataSource
 import com.hyperdm.core.network.UrlRedaction
 import com.hyperdm.downloads.sheet.DownloadSheetModel
 import com.hyperdm.downloads.sheet.DownloadSheetState
@@ -53,14 +58,58 @@ fun DownloadSheetContent(
     onReveal: (videoId: String, qualityId: String) -> Unit,
     onCopy: (videoId: String, qualityId: String) -> Unit,
     onHideReveal: () -> Unit,
+    previewSource: PreviewSource? = null,
+    previewDataSourceFactory: DataSource.Factory? = null,
+    onPreviewShown: () -> Unit = {},
+    onPreviewClosed: () -> Unit = {},
 ) {
     val model = remember { DownloadSheetModel() }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    var previewKey by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    fun closePreview() {
+        if (previewKey != null) {
+            previewKey = null
+            onPreviewClosed()
+        }
+    }
+
+    // The preview lives only for the selected candidate: a quality change or a disappearing
+    // group closes it, and the player is disposed with the composable.
+    LaunchedEffect(previewKey, state.selectedQualities, state.videos) {
+        val key = previewKey ?: return@LaunchedEffect
+        val group = state.videos.firstOrNull { it.id == key.first }
+        if (group == null ||
+            group.qualities.isEmpty() ||
+            model.selectedQuality(state, group).id != key.second
+        ) {
+            previewKey = null
+            onPreviewClosed()
+        }
+    }
+
+    val activePreviewQuality = previewKey?.let { (videoId, qualityId) ->
+        state.videos.firstOrNull { it.id == videoId }?.qualities?.firstOrNull { it.id == qualityId }
+    }
+    val activePreviewSource = previewSource
+
+    ModalBottomSheet(onDismissRequest = { closePreview(); onDismiss() }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Text(
                 "Download (${state.confirmedVideoCount})",
                 style = MaterialTheme.typography.titleLarge,
             )
+            if (previewKey != null &&
+                activePreviewQuality != null &&
+                activePreviewSource != null &&
+                activePreviewQuality.url == activePreviewSource.url
+            ) {
+                MediaPreview(
+                    source = activePreviewSource,
+                    dataSourceFactory = previewDataSourceFactory,
+                    onClose = { closePreview() },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                )
+            }
             if (state.videos.isEmpty() && state.possibleLinks.isEmpty()) {
                 Text(
                     "No video detected yet. Press Play on the page.",
@@ -85,6 +134,11 @@ fun DownloadSheetContent(
                             onReveal = onReveal,
                             onCopy = onCopy,
                             onHideReveal = onHideReveal,
+                            previewSource = previewSource,
+                            onPreview = { videoId, qualityId ->
+                                previewKey = videoId to qualityId
+                                onPreviewShown()
+                            },
                         )
                     }
                     if (state.possibleLinks.isNotEmpty()) {
@@ -118,6 +172,8 @@ private fun VideoGroupCard(
     onReveal: (String, String) -> Unit,
     onCopy: (String, String) -> Unit,
     onHideReveal: () -> Unit,
+    previewSource: PreviewSource?,
+    onPreview: (videoId: String, qualityId: String) -> Unit,
 ) {
     val selected = model.selectedQuality(state, group)
     val availability = group.availability
@@ -203,6 +259,35 @@ private fun VideoGroupCard(
                     onReveal = onReveal,
                     onCopy = onCopy,
                 )
+            }
+
+            // Preview is offered only for the candidate the caller supplied a source for, and
+            // only when its URL is reusable. Non-reusable sources show a status and never
+            // issue a request.
+            if (previewSource != null &&
+                availability == SheetAvailability.AVAILABLE &&
+                previewSource.url == selected.url
+            ) {
+                if (previewAllowed(
+                        confirmed = true,
+                        available = true,
+                        reusable = previewSource.reusable,
+                    )
+                ) {
+                    TextButton(
+                        onClick = { onPreview(group.id, selected.id) },
+                        modifier = Modifier.padding(top = 2.dp),
+                    ) {
+                        Text("Preview")
+                    }
+                } else {
+                    Text(
+                        "Preview unavailable",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
             }
 
             if (revealed == (group.id to selected.id)) {

@@ -1,8 +1,15 @@
 package com.hyperdm.downloads
 
 import com.hyperdm.downloads.transfer.FailureClass
+import com.hyperdm.downloads.transfer.HttpSegmentFetcher
 import com.hyperdm.downloads.transfer.RetryPolicy
 import com.hyperdm.downloads.transfer.RetryScheduler
+import com.hyperdm.downloads.transfer.SegmentCheckpoint
+import com.hyperdm.downloads.transfer.SegmentFetcher
+import com.hyperdm.downloads.transfer.SegmentRequest
+import com.hyperdm.downloads.transfer.SegmentedExecutor
+import com.hyperdm.downloads.transfer.SegmentedTransferPlan
+import com.hyperdm.downloads.transfer.TransferExecutor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -40,10 +47,18 @@ class DownloadQueue(
     private val repo: DownloadJobRepository,
     private val publisher: OutputPublisher,
     private val transfer: DirectTransfer,
-    prefs: TransferPreferencesProvider,
+    private val prefs: TransferPreferencesProvider,
     private val tempDir: File,
     private val scope: CoroutineScope,
     private val retryPolicy: RetryPolicy = RetryPolicy(),
+    /** Builds the ranged fetcher for one job; overridable for tests. */
+    private val segmentFetcherFactory: (DownloadJob) -> SegmentFetcher = { job ->
+        HttpSegmentFetcher(transfer.httpClient, job)
+    },
+    /** Builds the executor for a ranged plan; overridable for tests. */
+    private val segmentedExecutorFactory: (SegmentFetcher) -> TransferExecutor = { fetcher ->
+        SegmentedExecutor(fetcher, retryPolicy)
+    },
 ) {
     private val _activeCount = MutableStateFlow(0)
     val activeCount: StateFlow<Int> = _activeCount.asStateFlow()
@@ -245,7 +260,7 @@ class DownloadQueue(
         repo.upsert(current)
         while (true) {
             var lastProgress = 0L
-            val result = transfer.run(current, file) { bytes, total ->
+            val result = runTransfer(current, file) { bytes, total ->
                 val now = System.nanoTime()
                 if (lastProgress == 0L || now - lastProgress >= 250_000_000L) {
                     lastProgress = now
@@ -289,6 +304,68 @@ class DownloadQueue(
         }
     }
 
+    /**
+     * Picks the transfer shape for one attempt:
+     * - the single-stream [DirectTransfer] by default, when the segments preference is `1`, when
+     *   the total size is unknown, or when the partial file was written by the single-stream path
+     *   (its validator-based resume must not be mixed with appended range segments);
+     * - a byte-range [SegmentedTransferPlan] executed by [SegmentedExecutor] otherwise.
+     *
+     * Range capability is proven by the first response rather than assumed: a server that
+     * ignores the `Range` header (HTTP 200) or rejects it (HTTP 416) makes this attempt fall back
+     * to the single stream after the partial file and segmented checkpoint are discarded.
+     */
+    private suspend fun runTransfer(
+        job: DownloadJob,
+        file: File,
+        onProgress: suspend (downloaded: Long, total: Long) -> Unit,
+    ): TransferResult {
+        val segments = prefs.current().segments.coerceAtLeast(1)
+        val checkpoint = SegmentCheckpoint(file)
+        val plan = if (segments > 1 && job.totalBytes > 0) segmentedPlan(job, segments) else null
+        if (plan == null || plan.requests.isEmpty() || (file.length() > 0 && !checkpoint.hasProgress())) {
+            return transfer.run(job, file, onProgress)
+        }
+
+        // Segment indices only describe the same bytes for the same plan; a changed preference
+        // or reported size would make a resumed checkpoint append at the wrong offset.
+        val signature = "${job.totalBytes}/${plan.requests.size}"
+        val recorded = checkpoint.planSignature()
+        if (checkpoint.hasProgress() && recorded != null && recorded != signature) {
+            removePartialFiles(file)
+        }
+        checkpoint.markPlan(signature)
+
+        val executor = segmentedExecutorFactory(segmentFetcherFactory(job))
+        val result = executor.execute(plan, job, file, onProgress)
+        if (shouldFallBack(result, checkpoint)) {
+            removePartialFiles(file)
+            return transfer.run(job, file, onProgress)
+        }
+        return result
+    }
+
+    private fun shouldFallBack(result: TransferResult, checkpoint: SegmentCheckpoint): Boolean {
+        val failed = result as? TransferResult.Failed ?: return false
+        if (failed.rangeUnsupported || failed.rangeNotSatisfiable) return true
+        // Nothing was appended by this attempt: prefer the verified single stream over failing.
+        return !checkpoint.hasProgress()
+    }
+
+    private fun segmentedPlan(job: DownloadJob, segments: Int): SegmentedTransferPlan {
+        val total = job.totalBytes
+        val count = minOf(segments.toLong(), total).toInt().coerceAtLeast(1)
+        val chunk = (total + count - 1) / count
+        val requests = ArrayList<SegmentRequest>(count)
+        var start = 0L
+        while (start < total) {
+            val end = minOf(start + chunk, total) - 1
+            requests += SegmentRequest(job.url, byteRangeOffset = start, byteRangeLength = end - start + 1)
+            start = end + 1
+        }
+        return SegmentedTransferPlan(requests = requests, estimatedBytes = total)
+    }
+
     private suspend fun finalize(job: DownloadJob, file: File, size: Long) {
         val finalizing = job.transition(DownloadState.FINALIZING).copy(downloadedBytes = size, totalBytes = size)
         repo.upsert(finalizing)
@@ -323,11 +400,14 @@ class DownloadQueue(
 
     private fun partial(id: String) = File(tempDir, "$id.part")
 
-    private fun removePartial(id: String) {
-        val file = partial(id)
+    private fun removePartial(id: String) = removePartialFiles(partial(id))
+
+    /** Discards the partial file and every sidecar (validator, segment checkpoint, staging). */
+    private fun removePartialFiles(file: File) {
         file.delete()
         DirectTransfer.validatorFile(file).delete()
         File(file.path + ".segments").delete()
+        SegmentCheckpoint.stagingFiles(file).forEach { it.delete() }
     }
 
     private companion object {

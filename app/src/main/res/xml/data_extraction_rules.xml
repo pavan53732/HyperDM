@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Exclude every backup domain from both cloud backup and device-to-device transfer.
+    allowBackup="false" already disables cloud Auto Backup, but some device-transfer paths
+    do not honor it, so both sections are excluded explicitly. Domains cover the app's
+    private files (tab state, Room database, DataStore/SharedPreferences) and external files.
+    Keep in sync with AndroidManifest.xml.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
+    </device-transfer>
+</data-extraction-rules>

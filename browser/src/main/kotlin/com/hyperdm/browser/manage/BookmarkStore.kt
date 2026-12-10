@@ -5,11 +5,38 @@ import com.hyperdm.core.network.UrlRedaction
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * In-memory bookmark store.
+ * Durable backing store for [BookmarkStore].
+ *
+ * The port is synchronous because [BookmarkStore]'s public API is synchronous. Implementations
+ * (the Room adapter lives in `:storage`) may perform disk I/O, so callers should invoke store
+ * operations from a background thread rather than the main thread. Implementations must be
+ * safe to call from whichever thread the store is used on.
+ */
+interface BookmarkPersistence {
+
+    /** All persisted bookmarks, in any order. */
+    fun loadAll(): List<Bookmark>
+
+    /** Inserts [bookmark], replacing any row with the same id. */
+    fun upsert(bookmark: Bookmark)
+
+    /** Removes the bookmark with [id]; returns true when a row existed. */
+    fun remove(id: String): Boolean
+
+    /** Removes every persisted bookmark. */
+    fun clear()
+}
+
+/**
+ * Bookmark store.
  *
  * Records are keyed by id and listed newest-first. The store is bounded: when
  * [MAX_BOOKMARKS] is reached the oldest record is dropped so memory stays bounded. Adding a
  * bookmark for the same tab and source page is idempotent (returns the existing record).
+ *
+ * When a [BookmarkPersistence] is supplied, existing records are loaded on construction and
+ * every mutation (add, eviction, remove, clear) is mirrored to it, so a later store instance
+ * over the same backing storage sees the same bookmarks. With `null` the store is memory-only.
  *
  * Labels are always redacted `host/…` values ([UrlRedaction]); a raw URL never appears in a
  * rendered, filtered, or exported result.
@@ -17,9 +44,17 @@ import java.util.concurrent.ConcurrentHashMap
 class BookmarkStore(
     private val ids: IdGenerator = IdGenerator.random(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val persistence: BookmarkPersistence? = null,
 ) {
 
     private val byId = ConcurrentHashMap<String, Bookmark>()
+
+    init {
+        if (persistence != null) {
+            persistence.loadAll().forEach { byId[it.id] = it }
+            trimToBound()
+        }
+    }
 
     /** Adds a bookmark; returns null when the source is not a valid HTTP(S) page URL. */
     fun add(tabId: String?, sourceUrl: String, title: String): Bookmark? {
@@ -34,16 +69,18 @@ class BookmarkStore(
             sourceUrl = normalized,
         )
         byId[bookmark.id] = bookmark
-        while (byId.size > MAX_BOOKMARKS) {
-            val oldest = byId.values.minByOrNull { it.savedAtEpochMs } ?: break
-            byId.remove(oldest.id)
-        }
+        persistence?.upsert(bookmark)
+        trimToBound()
         return bookmark
     }
 
     fun get(id: String): Bookmark? = byId[id]
 
-    fun remove(id: String): Boolean = byId.remove(id) != null
+    fun remove(id: String): Boolean {
+        val removed = byId.remove(id) != null
+        if (removed) persistence?.remove(id)
+        return removed
+    }
 
     /** Newest first; optional case-insensitive substring filter over title and label. */
     fun list(query: String? = null): List<Bookmark> {
@@ -57,6 +94,15 @@ class BookmarkStore(
 
     fun clear() {
         byId.clear()
+        persistence?.clear()
+    }
+
+    /** Drops the oldest records past [MAX_BOOKMARKS], removing them from persistence too. */
+    private fun trimToBound() {
+        while (byId.size > MAX_BOOKMARKS) {
+            val oldest = byId.values.minByOrNull { it.savedAtEpochMs } ?: break
+            if (byId.remove(oldest.id) != null) persistence?.remove(oldest.id)
+        }
     }
 
     companion object {

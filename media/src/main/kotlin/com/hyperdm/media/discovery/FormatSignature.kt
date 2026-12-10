@@ -34,6 +34,22 @@ object FormatSignature {
         return bytes != null && hasKnownSignature(bytes)
     }
 
+    /**
+     * True when the response is a manifest (HLS/DASH) rather than direct media. A manifest is
+     * supported but is not confirmation: stream eligibility still has to be parsed before a
+     * download is offered.
+     */
+    fun looksLikeManifest(contentType: String?, bytes: ByteArray?): Boolean {
+        val base = contentType?.substringBefore(';')?.trim()?.lowercase()
+        if (base == "application/vnd.apple.mpegurl" || base == "application/x-mpegurl" ||
+            base == "application/dash+xml"
+        ) {
+            return true
+        }
+        if (bytes == null) return false
+        return startsAt(bytes, HLS_MARKER) || containsAscii(bytes, DASH_MARKER)
+    }
+
     /** True when [bytes] begins with a recognizable media container or manifest signature. */
     fun hasKnownSignature(bytes: ByteArray): Boolean {
         if (bytes.size >= 12 && at(bytes, MP4_FTYP_OFFSET, "ftyp".toByteArray())) return true

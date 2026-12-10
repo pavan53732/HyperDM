@@ -14,19 +14,25 @@ data class SegmentFetchOutcome(
     val success: Boolean,
     val failureClass: FailureClass? = null,
     val bytesTransferred: Long = 0L,
+    /** The server answered a ranged request with the full resource (HTTP 200). */
+    val rangeUnsupported: Boolean = false,
+    /** The server rejected the requested range (HTTP 416); the partial is at/after the end. */
+    val rangeNotSatisfiable: Boolean = false,
 )
 
 /**
  * Fetches a segment (or init segment) into a target file through the shared [HttpClient] with
  * the job's authorized request context. Segment byte ranges are requested explicitly; a server
- * that answers a ranged request with a 200 (full resource) is treated as a permanent failure
- * because appending it would misalign the output.
+ * that answers a ranged request with a 200 (full resource) is reported as
+ * [SegmentFetchOutcome.rangeUnsupported] because appending it would misalign the output, and a
+ * 416 as [SegmentFetchOutcome.rangeNotSatisfiable]. Both signals let the caller fall back to a
+ * single stream.
  */
 class HttpSegmentFetcher(
     private val http: HttpClient,
     private val job: DownloadJob,
-) {
-    suspend fun fetch(request: SegmentRequest, target: File): SegmentFetchOutcome {
+) : SegmentFetcher {
+    override suspend fun fetch(request: SegmentRequest, target: File): SegmentFetchOutcome {
         val ctx = RequestContext(request.uri, job.headers, referrer = job.referrer)
         return try {
             http.withTransferResponse(
@@ -34,11 +40,22 @@ class HttpSegmentFetcher(
                 offset = request.byteRangeOffset ?: 0L,
                 rangeLength = request.byteRangeLength,
             ) { response ->
+                val requestedRange = (request.byteRangeLength ?: 0L) > 0
                 when {
-                    response.code == 200 && request.byteRangeOffset != null ->
-                        SegmentFetchOutcome(false, FailureClass.PERMANENT)
+                    // A server without range support answers the ranged request with the whole
+                    // resource; appending it would misalign the output, so report it distinctly
+                    // and let the caller fall back to a single stream.
+                    response.code == 200 && requestedRange ->
+                        SegmentFetchOutcome(false, FailureClass.PERMANENT, rangeUnsupported = true)
+                    response.code == 416 ->
+                        SegmentFetchOutcome(false, FailureClassifier.classify(416), rangeNotSatisfiable = true)
                     response.code == 200 || response.code == 206 ->
-                        copyToTarget(response, target, response.code == 206)
+                        copyToTarget(
+                            response,
+                            target,
+                            expectedStart = if (requestedRange) request.byteRangeOffset ?: 0L else null,
+                            ranged = response.code == 206,
+                        )
                     else -> SegmentFetchOutcome(false, FailureClassifier.classify(response.code))
                 }
             }
@@ -52,9 +69,19 @@ class HttpSegmentFetcher(
     private suspend fun copyToTarget(
         response: okhttp3.Response,
         target: File,
+        expectedStart: Long?,
         ranged: Boolean,
     ): SegmentFetchOutcome {
         val body = response.body ?: return SegmentFetchOutcome(false, FailureClass.PERMANENT)
+        val range = if (ranged) ResumeValidator.parseContentRange(response.header("Content-Range")) else null
+        // A ranged response must describe exactly the range that was asked for; otherwise the
+        // segment would be appended at the wrong offset.
+        if (ranged) {
+            if (range == null) return SegmentFetchOutcome(false, FailureClass.PERMANENT)
+            if (expectedStart != null && range.start != expectedStart) {
+                return SegmentFetchOutcome(false, FailureClass.PERMANENT)
+            }
+        }
         val coroutine = currentCoroutineContext()
         var written = 0L
         target.outputStream().use { output ->
@@ -68,8 +95,7 @@ class HttpSegmentFetcher(
             }
         }
         val expected = when {
-            ranged -> ResumeValidator.parseContentRange(response.header("Content-Range"))
-                ?.let { it.end - it.start + 1 }
+            ranged -> range?.let { it.end - it.start + 1 }
             else -> body.contentLength().takeIf { it >= 0 }
         }
         if (expected != null && written != expected) {

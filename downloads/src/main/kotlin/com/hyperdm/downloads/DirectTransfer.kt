@@ -24,6 +24,10 @@ sealed class TransferResult {
         val retryable: Boolean = false,
         /** Server-requested delay (Retry-After) before retrying, when provided. */
         val retryAfterMs: Long? = null,
+        /** The server ignored a ranged request and answered with the full resource (HTTP 200). */
+        val rangeUnsupported: Boolean = false,
+        /** The server rejected the requested byte range (HTTP 416). */
+        val rangeNotSatisfiable: Boolean = false,
     ) : TransferResult()
     data class ActionRequired(val reason: String) : TransferResult()
 }
@@ -37,6 +41,9 @@ sealed class TransferResult {
  * 416 — falls back to one full request, and the partial file is rewritten from zero.
  */
 open class DirectTransfer(private val http: HttpClient) {
+
+    /** Shared client used to derive ranged segment fetchers for the same authorized request. */
+    internal val httpClient: HttpClient get() = http
 
     open suspend fun run(
         job: DownloadJob,

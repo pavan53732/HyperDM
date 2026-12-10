@@ -1,24 +1,60 @@
 package com.hyperdm.app.manage
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.hyperdm.browser.manage.Bookmark
+import com.hyperdm.browser.manage.BookmarkPersistence
+import com.hyperdm.browser.manage.BookmarkStore
+import com.hyperdm.browser.manage.BrowserHistory
 import com.hyperdm.browser.manage.ConfirmedBatch
 import com.hyperdm.browser.manage.HistoryEntry
+import com.hyperdm.browser.manage.HistoryPersistence
 import com.hyperdm.browser.manage.ImportedBookmark
 import com.hyperdm.browser.manage.ImportedLink
 import com.hyperdm.browser.manage.SiteControlState
+import com.hyperdm.browser.manage.SiteControlStore
 import com.hyperdm.browser.protection.SiteKey
+import com.hyperdm.browser.session.PrivacyMode
+import com.hyperdm.browser.session.TabRegistry
+import com.hyperdm.browser.tabs.TabManager
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
- * State adapter over [ManageCoordinator] for the manage screens. No Android-specific state is
- * held here; all logic lives in the JVM-testable coordinator.
+ * State adapter over [ManageCoordinator] for the manage screens.
+ *
+ * It runs on the app-wide [TabManager]'s registry rather than a private copy: tab lifecycle
+ * goes through [TabManager] (limits, scheduler, renderers), while bookmarks, history, site
+ * controls and the batch selection use [ManageCoordinator] over that same registry. All logic
+ * stays in the JVM-testable coordinator; this class only adapts it to Compose state.
  */
-class ManageViewModel(
-    private val coordinator: ManageCoordinator = ManageCoordinator(),
+@HiltViewModel
+class ManageViewModel @Inject constructor(
+    private val tabManager: TabManager,
+    registry: TabRegistry,
+    history: BrowserHistory,
+    bookmarks: BookmarkStore,
+    siteControls: SiteControlStore,
 ) : ViewModel() {
+
+    private val coordinator = ManageCoordinator(
+        registry = registry,
+        siteControls = siteControls,
+        history = history,
+        bookmarks = bookmarks,
+    )
 
     private val _bookmarks = MutableStateFlow<List<Bookmark>>(emptyList())
     val bookmarks: StateFlow<List<Bookmark>> = _bookmarks.asStateFlow()
@@ -58,12 +94,20 @@ class ManageViewModel(
 
     init {
         refresh()
+        viewModelScope.launch {
+            // Private-session state can also change from the tab switcher or browser.
+            tabManager.entries
+                .map { entries -> entries.any { it.isPrivate } }
+                .distinctUntilChanged()
+                .collect { refresh() }
+        }
     }
 
     fun refresh() {
         _bookmarks.value = coordinator.bookmarks(_query.value)
         _history.value = coordinator.recentHistory(_query.value)
-        _privateActive.value = coordinator.privateSessionActive
+        _privateActive.value =
+            coordinator.privateSessionActive || tabManager.entries.value.any { it.isPrivate }
         _siteControls.value = coordinator.siteControls().snapshotAll()
         _selectedCount.value = coordinator.batchSelection().count
         _selectedIds.value = coordinator.batchSelection().selectedIds
@@ -77,19 +121,32 @@ class ManageViewModel(
     // --------------------------------------------------------------- tabs / private session
 
     fun openNewTab() {
-        coordinator.openTab()
-        refresh()
+        viewModelScope.launch {
+            val tabId = tabManager.openTab(NEW_TAB_URL)
+            if (tabId != null) tabManager.select(tabId)
+            refresh()
+        }
     }
 
     fun openNewPrivateTab() {
-        coordinator.openPrivateTab()
-        refresh()
+        viewModelScope.launch {
+            val tabId = tabManager.openTab(NEW_TAB_URL, PrivacyMode.PRIVATE)
+            if (tabId != null) tabManager.select(tabId)
+            refresh()
+        }
     }
 
     fun closePrivateSession() {
-        coordinator.closePrivateSession()
         _consentGranted.value = false
-        refresh()
+        val managerPrivateIds = tabManager.entries.value.filter { it.isPrivate }.map { it.tabId }
+        viewModelScope.launch {
+            // Close manager-owned private tabs first: the manager releases their renderers and
+            // removes their registry entries, so the coordinator only has to revoke consents
+            // and drop any registry-only private tabs left behind.
+            managerPrivateIds.forEach { tabManager.close(it) }
+            coordinator.closePrivateSession()
+            refresh()
+        }
     }
 
     // --------------------------------------------------------------- bookmarks / history
@@ -164,4 +221,36 @@ class ManageViewModel(
         coordinator.toggleSiteProtection(site)
         refresh()
     }
+
+    private companion object {
+        /** Blank target for a tab opened from the manage screen; the user navigates from there. */
+        const val NEW_TAB_URL = "about:blank"
+    }
+}
+
+/**
+ * App-wide manage dependencies.
+ *
+ * [tabRegistry] is the single registry: [com.hyperdm.app.di.AppModule] must pass this instance
+ * into [TabManager] so the browser and the manage screens see one tab set. The recorder is
+ * attached here, when the registry is created, so tabs restored at startup are recorded too.
+ */
+@Module
+@InstallIn(SingletonComponent::class)
+object ManageModule {
+
+    @Provides
+    @Singleton
+    fun tabRegistry(history: BrowserHistory): TabRegistry =
+        TabRegistry().apply { historyRecorder = history }
+
+    @Provides
+    @Singleton
+    fun browserHistory(persistence: HistoryPersistence): BrowserHistory =
+        BrowserHistory(persistence = persistence)
+
+    @Provides
+    @Singleton
+    fun bookmarkStore(persistence: BookmarkPersistence): BookmarkStore =
+        BookmarkStore(persistence = persistence)
 }

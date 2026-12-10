@@ -6,12 +6,15 @@ import kotlinx.coroutines.delay
 import java.io.File
 
 /**
- * Executes a [SegmentedTransferPlan] (HLS/DASH) in playlist order.
+ * Executes a [SegmentedTransferPlan] in order: HLS/DASH playlists and byte-range parts of a
+ * single file alike.
  *
  * Each segment is fetched into a staging file first and appended to the partial file only after
  * it arrives intact; completion is recorded per segment in a sidecar checkpoint so an
  * interrupted transfer resumes without re-fetching completed segments. Transient segment
- * failures retry with bounded backoff; action-required failures abort the whole transfer.
+ * failures retry with bounded backoff; action-required failures abort the whole transfer. A
+ * failure that proves the server cannot serve ranges (HTTP 200 to a ranged request, or 416) is
+ * reported on the result so the caller can fall back to a single stream.
  */
 class SegmentedExecutor(
     private val fetcher: SegmentFetcher,
@@ -35,7 +38,7 @@ class SegmentedExecutor(
         segmented.initSegment?.let { init ->
             if (!checkpoint.hasInit()) {
                 val attempt = fetchWithRetries(init.toRequest(), checkpoint.stagingFile(INIT_INDEX))
-                if (!attempt.success) return attempt.toResult()
+                if (!attempt.success) return attempt.toResult("the init segment")
                 appendStaging(file, checkpoint.stagingFile(INIT_INDEX))
                 checkpoint.markInit()
                 downloaded = file.length()
@@ -47,7 +50,7 @@ class SegmentedExecutor(
         segmented.requests.forEachIndexed { index, request ->
             if (index in completed) return@forEachIndexed
             val attempt = fetchWithRetries(request, checkpoint.stagingFile(index))
-            if (!attempt.success) return attempt.toResult()
+            if (!attempt.success) return attempt.toResult("segment ${index + 1} of ${segmented.requests.size}")
             appendStaging(file, checkpoint.stagingFile(index))
             checkpoint.markSegment(index)
             downloaded = file.length()
@@ -64,13 +67,22 @@ class SegmentedExecutor(
         val success: Boolean,
         val failureClass: FailureClass? = null,
         val message: String = "",
+        val rangeUnsupported: Boolean = false,
+        val rangeNotSatisfiable: Boolean = false,
     ) {
-        fun toResult(): TransferResult = when (failureClass) {
+        fun toResult(position: String): TransferResult = when (failureClass) {
             FailureClass.ACTION_REQUIRED -> TransferResult.ActionRequired(
                 "The source refused access. Reopen the page and detect the video again.",
             )
-            FailureClass.TRANSIENT -> TransferResult.Failed("Transient transfer failure: $message")
-            else -> TransferResult.Failed("The server refused a segment request: $message")
+            FailureClass.TRANSIENT -> TransferResult.Failed(
+                "Transient transfer failure at $position: $message",
+                retryable = true,
+            )
+            else -> TransferResult.Failed(
+                "The server refused $position: $message",
+                rangeUnsupported = rangeUnsupported,
+                rangeNotSatisfiable = rangeNotSatisfiable,
+            )
         }
     }
 
@@ -85,7 +97,13 @@ class SegmentedExecutor(
             // (0 before the first attempt). The just-failed attempt is #attempt, so only
             // `attempt - 1` failures have been consumed; the retry would be attempt #attempt + 1.
             if (!scheduler.shouldRetry(attempt - 1, cls)) {
-                return SegmentAttempt(false, cls, "segment fetch failed after $attempt attempt(s)")
+                return SegmentAttempt(
+                    success = false,
+                    failureClass = cls,
+                    message = "segment fetch failed after $attempt attempt(s)",
+                    rangeUnsupported = outcome.rangeUnsupported,
+                    rangeNotSatisfiable = outcome.rangeNotSatisfiable,
+                )
             }
             delay(scheduler.delayMs(attempt + 1))
         }
@@ -120,6 +138,21 @@ internal class SegmentCheckpoint(private val partial: File) {
 
     fun completedSegments(): Set<Int> = read().mapNotNull { line -> line.toIntOrNull() }.toSet()
 
+    /** True when at least one part of the transfer was appended and recorded. */
+    fun hasProgress(): Boolean = hasInit() || completedSegments().isNotEmpty()
+
+    /**
+     * Identity of the plan that produced this checkpoint (total size / requested parts). A
+     * resumed attempt whose plan differs must not trust the recorded indices.
+     */
+    fun planSignature(): String? = read()
+        .firstOrNull { it.startsWith(PLAN_PREFIX) }
+        ?.removePrefix(PLAN_PREFIX)
+
+    fun markPlan(signature: String) {
+        if (planSignature() == null) append(PLAN_PREFIX + signature)
+    }
+
     fun markInit() = append(INIT_MARKER)
 
     fun markSegment(index: Int) = append(index.toString())
@@ -136,7 +169,15 @@ internal class SegmentCheckpoint(private val partial: File) {
         file.appendText(line + "\n")
     }
 
-    private companion object {
-        const val INIT_MARKER = "init"
+    companion object {
+        private const val INIT_MARKER = "init"
+        private const val PLAN_PREFIX = "plan:"
+
+        /** Staging files written next to [partial] by an interrupted segmented attempt. */
+        fun stagingFiles(partial: File): List<File> {
+            val dir = partial.parentFile ?: File(".")
+            val prefix = partial.name + ".staging."
+            return dir.listFiles { file -> file.name.startsWith(prefix) }?.toList().orEmpty()
+        }
     }
 }

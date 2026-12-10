@@ -13,17 +13,20 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
 
     <!--
-        Privacy: keep browsing and download state off Android backup. With allowBackup enabled,
-        files/open_tabs.txt (tab URLs/titles), databases/hyperdm.db (download URLs and job rows),
-        DataStore hyperdm_prefs (AI Base URL, Model ID) and shared_prefs/download_destination.xml
-        (SAF tree URI) are eligible for Auto Backup and device transfer. The API-key ciphertext
-        already lives in noBackupFilesDir. allowBackup="false" covers cloud Auto Backup on all
-        supported releases; fullBackupContent="false" states the same intent explicitly for
-        pre-API 31 key/value and full backup.
+        Privacy: keep browsing and download state off Android backup and device-to-device
+        transfer. Eligible data would otherwise include files/open_tabs.txt (tab URLs/titles),
+        databases/hyperdm.db (download URLs and job rows), DataStore hyperdm_prefs (AI Base URL,
+        Model ID) and shared_prefs/download_destination.xml (SAF tree URI); the API-key
+        ciphertext already lives in noBackupFilesDir. allowBackup="false" disables cloud Auto
+        Backup on all supported releases. dataExtractionRules (API 31+) excludes every backup
+        domain from both cloud-backup and device-transfer, because some device-transfer paths
+        do not honor allowBackup. fullBackupContent="false" states the same intent for pre-API
+        31 key/value and full backup.
     -->
     <application
         android:name=".HyperDMApp"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"

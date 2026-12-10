@@ -39,13 +39,20 @@ import com.hyperdm.app.manage.ManageViewModel
 import com.hyperdm.app.manage.PendingShare
 import com.hyperdm.app.settings.SettingsHubScreen
 import com.hyperdm.app.settings.ai.AiRankingScreen
+import com.hyperdm.app.settings.site.SiteControlsScreen
+import com.hyperdm.app.settings.site.SiteControlsViewModel
 import com.hyperdm.app.tabs.TabSwitcherScreen
 import com.hyperdm.app.tabs.TabsViewModel
 import com.hyperdm.app.ui.theme.HyperDMTheme
+import com.hyperdm.browser.manage.SiteControlStore
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject
+    lateinit var siteControlStore: SiteControlStore
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -56,7 +63,7 @@ class MainActivity : ComponentActivity() {
             HyperDMTheme {
                 val context = LocalContext.current
                 LaunchedEffect(Unit) { FixtureServer.start(context) }
-                AppNav()
+                AppNav(siteControlStore)
             }
         }
     }
@@ -108,7 +115,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AppNav() {
+private fun AppNav(siteControlStore: SiteControlStore) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -175,14 +182,21 @@ private fun AppNav() {
                 SettingsHubScreen(
                     onOpenAiRanking = { navController.navigate("settings/ai-ranking") },
                     onOpenDownloads = { go("downloads") },
+                    onOpenSiteProtection = { navController.navigate("settings/site-controls") },
                     versionLabel = "HyperDM ${BuildConfig.VERSION_NAME}",
                 )
+            }
+            composable("settings/site-controls") {
+                val vm: SiteControlsViewModel = viewModel(
+                    factory = SiteControlsViewModel.factory(siteControlStore),
+                )
+                SiteControlsScreen(vm, onBack = { navController.popBackStack() })
             }
             composable("settings/ai-ranking") {
                 AiRankingScreen()
             }
             composable("manage") {
-                val vm: ManageViewModel = viewModel { ManageViewModel() }
+                val vm: ManageViewModel = hiltViewModel()
                 ManageScreen(vm)
             }
         }

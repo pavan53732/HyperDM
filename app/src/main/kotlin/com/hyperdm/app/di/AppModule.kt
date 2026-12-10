@@ -6,6 +6,10 @@ import com.hyperdm.app.settings.ai.AiRankingTester
 import com.hyperdm.app.settings.ai.DefaultAiEndpointCaller
 import com.hyperdm.browser.GeckoRuntimeProvider
 import com.hyperdm.browser.HyperDMBrowser
+import com.hyperdm.browser.manage.BookmarkPersistence
+import com.hyperdm.browser.manage.SiteControlStore
+import com.hyperdm.browser.manage.HistoryPersistence
+import com.hyperdm.browser.session.TabRegistry
 import com.hyperdm.browser.session.TabStore
 import com.hyperdm.browser.tabs.GeckoTabEngineFactory
 import com.hyperdm.browser.tabs.TabLimits
@@ -20,7 +24,9 @@ import com.hyperdm.downloads.OutputPublisher
 import com.hyperdm.downloads.TransferPreferencesProvider
 import com.hyperdm.media.MediaCatalogRegistry
 import com.hyperdm.storage.database.HyperDatabase
+import com.hyperdm.storage.database.RoomBookmarkRepository
 import com.hyperdm.storage.database.RoomDownloadJobRepository
+import com.hyperdm.storage.database.RoomHistoryRepository
 import com.hyperdm.storage.files.RoutingOutputPublisher
 import com.hyperdm.storage.tabs.FileTabStore
 import com.hyperdm.storage.preferences.DataStoreAiRankingPreferences
@@ -72,7 +78,11 @@ object AppModule {
      */
     @Provides
     @Singleton
-    fun tabManager(browser: HyperDMBrowser, tabStore: TabStore): TabManager {
+    fun tabManager(
+        browser: HyperDMBrowser,
+        tabStore: TabStore,
+        registry: TabRegistry,
+    ): TabManager {
         // One budget for both the manager's leases and the factory's pooled sessions, so the
         // real Gecko session count can never exceed maxLiveSessions.
         val limits = TabLimits()
@@ -81,12 +91,27 @@ object AppModule {
             tabStore = tabStore,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
             limits = limits,
+            registry = registry,
         )
     }
 
     @Provides
     @Singleton
     fun database(@ApplicationContext context: Context): HyperDatabase = HyperDatabase.create(context)
+
+    @Provides
+    @Singleton
+    fun siteControlStore(): SiteControlStore = SiteControlStore()
+
+    @Provides
+    @Singleton
+    fun bookmarkPersistence(db: HyperDatabase): BookmarkPersistence =
+        RoomBookmarkRepository(db.bookmarkDao())
+
+    @Provides
+    @Singleton
+    fun historyPersistence(db: HyperDatabase): HistoryPersistence =
+        RoomHistoryRepository(db.historyDao())
 
     @Provides
     @Singleton

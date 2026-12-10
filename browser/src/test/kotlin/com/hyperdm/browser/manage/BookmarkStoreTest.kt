@@ -10,8 +10,24 @@ import org.junit.Test
 
 class BookmarkStoreTest {
 
-    private fun store(clock: () -> Long = { 0L }): BookmarkStore =
-        BookmarkStore(IdGenerator.sequential("bm"), clock)
+    private class FakeBookmarkPersistence : BookmarkPersistence {
+        val rows = linkedMapOf<String, Bookmark>()
+
+        override fun loadAll(): List<Bookmark> = rows.values.toList()
+
+        override fun upsert(bookmark: Bookmark) {
+            rows[bookmark.id] = bookmark
+        }
+
+        override fun remove(id: String): Boolean = rows.remove(id) != null
+
+        override fun clear() = rows.clear()
+    }
+
+    private fun store(
+        clock: () -> Long = { 0L },
+        persistence: BookmarkPersistence? = null,
+    ): BookmarkStore = BookmarkStore(IdGenerator.sequential("bm"), clock, persistence)
 
     @Test
     fun `add stores sanitized title and redacted label`() {
@@ -87,5 +103,48 @@ class BookmarkStoreTest {
         assertFalse(b.title.contains('\n'))
         assertFalse(b.title.contains('\u0001'))
         assertTrue(b.title.length <= UrlSanitizer.MAX_TITLE_LENGTH)
+    }
+
+    @Test
+    fun `bookmarks persist across store instances`() {
+        val db = FakeBookmarkPersistence()
+        val first = store(persistence = db)
+        val a = first.add("tab-1", "https://a.example.com", "Alpha")!!
+        first.add("tab-2", "https://b.example.com", "Beta")
+
+        val restarted = store(persistence = db)
+
+        assertEquals(2, restarted.size())
+        assertEquals(listOf("b.example.com/…", "a.example.com/…"), restarted.list().map { it.urlLabel })
+        assertEquals(a.sourceUrl, restarted.get(a.id)?.sourceUrl)
+    }
+
+    @Test
+    fun `removal and clear are mirrored to persistence`() {
+        val db = FakeBookmarkPersistence()
+        val s = store(persistence = db)
+        val a = s.add("tab-1", "https://a.example.com", "Alpha")!!
+        s.add("tab-2", "https://b.example.com", "Beta")
+
+        assertTrue(s.remove(a.id))
+        assertEquals(1, db.rows.size)
+
+        s.clear()
+        assertTrue(db.rows.isEmpty())
+        assertEquals(0, store(persistence = db).size())
+    }
+
+    @Test
+    fun `bounded eviction also removes from persistence`() {
+        var now = 0L
+        val db = FakeBookmarkPersistence()
+        val s = BookmarkStore(IdGenerator.sequential("bm"), clock = { ++now }, persistence = db)
+        repeat(BookmarkStore.MAX_BOOKMARKS + 3) { i ->
+            s.add("tab-$i", "https://$i.example.com", "P$i")
+        }
+
+        assertEquals(BookmarkStore.MAX_BOOKMARKS, db.rows.size)
+        assertFalse(db.rows.values.any { it.tabId == "tab-0" })
+        assertEquals(BookmarkStore.MAX_BOOKMARKS, store(persistence = db).size())
     }
 }

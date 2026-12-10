@@ -69,8 +69,10 @@ class FakePublisher(
     }
 }
 
-class FakePrefs : TransferPreferencesProvider {
-    override fun current(): TransferPreferencesModel = TransferPreferencesModel(maxConcurrent = 2)
+class FakePrefs(
+    private val model: TransferPreferencesModel = TransferPreferencesModel(maxConcurrent = 2),
+) : TransferPreferencesProvider {
+    override fun current(): TransferPreferencesModel = model
 }
 
 /** A scripted [DirectTransfer]: each call consumes the next scripted result. */

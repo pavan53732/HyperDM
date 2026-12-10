@@ -15,6 +15,57 @@ enum class CookiesPolicy { ACCEPT_ALL, SITE_ONLY, REJECT_ALL }
 enum class NotificationsPolicy { BLOCK, ALLOW }
 
 /**
+ * A saved popup exception: popups to [destinationOrigin] are allowed from [sourceSite].
+ *
+ * [destinationOrigin] is an exact origin (`scheme://host[:port]`, default port omitted) and
+ * [sourceSite] is the registrable site key of the page that requested the popup. One-time
+ * "Open anyway?" chip approvals are never stored here.
+ */
+data class SavedPopupException(
+    val sourceSite: SiteKey,
+    val destinationOrigin: String,
+)
+
+/**
+ * Normalizes an HTTP(S) URL or origin to `scheme://host[:port]`, dropping credentials, path,
+ * query, fragment, and the scheme's default port. Returns null for non-HTTP(S) input, a
+ * missing host, or an invalid port.
+ */
+fun normalizeOrigin(raw: String): String? {
+    val value = raw.trim()
+    val schemeEnd = value.indexOf("://")
+    if (schemeEnd <= 0) return null
+    val scheme = value.substring(0, schemeEnd).lowercase()
+    if (scheme != "http" && scheme != "https") return null
+
+    var authority = value.substring(schemeEnd + 3)
+        .substringBefore('/')
+        .substringBefore('?')
+        .substringBefore('#')
+    authority = authority.substringAfterLast('@')
+    if (authority.isEmpty()) return null
+
+    val host: String
+    val portText: String
+    if (authority.startsWith("[")) {
+        val end = authority.indexOf(']')
+        if (end <= 0) return null
+        host = authority.substring(0, end + 1).lowercase()
+        portText = authority.substring(end + 1).removePrefix(":")
+    } else {
+        host = authority.substringBefore(':').lowercase()
+        portText = authority.substringAfter(':', "")
+    }
+    if (host.isEmpty()) return null
+
+    val port = if (portText.isEmpty()) null else portText.toIntOrNull() ?: return null
+    if (port != null && port !in 1..65535) return null
+    val defaultPort = if (scheme == "https") 443 else 80
+    val portSuffix = if (port == null || port == defaultPort) "" else ":$port"
+    return "$scheme://$host$portSuffix"
+}
+
+/**
  * Durable per-site policy state.
  *
  * [protectionLevel] mirrors the shared protection model (Standard/Relaxed). The knob fields are
@@ -41,11 +92,13 @@ fun interface SiteProtectionLevelSource {
 
 /**
  * In-memory per-site control store. One record per registrable site key; missing keys fall back
- * to [SiteControlState] defaults. Removing a site restores defaults.
+ * to [SiteControlState] defaults. Removing a site restores defaults. Saved popup exceptions live
+ * in the same store, keyed by source site and exact destination origin.
  */
 class SiteControlStore {
 
     private val controls = ConcurrentHashMap<SiteKey, SiteControlState>()
+    private val popupExceptions = ConcurrentHashMap<SavedPopupException, Boolean>()
 
     fun stateFor(site: SiteKey): SiteControlState = controls[site] ?: SiteControlState(site)
 
@@ -91,6 +144,30 @@ class SiteControlStore {
     fun remove(site: SiteKey): Boolean = controls.remove(site) != null
 
     fun snapshotAll(): List<SiteControlState> = controls.values.sortedBy { it.site.value }
+
+    /** Saved popup exceptions, sorted by source site, then destination origin. */
+    fun savedPopupExceptions(): List<SavedPopupException> =
+        popupExceptions.keys.sortedWith(compareBy({ it.sourceSite.value }, { it.destinationOrigin }))
+
+    /**
+     * Saves a trusted-activation exception for [sourceSite] -> [destinationOrigin].
+     *
+     * Returns the stored exception, or null when [destinationOrigin] is not a valid HTTP(S)
+     * origin. Saving the same pair twice keeps one record.
+     */
+    fun savePopupException(sourceSite: SiteKey, destinationOrigin: String): SavedPopupException? {
+        if (sourceSite.value.isBlank()) return null
+        val origin = normalizeOrigin(destinationOrigin) ?: return null
+        val exception = SavedPopupException(sourceSite, origin)
+        popupExceptions[exception] = true
+        return exception
+    }
+
+    /** Revokes one saved exception. Returns true when it existed. */
+    fun revokePopupException(sourceSite: SiteKey, destinationOrigin: String): Boolean {
+        val origin = normalizeOrigin(destinationOrigin) ?: destinationOrigin
+        return popupExceptions.remove(SavedPopupException(sourceSite, origin)) != null
+    }
 }
 
 /**

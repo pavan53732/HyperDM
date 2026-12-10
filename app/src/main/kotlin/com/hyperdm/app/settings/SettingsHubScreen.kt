@@ -119,11 +119,13 @@ fun groupItems(items: List<SettingsItem>): Map<String, List<SettingsItem>> {
 fun SettingsHubScreen(
     onOpenAiRanking: () -> Unit,
     onOpenDownloads: () -> Unit,
+    onOpenSiteProtection: () -> Unit = {},
     versionLabel: String = "HyperDM",
 ) {
-    val actions = remember(onOpenAiRanking, onOpenDownloads) {
+    val actions = remember(onOpenAiRanking, onOpenDownloads, onOpenSiteProtection) {
         mapOf(
             SettingsItemIds.AI_RANKING to onOpenAiRanking,
+            SettingsItemIds.SITE_PROTECTION to onOpenSiteProtection,
             SettingsItemIds.SAVE_LOCATION to onOpenDownloads,
         )
     }

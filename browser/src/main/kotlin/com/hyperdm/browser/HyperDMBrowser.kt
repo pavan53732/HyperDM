@@ -1,6 +1,7 @@
 package com.hyperdm.browser
 
 import android.util.Log
+import com.hyperdm.browser.observation.DocumentObserver
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import org.json.JSONObject
@@ -43,6 +44,15 @@ class HyperDMBrowser(
 
     private val tabIdsBySession = SessionTabIdMap<GeckoSession>()
 
+    /**
+     * Reconciles observations against each tab's current Gecko document id.
+     *
+     * The extension reports Gecko's own `documentId`; the app tab id stamped by
+     * [SessionTabIdMap] is the tab identity. State is dropped when a session is unregistered so
+     * a long-lived process with many tabs does not accumulate per-tab document ids.
+     */
+    private val documentObserver = DocumentObserver()
+
     private val observerReady = CompletableDeferred<Unit>()
     private var installationStarted = false
 
@@ -67,9 +77,12 @@ class HyperDMBrowser(
                         val tabId = tabIdsBySession.tabIdFor(sender.session)
                         (message as? JSONObject)?.let { json ->
                             when (json.opt("kind")) {
-                                "media" -> toObservation(json, tabId)?.let(_observations::tryEmit)
-                                "pageMedia" ->
-                                    toDeclaredObservation(json, tabId)?.let(_declaredMedia::tryEmit)
+                                "media" -> toObservation(json, tabId)
+                                    ?.let(documentObserver::filter)
+                                    ?.let(_observations::tryEmit)
+                                "pageMedia" -> toDeclaredObservation(json, tabId)
+                                    ?.let(documentObserver::filterDeclared)
+                                    ?.let(_declaredMedia::tryEmit)
                             }
                         }
                         return null
@@ -91,10 +104,15 @@ class HyperDMBrowser(
     /**
      * Re-points media attribution for a pooled renderer to the tab currently leasing it
      * (or clears it). Pooled sessions outlive any one tab, so the mapping is per lease.
+     *
+     * Clearing the mapping also drops the tab's tracked document ids: the tab no longer has a
+     * session that can produce observations for them, and keeping them would leak one entry per
+     * tab for the lifetime of the process.
      */
     fun attributeSession(session: GeckoBrowserSession, tabId: String?) {
         if (tabId == null) {
             tabIdsBySession.unregister(session.geckoSessionRef)
+                ?.let(documentObserver::onTabUnregistered)
         } else {
             tabIdsBySession.register(session.geckoSessionRef, tabId)
         }
@@ -132,6 +150,7 @@ class HyperDMBrowser(
             isPrivate = isPrivate,
             onClosed = {
                 tabIdsBySession.unregister(session)
+                    ?.let(documentObserver::onTabUnregistered)
                 privateContextId?.let { runtime.storageController.clearDataForSessionContext(it) }
             },
         )
@@ -139,6 +158,7 @@ class HyperDMBrowser(
             session.open(runtime)
         } catch (throwable: Throwable) {
             tabIdsBySession.unregister(session)
+                ?.let(documentObserver::onTabUnregistered)
             throw throwable
         }
         return browserSession
@@ -202,9 +222,7 @@ internal class SessionTabIdMap<K : Any> {
         bySession[session] = tabId
     }
 
-    fun unregister(session: K) {
-        bySession.remove(session)
-    }
+    fun unregister(session: K): String? = bySession.remove(session)
 
     fun tabIdFor(session: K?): String? = session?.let(bySession::get)
 }

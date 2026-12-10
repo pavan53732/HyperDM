@@ -29,15 +29,22 @@ class DiscoveryStore {
     val candidates: StateFlow<List<DiscoveryCandidate>> = _candidates.asStateFlow()
 
     private val byKey = LinkedHashMap<String, DiscoveryCandidate>()
+
+    /**
+     * Probe bookkeeping for the active document. It is part of the per-document state: a new
+     * document discards it, so a terminal result never suppresses a probe in the next document.
+     */
+    private val probes = LinkedHashMap<String, ProbeRecord>()
     private var currentTabId: String? = null
     private var currentDocumentId: String? = null
 
-    /** Starts a new document; candidates from any previous document are dropped. */
+    /** Starts a new document; candidates and probe results from the previous document are dropped. */
     fun beginDocument(tabId: String, documentId: String) {
         synchronized(lock) {
             currentTabId = tabId
             currentDocumentId = documentId
             byKey.clear()
+            probes.clear()
             publish()
         }
     }
@@ -99,6 +106,62 @@ class DiscoveryStore {
             publish()
         }
     }
+
+    /**
+     * Atomically claims [key] for one probe in [documentId].
+     *
+     * Returns false when the store has moved to another document, when a probe is already in
+     * flight, or when a terminal result already exists for this URL in this document. The claim
+     * must be released with [finishProbe] or [abandonProbe].
+     */
+    fun tryBeginProbe(documentId: String, key: String): Boolean {
+        synchronized(lock) {
+            if (documentId != currentDocumentId) return false
+            if (probes.containsKey(key)) return false
+            probes[key] = ProbeRecord(key, ProbeStatus.IN_FLIGHT)
+            return true
+        }
+    }
+
+    /**
+     * Records a terminal probe result. Results for a document that is no longer active are
+     * discarded. A [ProbeStatus.SUPPORTED] result may promote an existing candidate to
+     * [Confidence.CONFIRMED]; no result ever demotes a confirmed candidate.
+     */
+    fun finishProbe(
+        documentId: String,
+        key: String,
+        status: ProbeStatus,
+        contentType: String? = null,
+    ) {
+        require(status != ProbeStatus.IN_FLIGHT) { "finishProbe needs a terminal status" }
+        synchronized(lock) {
+            if (documentId != currentDocumentId) return
+            probes[key] = ProbeRecord(key, status, contentType)
+            if (status != ProbeStatus.SUPPORTED) return
+            val existing = byKey[key] ?: return
+            if (existing.confidence == Confidence.CONFIRMED) return
+            byKey[key] = existing.copy(
+                confidence = Confidence.CONFIRMED,
+                contentTypeSeen = contentType ?: existing.contentTypeSeen,
+            )
+            publish()
+        }
+    }
+
+    /** Releases an in-flight claim after cancellation, so a later attempt may probe again. */
+    fun abandonProbe(documentId: String, key: String) {
+        synchronized(lock) {
+            if (documentId != currentDocumentId) return
+            if (probes[key]?.status == ProbeStatus.IN_FLIGHT) probes.remove(key)
+        }
+    }
+
+    /** Probe records for the active document, in claim order. */
+    fun probeRecords(): List<ProbeRecord> = synchronized(lock) { probes.values.toList() }
+
+    /** Status of [key] in the active document, or null when it was never probed. */
+    fun probeStatus(key: String): ProbeStatus? = synchronized(lock) { probes[key]?.status }
 
     /** Confirmed candidates: the only set ranking/count UI may act on. */
     fun confirmedCandidates(): List<DiscoveryCandidate> =

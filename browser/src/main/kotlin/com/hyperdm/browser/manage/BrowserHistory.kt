@@ -7,6 +7,28 @@ import com.hyperdm.core.network.UrlRedaction
 import kotlin.collections.ArrayDeque
 
 /**
+ * Durable backing store for [BrowserHistory].
+ *
+ * The port is synchronous because [BrowserHistory]'s recorder API is synchronous. Implementations
+ * (the Room adapter lives in `:storage`) may perform disk I/O, so callers should invoke store
+ * operations from a background thread rather than the main thread.
+ */
+interface HistoryPersistence {
+
+    /** All persisted entries, in any order. */
+    fun loadAll(): List<HistoryEntry>
+
+    /** Inserts [entry], replacing any row with the same id. */
+    fun insert(entry: HistoryEntry)
+
+    /** Removes the entry with [id]; returns true when a row existed. */
+    fun remove(id: String): Boolean
+
+    /** Removes every persisted entry. */
+    fun clear()
+}
+
+/**
  * Bounded recent-history recorder for ordinary tabs.
  *
  * Implements [HistoryRecorder] so it can be registered on the tab registry. Private tabs are
@@ -17,14 +39,31 @@ import kotlin.collections.ArrayDeque
  * Only the most recent [maxEntries] visits are kept; older visits are dropped. Each entry holds
  * a redacted `host/…` label ([UrlRedaction]); the normalized source URL is kept internally for
  * reopening.
+ *
+ * When a [HistoryPersistence] is supplied, existing entries are loaded on construction and every
+ * mutation (record, eviction, remove, clear) is mirrored to it, so a later instance over the same
+ * backing storage sees the same history. With `null` the recorder is memory-only.
  */
 class BrowserHistory(
     private val ids: IdGenerator = IdGenerator.random(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val maxEntries: Int = MAX_ENTRIES,
+    private val persistence: HistoryPersistence? = null,
 ) : HistoryRecorder {
 
     private val entries = ArrayDeque<HistoryEntry>()
+
+    init {
+        if (persistence != null) {
+            val loaded = persistence.loadAll()
+                .sortedWith(compareByDescending<HistoryEntry> { it.visitedAtEpochMs }.thenByDescending { it.id })
+            synchronized(entries) {
+                // Oldest first, matching the deque invariant (newest at the tail).
+                entries.addAll(loaded.asReversed())
+                trimToBoundLocked()
+            }
+        }
+    }
 
     override fun recordCommittedVisit(tab: TabSession, url: String) {
         if (tab.isPrivate) return
@@ -39,7 +78,8 @@ class BrowserHistory(
         )
         synchronized(entries) {
             entries.addLast(entry)
-            while (entries.size > maxEntries) entries.removeFirst()
+            persistence?.insert(entry)
+            trimToBoundLocked()
         }
     }
 
@@ -58,6 +98,7 @@ class BrowserHistory(
         while (iterator.hasNext()) {
             if (iterator.next().id == id) {
                 iterator.remove()
+                persistence?.remove(id)
                 return@synchronized true
             }
         }
@@ -65,10 +106,21 @@ class BrowserHistory(
     }
 
     fun clear() {
-        synchronized(entries) { entries.clear() }
+        synchronized(entries) {
+            entries.clear()
+            persistence?.clear()
+        }
     }
 
     fun size(): Int = synchronized(entries) { entries.size }
+
+    /** Drops the oldest entries past [maxEntries], removing them from persistence too. */
+    private fun trimToBoundLocked() {
+        while (entries.size > maxEntries) {
+            val evicted = entries.removeFirst()
+            persistence?.remove(evicted.id)
+        }
+    }
 
     companion object {
         const val MAX_ENTRIES = 100

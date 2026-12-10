@@ -1,36 +1,152 @@
 package com.hyperdm.browser.observation
 
-import com.hyperdm.browser.session.TabRegistry
 import com.hyperdm.core.media.MediaObservation
+import java.util.ArrayDeque
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.mapNotNull
 
 /**
  * Attribution boundary between engine observations and the media catalog.
  *
- * Every observation must carry the tab and document it was produced under. Observations for
- * unknown tabs, missing provenance, or stamped with a document id that is no longer the
- * tab's current one are late (stale) and rejected. When a document changes, the tab emits
- * its document-change event and the catalog invalidates per-document candidates; this
- * boundary guarantees no observation from a previous document re-populates the catalog.
+ * ## Id space
+ *
+ * Observations carry Gecko's own document id: the string the extension forwards from
+ * `webRequest.details.documentId`. The tab identity is the HyperDM tab id stamped by
+ * `SessionTabIdMap`, never Gecko's integer tab number. This class compares Gecko document ids
+ * only with other Gecko document ids; it never compares them with the document UUIDs minted by
+ * `TabRegistry` / `GeckoBrowserSession`, which live in a different id space and can never be
+ * equal.
+ *
+ * ## Reconciliation rule, per tab
+ *
+ * - The first document id seen for a tab is adopted.
+ * - An observation for the adopted (current) document is accepted.
+ * - An id that was adopted earlier and then superseded is rejected as late.
+ * - A previously unseen id is adopted as the tab's new document.
+ *
+ * State is bounded: each tab keeps one current id plus at most [maxSupersededDocuments]
+ * superseded ids, and [onTabUnregistered] drops the tab's entry entirely.
+ *
+ * ## Caveats
+ *
+ * - Gecko document ids are opaque, so "newer" cannot be proven by comparison. A late
+ *   observation from a document that was never seen, or whose id was evicted from the bounded
+ *   superseded set, is indistinguishable from a navigation and is adopted. The bound limits how
+ *   long (and how much) an old id is remembered.
+ * - `documentId` identifies the *requesting* document, so a subframe has its own id.
+ *   Interleaved subframe media can therefore supersede the top-level document id.
  */
-class DocumentObserver(private val tabs: TabRegistry) {
+class DocumentObserver(
+    private val maxSupersededDocuments: Int = DEFAULT_MAX_SUPERSEDED_DOCUMENTS,
+) {
 
-    /** True when [documentId] is the tab's current committed document. */
+    init {
+        require(maxSupersededDocuments >= 0) { "maxSupersededDocuments must be >= 0" }
+    }
+
+    private val tabs = ConcurrentHashMap<String, TabDocuments>()
+
+    /**
+     * True when [documentId] would be accepted for [tabId]: it is the current document, it is a
+     * previously unseen id that would be adopted, or nothing has been observed for the tab yet.
+     * False for null ids and for superseded documents.
+     *
+     * This is a non-mutating query.
+     */
     fun isCurrent(tabId: String, documentId: String?): Boolean {
         if (documentId == null) return false
-        val current = tabs.currentDocumentId(tabId) ?: return false
-        return current == documentId
+        val state = tabs[tabId] ?: return true
+        return state.isCurrent(documentId)
     }
 
     /**
-     * Returns the observation when it is attributable to the tab's current document, or
-     * null when it is rejected (unknown tab, missing provenance, or stale document).
+     * Returns [observation] when it is attributable to the tab's current (or newly adopted)
+     * document, or null when it must be dropped.
+     *
+     * Wire observations require both identities. Without a mapped tab id there is no tab state
+     * to reconcile against; without a document id the observation cannot be proven to belong to
+     * the document that is current now, and accepting it could re-populate a catalog for a
+     * document that has already been replaced.
      */
     fun filter(observation: MediaObservation): MediaObservation? {
         val tabId = observation.tabId ?: return null
         val documentId = observation.documentId ?: return null
-        return if (isCurrent(tabId, documentId)) observation else null
+        return if (observe(tabId, documentId)) observation else null
+    }
+
+    /**
+     * Attribution for page-declared (content-script) media.
+     *
+     * Declared media is unconfirmed and the catalog attaches an observation without a document
+     * id to the document it is currently tracking, so an observation that cannot be reconciled
+     * is passed through rather than dropped. When both ids are present it is reconciled exactly
+     * like [filter], so declared media from a superseded document is still rejected.
+     */
+    fun filterDeclared(observation: MediaObservation): MediaObservation? {
+        val tabId = observation.tabId
+        val documentId = observation.documentId
+        if (tabId == null || documentId == null) return observation
+        return if (observe(tabId, documentId)) observation else null
+    }
+
+    /** Drops everything tracked for a closed, hibernated or otherwise unregistered tab. */
+    fun onTabUnregistered(tabId: String) {
+        tabs.remove(tabId)
+    }
+
+    /** Drops all tracked state. */
+    fun clear() {
+        tabs.clear()
+    }
+
+    /** Number of tabs with tracked state (diagnostics and bounds tests only). */
+    internal fun trackedTabCount(): Int = tabs.size
+
+    /** Number of ids tracked for one tab, at most `1 + maxSupersededDocuments`. */
+    internal fun trackedDocumentCount(tabId: String): Int = tabs[tabId]?.trackedCount() ?: 0
+
+    private fun observe(tabId: String, documentId: String): Boolean =
+        tabs.computeIfAbsent(tabId) { TabDocuments(maxSupersededDocuments) }.observe(documentId)
+
+    /**
+     * Per-tab state: one current document id and a bounded deque of superseded ids.
+     *
+     * The message delegate runs off the main thread, so every mutation and read is synchronized
+     * on the state instance; the outer map is concurrent.
+     */
+    private class TabDocuments(private val maxSuperseded: Int) {
+
+        private var current: String? = null
+        private val superseded = ArrayDeque<String>()
+
+        /** Returns true when the id is accepted (current or newly adopted), false when late. */
+        @Synchronized
+        fun observe(documentId: String): Boolean {
+            val now = current
+            if (now == documentId) return true
+            if (superseded.contains(documentId)) return false
+            if (now != null) {
+                superseded.addLast(now)
+                while (superseded.size > maxSuperseded) superseded.removeFirst()
+            }
+            current = documentId
+            return true
+        }
+
+        @Synchronized
+        fun isCurrent(documentId: String): Boolean = current == null || current == documentId
+
+        @Synchronized
+        fun trackedCount(): Int = (if (current != null) 1 else 0) + superseded.size
+    }
+
+    companion object {
+        /**
+         * Enough to cover a navigation burst while keeping the worst case small: 1000 open tabs
+         * hold at most 1000 * (1 + 4) ids.
+         */
+        const val DEFAULT_MAX_SUPERSEDED_DOCUMENTS = 4
     }
 }
 
