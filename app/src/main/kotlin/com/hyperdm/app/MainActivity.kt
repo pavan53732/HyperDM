@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         requestNotificationPermission()
         handleSendIntent(intent)
+        handleViewIntent(intent)
         maybeRunTabStress(intent)
         setContent {
             HyperDMTheme {
@@ -71,6 +72,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleSendIntent(intent)
+        handleViewIntent(intent)
+    }
+
+    /** A VIEW http(s) link opens in the browser, not silently ignored. */
+    private fun handleViewIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val uri = intent.data ?: return
+        if (uri.scheme != "http" && uri.scheme != "https") return
+        com.hyperdm.app.browser.PendingOpenUrl.set(uri.toString())
     }
 
     /**

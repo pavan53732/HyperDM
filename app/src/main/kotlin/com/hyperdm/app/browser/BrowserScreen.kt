@@ -102,6 +102,15 @@ fun BrowserScreen(viewModel: BrowserViewModel, onOpenTabs: () -> Unit) {
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
 
     LaunchedEffect(Unit) {
+        // Links delivered by ACTION_VIEW (also while running) open once, in a new tab.
+        PendingOpenUrl.url.collect { url ->
+            if (url != null) {
+                viewModel.openUrl(url)
+                PendingOpenUrl.set(null)
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
         if (com.hyperdm.app.BuildConfig.DEBUG) {
             // Give restoration a moment so a restarted app does not gain an extra fixture tab.
             kotlinx.coroutines.delay(500)

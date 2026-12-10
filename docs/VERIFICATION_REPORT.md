@@ -39,8 +39,8 @@ New suites integrated in this pass (all executed, none skipped):
 | Check | Debug | Release |
 |---|---|---|
 | Path | `app/build/outputs/apk/debug/app-debug.apk` | `app/build/outputs/apk/release/app-release-unsigned.apk` |
-| Size | 649,238,726 B | 626,232,432 B |
-| SHA-256 | `a870608758828f5cf2470b8ec17bfcc8a1927c424863fbeb4e62abb7a26a58fe` | `6a5a0bc64ee505e3cab35d6af4fcda8867bfc22b5e0829d733dca8c31b974062` |
+| Size | 649,238,726 B | 626,248,816 B |
+| SHA-256 | `08367091501886b33894bb3bf6620d49abffdd37d1ca6afb0b7b01860e8f7972` | `efd67eb8788837e89a37b8a0d9bc393dea208e74bc7f25944ec64d6bbcbb798a` |
 | Signature | Valid, `CN=Android Debug` (cert SHA-256 `4e8012…b307`) | Unsigned (expected) |
 | ZIP alignment (`zipalign -c -P 16 -v 4`) | Pass | Pass |
 | ABIs | arm64-v8a, armeabi-v7a, x86, x86_64 | same |
@@ -223,7 +223,7 @@ Ten subagents were launched in parallel with disjoint ownership; all ten complet
 - **Site controls:** screen for per-site overrides, relaxation countdown/Undo and saved popup exceptions, reachable from the Settings hub.
 - **Document identity:** `DocumentObserver` reconciles in Gecko's id space, adopts new documents, rejects superseded ones, bounds per-tab state and drops state for unregistered tabs.
 
-Verification after integration: **929 unit tests, 0 failures**; debug and R8 release APKs build. Still not wired: `ManifestEnricher`, `MediaProber` and the Media3 preview are integrated as libraries but not yet called from `BrowserViewModel`; `SiteControlStore` is a singleton shared by Manage and the site-controls screen but is memory-only; the instrumentation test has not run on a device yet.
+Verification after integration: **929 unit tests, 0 failures**; debug and R8 release APKs build. Wired after integration: `MediaProber` (document-scoped, bounded, unauthenticated) and `ManifestEnricher` (HLS/DASH renditions merged into the sheet); `ACTION_VIEW` links now open in the browser. Still not wired: the Media3 preview is not passed from `BrowserScreen`; `SiteControlStore` is a singleton shared by Manage and the site-controls screen but is memory-only; the instrumentation test has not run on a device yet.
 
 ## Navigation guard
 

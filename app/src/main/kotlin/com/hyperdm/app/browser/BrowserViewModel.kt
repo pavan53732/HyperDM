@@ -88,6 +88,14 @@ class BrowserViewModel @Inject constructor(
         http = http,
     )
 
+    private val enricher = com.hyperdm.media.manifest.ManifestEnricher(
+        com.hyperdm.media.manifest.ManifestResolver.using(http),
+    )
+
+    /** HLS/DASH manifest details by candidate id, merged into the sheet. */
+    private val enrichments = HashMap<String, com.hyperdm.media.manifest.EnrichedManifest>()
+    private var enrichJob: Job? = null
+
     private val lastDocumentByTab = HashMap<String, String?>()
     private var probeJob: Job? = null
 
@@ -446,6 +454,29 @@ class BrowserViewModel @Inject constructor(
     }
 
     /**
+     * Resolves HLS/DASH manifests for the tab's candidates so the sheet can offer their
+     * renditions and tracks. Bounded to the newest four candidates, re-run on change.
+     */
+    private fun scheduleEnrichment(tabId: String, documentId: String?) {
+        enrichJob?.cancel()
+        enrichJob = viewModelScope.launch {
+            val catalog = catalogs.active(tabId) ?: return@launch
+            catalog.candidates.value
+                .filter { it.sourceType == com.hyperdm.media.SourceType.HLS || it.sourceType == com.hyperdm.media.SourceType.DASH }
+                .take(MAX_ENRICHMENTS_PER_BATCH)
+                .forEach { candidate ->
+                    val context = com.hyperdm.core.network.RequestContext(
+                        url = candidate.url,
+                        tabId = tabId,
+                        documentId = documentId,
+                    )
+                    enricher.enrich(candidate, context)?.let { enrichments[candidate.id] = it }
+                }
+            refreshSheet()
+        }
+    }
+
+    /**
      * Rebuilds the sheet from the selected tab's own catalog. Tab switches therefore keep
      * each tab's media, and one tab's document change never clears another tab's list.
      */
@@ -453,7 +484,41 @@ class BrowserViewModel @Inject constructor(
         val list = tabManager.selected.value?.tabId
             ?.let { catalogs.active(it)?.candidates?.value }
             ?: emptyList()
-        val built = sheetModel.build(list.map { it.toSheetCandidate() })
+        val built = sheetModel.build(
+            list.map { candidate ->
+                val sheet = candidate.toSheetCandidate()
+                val enriched = enrichments[candidate.id]
+                if (enriched != null && sheet.variants.isEmpty()) {
+                    sheet.copy(
+                        variants = enriched.variants.mapIndexed { index, variant ->
+                            com.hyperdm.downloads.sheet.SheetVariant(
+                                // Distinct urls keep the sheet from merging renditions.
+                                url = variant.url + "#r" + (variant.resolution ?: index),
+                                resolution = variant.resolution,
+                                codecs = variant.codecs,
+                                bandwidth = variant.bandwidth,
+                            )
+                        },
+                        tracks = enriched.tracks.map { track ->
+                            com.hyperdm.downloads.sheet.SheetTrack(
+                                url = track.url,
+                                kind = track.kind,
+                                label = track.label,
+                                language = track.language,
+                            )
+                        },
+                        availability = when (enriched.availability) {
+                            com.hyperdm.media.Availability.AVAILABLE -> com.hyperdm.downloads.sheet.SheetAvailability.AVAILABLE
+                            com.hyperdm.media.Availability.LIVE -> com.hyperdm.downloads.sheet.SheetAvailability.LIVE
+                            com.hyperdm.media.Availability.DRM -> com.hyperdm.downloads.sheet.SheetAvailability.DRM
+                            com.hyperdm.media.Availability.UNSUPPORTED -> com.hyperdm.downloads.sheet.SheetAvailability.UNSUPPORTED
+                        },
+                    )
+                } else {
+                    sheet
+                }
+            },
+        )
         // Keep selections for videos that still exist; drop stale ones.
         val kept = _sheetState.value.selectedQualities.filterKeys { id ->
             built.videos.any { it.id == id }
@@ -578,5 +643,8 @@ class BrowserViewModel @Inject constructor(
 
         /** Bounded probes per observation batch; duplicates are suppressed by the store. */
         const val MAX_PROBES_PER_BATCH = 8
+
+        /** Manifest resolutions per observation batch (each is one bounded fetch). */
+        const val MAX_ENRICHMENTS_PER_BATCH = 4
     }
 }
