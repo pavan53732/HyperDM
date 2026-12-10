@@ -316,6 +316,7 @@ private class AdmissionEngine(
     private val tabId: String,
     var behavior: AdmissionLoadBehavior,
     private val onClosed: () -> Unit,
+    val isPrivate: Boolean = false,
 ) : TabEngine {
 
     private val stateFlow = MutableStateFlow(TabEngineState())
@@ -397,8 +398,8 @@ private class AdmissionEngineFactory : TabEngineFactory {
     var maxOpen = 0
         private set
 
-    override fun create(tabId: String): TabEngine {
-        val engine = AdmissionEngine(tabId, defaultBehavior) { open-- }
+    override fun create(tabId: String, isPrivate: Boolean): TabEngine {
+        val engine = AdmissionEngine(tabId, defaultBehavior, { open-- }, isPrivate)
         enginesByTab.getOrPut(tabId) { mutableListOf() } += engine
         open++
         if (open > maxOpen) maxOpen = open

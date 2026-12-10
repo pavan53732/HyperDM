@@ -422,7 +422,7 @@ class TabManager(
             // reserved for an explicit selection (see [select]).
             return false
         }
-        val engine = engineFactory.create(tabId)
+        val engine = engineFactory.create(tabId, records[tabId]?.isPrivate == true)
         engines[tabId] = engine
         watchers[tabId] = scope.launch { watchEngine(tabId, engine) }
         records[tabId]?.let { records[tabId] = it.copy(live = true) }

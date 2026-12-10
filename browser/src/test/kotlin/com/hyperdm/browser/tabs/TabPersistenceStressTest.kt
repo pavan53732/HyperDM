@@ -218,7 +218,9 @@ class TabPersistenceStressTest {
 // ---------------------------------------------------------------------- test doubles
 
 /** A tab engine whose loads complete immediately, like a fast local page. */
-private class ImmediateTabEngine : TabEngine {
+private class ImmediateTabEngine(
+    val isPrivate: Boolean = false,
+) : TabEngine {
 
     private val stateFlow = MutableStateFlow(TabEngineState())
     override val state: Flow<TabEngineState> get() = stateFlow
@@ -256,8 +258,8 @@ private class ImmediateEngineFactory : TabEngineFactory {
 
     private val enginesByTab = LinkedHashMap<String, MutableList<ImmediateTabEngine>>()
 
-    override fun create(tabId: String): TabEngine {
-        val engine = ImmediateTabEngine()
+    override fun create(tabId: String, isPrivate: Boolean): TabEngine {
+        val engine = ImmediateTabEngine(isPrivate)
         enginesByTab.getOrPut(tabId) { mutableListOf() } += engine
         return engine
     }

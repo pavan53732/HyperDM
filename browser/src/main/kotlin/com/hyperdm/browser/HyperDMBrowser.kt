@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.WebExtension
 
 /**
@@ -99,13 +100,40 @@ class HyperDMBrowser(
         }
     }
 
-    fun createSession(id: String): GeckoBrowserSession {
-        val session = GeckoSession()
+    /**
+     * Creates and opens a tab session.
+     *
+     * A private session is built with `GeckoSessionSettings.Builder.usePrivateMode(true)` so
+     * Gecko uses its ephemeral private-browsing storage instead of the ordinary on-disk profile.
+     * It also gets a unique session context id, which lets
+     * [close][GeckoBrowserSession.close] clear exactly that session's data through
+     * `StorageController.clearDataForSessionContext` without touching ordinary tabs. GeckoView
+     * 130 has no `GeckoSession.clearSessionData`; the context-scoped clear is the available
+     * per-session API. Closing the session is already sufficient for durability (private data is
+     * never written to the profile); the clear is defense in depth for in-memory state.
+     */
+    fun createSession(id: String, isPrivate: Boolean = false): GeckoBrowserSession {
+        val privateContextId =
+            if (isPrivate) "hyperdm-private-${java.util.UUID.randomUUID()}" else null
+        val session = if (privateContextId != null) {
+            GeckoSession(
+                GeckoSessionSettings.Builder()
+                    .usePrivateMode(true)
+                    .contextId(privateContextId)
+                    .build(),
+            )
+        } else {
+            GeckoSession()
+        }
         tabIdsBySession.register(session, id)
         val browserSession = GeckoBrowserSession(
             id = id,
             geckoSession = session,
-            onClosed = { tabIdsBySession.unregister(session) },
+            isPrivate = isPrivate,
+            onClosed = {
+                tabIdsBySession.unregister(session)
+                privateContextId?.let { runtime.storageController.clearDataForSessionContext(it) }
+            },
         )
         try {
             session.open(runtime)

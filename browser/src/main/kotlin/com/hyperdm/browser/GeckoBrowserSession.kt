@@ -32,10 +32,15 @@ import org.mozilla.geckoview.WebResponse
  * Navigation goes through [NavigationEventRouter], which mints a new [BrowserTabState.documentId]
  * exactly once per committed top-level document. The media catalog uses that id to invalidate
  * candidates when the user navigates away, and to reject late observations from the old document.
+ *
+ * [isPrivate] reflects the tab's privacy mode: when true the underlying engine session was
+ * created with private-browsing settings, so it keeps no durable profile storage. Private
+ * sessions are never pooled or reused by an ordinary tab.
  */
 class GeckoBrowserSession(
     override val id: String,
     private val geckoSession: GeckoSession = GeckoSession(),
+    val isPrivate: Boolean = false,
     private val documentIds: IdGenerator = IdGenerator.random(),
     private val onClosed: () -> Unit = {},
 ) : BrowserSession {
@@ -241,6 +246,11 @@ class GeckoBrowserSession(
         }
     }
 
+    /**
+     * Detaches and closes the engine session. For a private session the [onClosed] hook also
+     * clears that session's storage context (see [HyperDMBrowser.createSession]); Gecko already
+     * keeps private-browsing data ephemeral, so closing never leaves durable profile state.
+     */
     fun close() {
         attachedView?.let(::detachFrom)
         try {

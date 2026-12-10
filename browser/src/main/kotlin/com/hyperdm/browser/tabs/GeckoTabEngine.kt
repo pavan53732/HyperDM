@@ -115,19 +115,28 @@ class GeckoTabEngineFactory(
     private val open = HashSet<GeckoBrowserSession>()
     private var created = 0
 
-    override fun create(tabId: String): TabEngine {
-        val session = synchronized(lock) {
-            idle.removeFirstOrNull() ?: if (created < poolSize) {
-                created++
-                browser.createSession("pool-$created").also {
-                    pooled.add(it)
-                    open.add(it)
-                }
-            } else {
-                null
+    override fun create(tabId: String, isPrivate: Boolean): TabEngine {
+        val session = if (isPrivate) {
+            // Private renderers are never pooled: handing one to an ordinary tab (or reusing it
+            // for another private tab) would leak private storage across contexts. It is closed
+            // instead of reset to about:blank when released (see [release]).
+            browser.createSession("private-$tabId", isPrivate = true).also {
+                synchronized(lock) { open.add(it) }
             }
-        } ?: browser.createSession("overflow-$tabId").also {
-            synchronized(lock) { open.add(it) }
+        } else {
+            synchronized(lock) {
+                idle.removeFirstOrNull() ?: if (created < poolSize) {
+                    created++
+                    browser.createSession("pool-$created").also {
+                        pooled.add(it)
+                        open.add(it)
+                    }
+                } else {
+                    null
+                }
+            } ?: browser.createSession("overflow-$tabId").also {
+                synchronized(lock) { open.add(it) }
+            }
         }
 
         return GeckoTabEngine(
@@ -142,6 +151,12 @@ class GeckoTabEngineFactory(
     override fun sessionCount(): Int = synchronized(lock) { open.size }
 
     private fun release(session: GeckoBrowserSession) {
+        if (session.isPrivate) {
+            // Closing discards the private context and clears its storage; nothing is pooled.
+            synchronized(lock) { open.remove(session) }
+            session.close()
+            return
+        }
         if (session.state.value.crashed) {
             synchronized(lock) {
                 if (pooled.remove(session)) created--

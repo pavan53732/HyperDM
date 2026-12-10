@@ -123,7 +123,12 @@ data class TabEngineState(
 
 /** Creates one engine per tab id. */
 fun interface TabEngineFactory {
-    fun create(tabId: String): TabEngine
+    /**
+     * Creates an engine for [tabId]. [isPrivate] comes from [TabEntry.privacyMode]: a private
+     * engine must run in private browsing state, and an implementation must never hand a
+     * private renderer's storage to an ordinary tab (or the reverse).
+     */
+    fun create(tabId: String, isPrivate: Boolean): TabEngine
 
     /** Open Gecko sessions (leased plus idle), or -1 when the factory cannot report it. */
     fun sessionCount(): Int = -1

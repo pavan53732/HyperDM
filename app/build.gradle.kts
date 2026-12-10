@@ -53,6 +53,13 @@ android {
         buildConfig = true
     }
 
+    testOptions {
+        unitTests {
+            // Robolectric needs the merged manifest and resources to run service tests on the JVM.
+            isIncludeAndroidResources = true
+        }
+    }
+
     packaging {
         jniLibs {
             // GeckoView ships 16 KB-aligned native libraries; keep them uncompressed.
@@ -113,4 +120,6 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.truth)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 }

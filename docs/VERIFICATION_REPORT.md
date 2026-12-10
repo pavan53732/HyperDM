@@ -18,12 +18,12 @@ All work is local (no commit, no push). Results below are from this machine only
 | Module | Tests | Failures | Errors |
 |---|---:|---:|---:|
 | core | 2 | 0 | 0 |
-| browser | 270 | 0 | 0 |
+| browser | 273 | 0 | 0 |
 | media | 335 | 0 | 0 |
 | downloads | 77 | 0 | 0 |
 | storage | 64 | 0 | 0 |
-| app | 90 | 0 | 0 |
-| **Total** | **838** | **0** | **0** |
+| app | 94 | 0 | 0 |
+| **Total** | **845** | **0** | **0** |
 
 New suites integrated in this pass (all executed, none skipped):
 
@@ -39,8 +39,8 @@ New suites integrated in this pass (all executed, none skipped):
 | Check | Debug | Release |
 |---|---|---|
 | Path | `app/build/outputs/apk/debug/app-debug.apk` | `app/build/outputs/apk/release/app-release-unsigned.apk` |
-| Size | 648,328,752 B | 626,196,456 B |
-| SHA-256 | `8c3c8880a7e12b88c40911b63172ef1608145f65cc85defb0c495504bc919acc` | `6a1f4718bc4ae72c346c1c20796a73bf7cc03dc5eba7b419b1b43f11fce22284` |
+| Size | 648,379,591 B | 626,196,456 B |
+| SHA-256 | `4a17eaa3f9e7ebc8b309268844f9e5a4140b1bbd9e98a17104fd39d913991728` | `2c0c2248ca21445fdbff664434f8dc2989631b543643e20c625e98710497031c` |
 | Signature | Valid, `CN=Android Debug` (cert SHA-256 `4e8012…b307`) | Unsigned (expected) |
 | ZIP alignment (`zipalign -c -P 16 -v 4`) | Pass | Pass |
 | ABIs | arm64-v8a, armeabi-v7a, x86, x86_64 | same |
@@ -204,8 +204,8 @@ Ten subagents were launched in parallel; eight completed directly and two (relea
 - **HLS/DASH fixtures:** `/hls/master.m3u8`, VOD media playlists, segments, live and DRM playlists; `/dash/manifest.mpd`, live MPD and segments, with correct content types.
 - **Transfer recovery tests:** interrupted transfer keeps the partial file and resumes on retry; recover pauses RUNNING/QUEUED jobs without duplicating transfers; finalizing reconciliation; cancel cannot be resurrected; pause/resume keeps the id; concurrency cap; tab-independent completion.
 - **16 KB plan (`docs/SIXTEEN_KB_PLAN.md`):** **deferred** - GeckoView 161 requires compileSdk 37 (its AAR metadata says minCompileSdk=37), AGP 9.1 is not cached, there is no android-37 platform, and no 16 KB system image is installed. GeckoView 161 is 16 KB aligned for arm64/x86_64; 130 is 4 KB everywhere.
-- **Foreground-service tests:** constant/manifest invariants tested; behavior tests are blocked because Robolectric and Hilt testing are not on the app test classpath.
-- **Privacy audit (`docs/PRIVACY_AUDIT.md`):** 32 findings (19 OK, 9 review, 4 fix). Fixed: Gecko console output now debug-only, `allowBackup=false` (Auto Backup excluded), and download headers/referrer are no longer persisted or read back. Ranking candidate ids are now salted per catalog (no URL-hash correlation). **Remaining:** private tabs are not private at the engine level (one shared runtime, no `usePrivateMode`/storage clear) - recorded as an open blocker.
+- **Foreground-service tests:** behavior tests now run under Robolectric on **API 35** (Robolectric 4.14.1's newest SDK): foreground start with the `dataSync` type, notification channel/actions and `MainActivity` content intent, `ACTION_PAUSE`, `ACTION_CANCEL`, and stop when `activeCount` reaches 0, with only the injected ports simulated. **API 37 device coverage of those scenarios is still pending.**
+- **Privacy audit (`docs/PRIVACY_AUDIT.md`):** 32 findings (19 OK, 9 review, 4 fix). Fixed: Gecko console output now debug-only, `allowBackup=false` (Auto Backup excluded), and download headers/referrer are no longer persisted or read back. Ranking candidate ids are now salted per catalog (no URL-hash correlation). **Private tabs are now engine-private:** private tabs get a `usePrivateMode` Gecko session with a unique session context, the context storage is cleared on close, and private renderers are never returned to the shared pool. Remaining gap: the shared Gecko runtime/profile still exists, and private-tab media observations still reach the in-memory catalog (documented in the audit).
 - **Verification runner:** `tools/verify/run_all_checks.sh` (environment, Gradle tests, test-count gate, signature, ZIP alignment, hashes, optional emulator stress).
 
 ## Navigation guard
@@ -215,7 +215,7 @@ Ten subagents were launched in parallel; eight completed directly and two (relea
 - Direct navigation to `https://example.com` was allowed.
 - A user click on the page's cross-site "Learn more" link navigated to `https://iana.org/help/example-domains` (ordinary browsing is not blocked).
 - Popup blocking/approval and external-launch behavior are covered by the 8 unit tests; no popup fixture was driven on-device.
-- The browser now shows an explicit banner for a pending same-tab hand-off ("Open") and an external-app hand-off ("Open app"), so a blocked redirect is never a dead end; the popup approval chip and ad notice remain unconsumed (single-tab app).
+- The browser now surfaces popup approvals, ad notices, same-tab hand-offs and external-app launches as banners with explicit actions, so a blocked request is never a dead end.
 
 ## AI ranking and privacy
 
@@ -227,10 +227,12 @@ Ten subagents were launched in parallel; eight completed directly and two (relea
 ## Known gaps / observations
 
 - **16 KB runtime:** blocked as above; needs a 16 KB AVD/device after a GeckoView upgrade.
-- **Cached media after navigation:** after leaving the app and returning to a cached page, the Download count showed 0 until the page was reloaded (media from cache is not re-observed while the catalog was reset for the new document). Reproduced once; not caused by the guard policy.
-- **Approval UI:** `pendingHandoff` and `pendingExternalLaunch` are consumed by browser banners; `popupApproval` and `popupAdNotice` are still not shown (no multi-tab support to act on a popup approval).
+- **Cached media:** the extension's content script now enumerates page-declared `video`/`audio`/`source`/`og:video` on page show (unconfirmed entries), but whether a cached HTTP response yields a confirmed candidate after a process restart is unverified - per-tab catalogs are in-memory only.
+- **Approval UI:** popup approval, ad notice, hand-off and external-launch are all surfaced through `ProtectionBannerColumn`; the protection panel shows blocked events and temporary relaxation with Undo.
 - **SAF revocation** is handled in code (`hasPermission()` → clear failure reason) but was not exercised at runtime; there is also no unit test for the SAF adapter.
-- **Permission delegate:** GeckoView content permission requests are unhandled (logged warning).
-- **Release signing / ProGuard:** release is unsigned with minify disabled; signing keys are not in the repository.
+- **Permission delegate:** content permissions are handled (autoplay allowed; sensitive capabilities denied by default; held requests are answerable once). On-device grant/deny/dismiss fixtures are pending.
+- **Release signing:** the release is R8-minified and shrunk but **unsigned**; signing material is not in the repository.
 - **No androidTest sources:** on-device checks were driven through adb/UI Automator, not instrumentation tests.
-- Only API 37 was exercised; API 26 behavior is untested at runtime.
+- **Renderer crash recovery:** JVM-tested only; on-device induction (about:crashcontent, killing content processes) did not surface `onCrash`, so live recovery stays unverified.
+- **Physical-device coverage:** not run; emulator evidence is scoped only.
+- Only API 37 was exercised on device; API 26 behavior is untested at runtime.

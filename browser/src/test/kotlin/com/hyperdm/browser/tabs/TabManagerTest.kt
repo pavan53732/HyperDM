@@ -447,6 +447,68 @@ class TabManagerTest {
         assertTrue("the empty tab set must be persisted", store.saves.last().isEmpty())
     }
 
+    // ------------------------------------------------------------------ privacy
+
+    @Test
+    fun `private tabs request private engines and ordinary tabs never do`() = runTest {
+        val factory = FakeEngineFactory()
+        val manager = newManager(factory, FakeTabStore())
+
+        val ordinary = manager.openTab("https://ordinary.test")!!
+        val private = manager.openTab("https://private.test", PrivacyMode.PRIVATE)!!
+        advanceUntilIdle()
+
+        val ordinaryEngines = factory.created(ordinary)
+        val privateEngines = factory.created(private)
+        assertTrue(
+            "both tabs must have an engine",
+            ordinaryEngines.isNotEmpty() && privateEngines.isNotEmpty(),
+        )
+        assertTrue(
+            "ordinary tabs must never get a private engine",
+            ordinaryEngines.none { it.isPrivate },
+        )
+        assertTrue(
+            "a private tab must request a private engine",
+            privateEngines.all { it.isPrivate },
+        )
+    }
+
+    @Test
+    fun `closing a private tab releases its renderer like any other tab`() = runTest {
+        val factory = FakeEngineFactory()
+        val manager = newManager(factory, FakeTabStore())
+
+        val private = manager.openTab("https://private.test", PrivacyMode.PRIVATE)!!
+        advanceUntilIdle()
+        val engine = factory.latest(private)!!
+        assertTrue(engine.isPrivate)
+        assertFalse(engine.closed)
+
+        manager.close(private)
+        runCurrent()
+
+        assertTrue("the private engine must be closed on tab close", engine.closed)
+        assertNull(manager.engineFor(private))
+        assertTrue(manager.entries.value.none { it.tabId == private })
+    }
+
+    @Test
+    fun `private tabs with private engines still never reach persistence`() = runTest {
+        val store = FakeTabStore()
+        val manager = newManager(FakeEngineFactory(), store)
+
+        manager.openTabs(listOf("https://public.test"))
+        manager.openTabs(listOf("https://private.test"), PrivacyMode.PRIVATE)
+        advanceUntilIdle()
+
+        assertTrue(store.saves.isNotEmpty())
+        assertTrue(store.saves.none { snapshot -> snapshot.any { it.isPrivate } })
+        assertTrue(
+            store.saves.none { snapshot -> snapshot.any { it.url == "https://private.test" } },
+        )
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private fun readyTitle(url: String): String = "ready:$url"
@@ -516,6 +578,7 @@ private class FakeTabEngine(
     private val tabId: String,
     var behavior: LoadBehavior = LoadBehavior.COMPLETE,
     private val tracker: LoadTracker? = null,
+    val isPrivate: Boolean = false,
 ) : TabEngine {
 
     val stateFlow = MutableStateFlow(TabEngineState())
@@ -594,8 +657,8 @@ private class FakeEngineFactory(
 
     private val enginesByTab = LinkedHashMap<String, MutableList<FakeTabEngine>>()
 
-    override fun create(tabId: String): TabEngine {
-        val engine = FakeTabEngine(tabId, defaultBehavior, tracker)
+    override fun create(tabId: String, isPrivate: Boolean): TabEngine {
+        val engine = FakeTabEngine(tabId, defaultBehavior, tracker, isPrivate)
         enginesByTab.getOrPut(tabId) { mutableListOf() } += engine
         return engine
     }
