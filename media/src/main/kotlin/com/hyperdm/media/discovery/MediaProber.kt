@@ -52,7 +52,8 @@ import kotlinx.coroutines.sync.withPermit
  * stale-document results are suppressed by the store.
  */
 class MediaProber(
-    private val catalog: MediaCatalog,
+    /** The catalog of the tab that owns a candidate (one catalog per tab). */
+    private val catalogFor: (String?) -> MediaCatalog?,
     private val discovery: DiscoveryStore,
     private val http: HttpClient,
     maxConcurrentProbes: Int = MAX_CONCURRENT_PROBES,
@@ -138,7 +139,7 @@ class MediaProber(
 
         // Feed the validated response back to the catalog. Direct media becomes confirmed and
         // available; a manifest stays possible and unsupported until eligibility is parsed.
-        catalog.observe(
+        catalogFor(candidate.tabId)?.observe(
             MediaObservation(
                 url = candidate.url,
                 contentType = result.contentType,

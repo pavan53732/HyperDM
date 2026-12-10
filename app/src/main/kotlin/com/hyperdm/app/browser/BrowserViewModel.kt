@@ -76,7 +76,20 @@ class BrowserViewModel @Inject constructor(
     private val aiPrefs: AiRankingPreferencesProvider,
     private val destinationStore: DownloadDestinationStore,
     private val tabManager: TabManager,
+    http: com.hyperdm.core.network.HttpClient,
 ) : AndroidViewModel(application) {
+
+    private val discovery = com.hyperdm.media.discovery.DiscoveryStore()
+
+    /** Confirms inferred candidates once each, through the shared :core client. */
+    private val prober = com.hyperdm.media.discovery.MediaProber(
+        catalogFor = { tabId -> tabId?.let { catalogs.active(it) } },
+        discovery = discovery,
+        http = http,
+    )
+
+    private val lastDocumentByTab = HashMap<String, String?>()
+    private var probeJob: Job? = null
 
     /** Every tab record (virtualized by the UI; at most [TabLimits.maxTabs]). */
     val tabs: StateFlow<List<TabEntry>> = tabManager.entries
@@ -198,6 +211,14 @@ class BrowserViewModel @Inject constructor(
                 val selectedId = tabManager.selected.value?.tabId
                 val tabId = observation.tabId ?: selectedId ?: return@collect
                 catalogs.observe(observation.copy(tabId = tabId))
+                val documentId = observation.documentId
+                if (documentId != null && lastDocumentByTab[tabId] != documentId) {
+                    // A new document: discard probe state for the old one.
+                    lastDocumentByTab[tabId] = documentId
+                    discovery.beginDocument(tabId, documentId)
+                    probeJob?.cancel()
+                }
+                scheduleProbe(tabId, observation.documentId)
                 if (tabId == selectedId) refreshSheet()
             }
         }
@@ -403,6 +424,28 @@ class BrowserViewModel @Inject constructor(
     }
 
     /**
+     * Probes the selected tab's unconfirmed candidates with the authorized-context fields we
+     * have. Headers and cookies are not readable from GeckoView, so probes run unauthenticated;
+     * session-required candidates are skipped by ProbeEligibility.
+     */
+    private fun scheduleProbe(tabId: String, documentId: String?) {
+        probeJob?.cancel()
+        probeJob = viewModelScope.launch {
+            val catalog = catalogs.active(tabId) ?: return@launch
+            val base = com.hyperdm.core.network.RequestContext(
+                url = "",
+                tabId = tabId,
+                documentId = documentId,
+            )
+            catalog.candidates.value
+                .filter { !it.confirmed }
+                .take(MAX_PROBES_PER_BATCH)
+                .forEach { candidate -> prober.consider(candidate, base.copy(url = candidate.url)) }
+            refreshSheet()
+        }
+    }
+
+    /**
      * Rebuilds the sheet from the selected tab's own catalog. Tab switches therefore keep
      * each tab's media, and one tab's document change never clears another tab's list.
      */
@@ -532,5 +575,8 @@ class BrowserViewModel @Inject constructor(
     private companion object {
         /** Quiet period before an optional ranking request, so a page's bursts coalesce. */
         const val RANKING_DEBOUNCE_MS = 700L
+
+        /** Bounded probes per observation batch; duplicates are suppressed by the store. */
+        const val MAX_PROBES_PER_BATCH = 8
     }
 }

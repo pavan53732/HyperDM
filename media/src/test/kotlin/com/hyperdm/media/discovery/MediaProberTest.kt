@@ -54,7 +54,7 @@ class MediaProberTest {
     }
 
     private fun prober(handler: (Request) -> Response): MediaProber =
-        MediaProber(catalog, store, http(handler))
+        MediaProber({ catalog }, store, http(handler))
 
     private fun response(
         request: Request,
