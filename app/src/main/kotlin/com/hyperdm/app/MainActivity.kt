@@ -8,6 +8,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
@@ -21,11 +32,16 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -129,6 +145,8 @@ private fun AppNav(siteControlStore: SiteControlStore) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    // The browser can take over the whole screen; its bottom navigation is part of that.
+    var browserFullscreen by rememberSaveable { mutableStateOf(false) }
 
     fun go(route: String) {
         // Single top-level instance each; no duplicate back-stack entries.
@@ -139,31 +157,41 @@ private fun AppNav(siteControlStore: SiteControlStore) {
         }
     }
 
+    // Settings details push on top of the hub. Single-top keeps a fast double tap from
+    // stacking the same screen twice, so Back always returns to the hub in one step.
+    fun openDetail(route: String) {
+        navController.navigate(route) { launchSingleTop = true }
+    }
+
+    fun openTabs() {
+        navController.navigate(ROUTE_TABS) { launchSingleTop = true }
+    }
+
     Scaffold(
         bottomBar = {
-            if (currentRoute != "tabs") {
+            if (currentRoute != ROUTE_TABS && !browserFullscreen) {
                 NavigationBar {
                     NavigationBarItem(
-                        selected = currentRoute == "browser",
-                        onClick = { go("browser") },
+                        selected = currentRoute == ROUTE_BROWSER,
+                        onClick = { go(ROUTE_BROWSER) },
                         icon = { Icon(Icons.Filled.Home, contentDescription = null) },
                         label = { Text("Browser") },
                     )
                     NavigationBarItem(
-                        selected = currentRoute == "downloads",
-                        onClick = { go("downloads") },
+                        selected = currentRoute == ROUTE_DOWNLOADS,
+                        onClick = { go(ROUTE_DOWNLOADS) },
                         icon = { Icon(Icons.Filled.Download, contentDescription = null) },
                         label = { Text("Downloads") },
                     )
                     NavigationBarItem(
-                        selected = currentRoute?.startsWith("settings") == true,
-                        onClick = { go("settings") },
+                        selected = currentRoute?.startsWith(ROUTE_SETTINGS) == true,
+                        onClick = { go(ROUTE_SETTINGS) },
                         icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
                         label = { Text("Settings") },
                     )
                     NavigationBarItem(
-                        selected = currentRoute == "manage",
-                        onClick = { go("manage") },
+                        selected = currentRoute == ROUTE_MANAGE,
+                        onClick = { go(ROUTE_MANAGE) },
                         icon = { Icon(Icons.Filled.Star, contentDescription = null) },
                         label = { Text("Manage") },
                     )
@@ -173,42 +201,160 @@ private fun AppNav(siteControlStore: SiteControlStore) {
     ) { padding ->
         NavHost(
             navController = navController,
-            startDestination = "browser",
-            modifier = Modifier.padding(padding),
+            startDestination = ROUTE_BROWSER,
+            modifier = Modifier
+                .padding(padding)
+                .clipToBounds(),
+            enterTransition = { enterMotion() },
+            exitTransition = { exitMotion() },
+            popEnterTransition = { popEnterMotion() },
+            popExitTransition = { popExitMotion() },
         ) {
-            composable("browser") {
+            composable(ROUTE_BROWSER) {
                 val vm: BrowserViewModel = hiltViewModel()
-                BrowserScreen(vm, onOpenTabs = { navController.navigate("tabs") })
+                BrowserScreen(
+                    vm,
+                    onOpenTabs = { openTabs() },
+                    onFullscreenChange = { browserFullscreen = it },
+                )
             }
-            composable("tabs") {
+            composable(ROUTE_TABS) {
                 val vm: TabsViewModel = hiltViewModel()
                 TabSwitcherScreen(vm, onBack = { navController.popBackStack() })
             }
-            composable("downloads") {
+            composable(ROUTE_DOWNLOADS) {
                 val vm: DownloadsViewModel = hiltViewModel()
                 DownloadsScreen(vm)
             }
-            composable("settings") {
+            composable(ROUTE_SETTINGS) {
                 SettingsHubScreen(
-                    onOpenAiRanking = { navController.navigate("settings/ai-ranking") },
-                    onOpenDownloads = { go("downloads") },
-                    onOpenSiteProtection = { navController.navigate("settings/site-controls") },
+                    onOpenAiRanking = { openDetail(ROUTE_AI_RANKING) },
+                    onOpenDownloads = { go(ROUTE_DOWNLOADS) },
+                    onOpenSiteProtection = { openDetail(ROUTE_SITE_CONTROLS) },
                     versionLabel = "HyperDM ${BuildConfig.VERSION_NAME}",
                 )
             }
-            composable("settings/site-controls") {
+            composable(ROUTE_SITE_CONTROLS) {
                 val vm: SiteControlsViewModel = viewModel(
                     factory = SiteControlsViewModel.factory(siteControlStore),
                 )
                 SiteControlsScreen(vm, onBack = { navController.popBackStack() })
             }
-            composable("settings/ai-ranking") {
+            composable(ROUTE_AI_RANKING) {
                 AiRankingScreen()
             }
-            composable("manage") {
+            composable(ROUTE_MANAGE) {
                 val vm: ManageViewModel = hiltViewModel()
                 ManageScreen(vm)
             }
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Navigation motion
+//
+// The bottom bar switches between top-level tabs, so those transitions use Material
+// "fade through" (quick fade out, then a delayed fade in). Settings details are a
+// hierarchy, so they use "shared axis X" (push slides in from the end, pop returns from
+// the start). The tab switcher is a full-screen overlay, so it slides up from the bottom.
+// ---------------------------------------------------------------------------------------------
+
+/** Routes that are pushed on top of the Settings hub. */
+private val DETAIL_ROUTES = setOf(ROUTE_AI_RANKING, ROUTE_SITE_CONTROLS)
+
+private fun String?.isDetailRoute(): Boolean = this != null && this in DETAIL_ROUTES
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.enterMotion(): EnterTransition =
+    when {
+        targetState.destination.route == ROUTE_TABS -> overlayEnter()
+        targetState.destination.route.isDetailRoute() -> sharedAxisPushEnter()
+        else -> tabEnter()
+    }
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.exitMotion(): ExitTransition =
+    when {
+        // Keep the current tab visible while the overlay slides over it.
+        targetState.destination.route == ROUTE_TABS -> fadeOut(tween(MOTION_FADE_IN_MS))
+        targetState.destination.route.isDetailRoute() -> sharedAxisPushExit()
+        else -> tabExit()
+    }
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.popEnterMotion(): EnterTransition =
+    when {
+        initialState.destination.route.isDetailRoute() -> sharedAxisPopEnter()
+        else -> fadeIn(tween(MOTION_FADE_IN_MS))
+    }
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.popExitMotion(): ExitTransition =
+    when {
+        initialState.destination.route == ROUTE_TABS -> overlayExit()
+        initialState.destination.route.isDetailRoute() -> sharedAxisPopExit()
+        else -> tabExit()
+    }
+
+/** Fade through: the outgoing tab fades quickly. */
+private fun tabExit(): ExitTransition =
+    fadeOut(tween(durationMillis = MOTION_QUICK_MS))
+
+/** Fade through: the incoming tab fades in after the outgoing one has cleared. */
+private fun tabEnter(): EnterTransition =
+    fadeIn(tween(durationMillis = MOTION_FADE_IN_MS, delayMillis = MOTION_FADE_DELAY_MS))
+
+/** Shared axis X, push: the detail slides in from the end while fading in. */
+private fun sharedAxisPushEnter(): EnterTransition =
+    slideInHorizontally(
+        animationSpec = tween(MOTION_AXIS_MS, easing = FastOutSlowInEasing),
+        initialOffsetX = { it / 4 },
+    ) + fadeIn(tween(MOTION_AXIS_MS))
+
+/** Shared axis X, push: the hub slides toward the start while fading out. */
+private fun sharedAxisPushExit(): ExitTransition =
+    slideOutHorizontally(
+        animationSpec = tween(MOTION_AXIS_MS, easing = FastOutSlowInEasing),
+        targetOffsetX = { -it / 4 },
+    ) + fadeOut(tween(MOTION_AXIS_MS))
+
+/** Shared axis X, pop: the hub returns from the start while fading in. */
+private fun sharedAxisPopEnter(): EnterTransition =
+    slideInHorizontally(
+        animationSpec = tween(MOTION_AXIS_MS, easing = FastOutSlowInEasing),
+        initialOffsetX = { -it / 4 },
+    ) + fadeIn(tween(MOTION_AXIS_MS))
+
+/** Shared axis X, pop: the detail slides out toward the end while fading out. */
+private fun sharedAxisPopExit(): ExitTransition =
+    slideOutHorizontally(
+        animationSpec = tween(MOTION_AXIS_MS, easing = FastOutSlowInEasing),
+        targetOffsetX = { it / 4 },
+    ) + fadeOut(tween(MOTION_AXIS_MS))
+
+/** The tab switcher rises from the bottom edge. */
+private fun overlayEnter(): EnterTransition =
+    slideInVertically(
+        animationSpec = tween(MOTION_OVERLAY_MS, easing = FastOutSlowInEasing),
+        initialOffsetY = { it / 3 },
+    ) + fadeIn(tween(MOTION_OVERLAY_MS))
+
+/** The tab switcher settles back down to the bottom edge. */
+private fun overlayExit(): ExitTransition =
+    slideOutVertically(
+        animationSpec = tween(MOTION_OVERLAY_MS, easing = FastOutSlowInEasing),
+        targetOffsetY = { it / 3 },
+    ) + fadeOut(tween(MOTION_OVERLAY_MS))
+
+// Routes are stable ids shared by the NavHost, the bottom bar, and the motion rules.
+private const val ROUTE_BROWSER = "browser"
+private const val ROUTE_TABS = "tabs"
+private const val ROUTE_DOWNLOADS = "downloads"
+private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_AI_RANKING = "settings/ai-ranking"
+private const val ROUTE_SITE_CONTROLS = "settings/site-controls"
+private const val ROUTE_MANAGE = "manage"
+
+// Material motion timings, in milliseconds.
+private const val MOTION_QUICK_MS = 90
+private const val MOTION_FADE_IN_MS = 210
+private const val MOTION_FADE_DELAY_MS = 90
+private const val MOTION_AXIS_MS = 300
+private const val MOTION_OVERLAY_MS = 260

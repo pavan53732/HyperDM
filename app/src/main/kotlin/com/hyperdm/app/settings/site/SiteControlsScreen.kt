@@ -16,6 +16,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,10 +43,11 @@ private val TouchTarget = 48.dp
 /**
  * Browser settings → Site protection.
  *
- * Lists sites with saved overrides (network filtering, cosmetic rules, overlay
- * neutralization), the active temporary relaxation with Undo, and saved popup exceptions
- * with Revoke. All copy is user-facing and every row is at least 48 dp tall, so the screen
- * stays usable at 360 dp and with large font scales.
+ * Three grouped sections: the active temporary relaxation with its countdown and Undo,
+ * per-site overrides with their three protection toggles, and saved popup exceptions with
+ * Revoke. Every section has an empty state, all copy is user-facing, and every interactive
+ * row is at least 48 dp tall. Hosts are single-line with ellipsis and controls share the
+ * remaining width, so the screen stays usable at 360 dp and with large font scales.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,18 +83,36 @@ fun SiteControlsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 8.dp,
+                bottom = 24.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            model.relaxation?.let { relaxation ->
-                item(key = "relaxation") {
+            item(key = "relaxation-header") {
+                SectionHeader(
+                    title = "Temporary relaxation",
+                    subtitle = "Applies to this tab only, until it expires or you leave the site.",
+                )
+            }
+            item(key = "relaxation") {
+                val relaxation = model.relaxation
+                if (relaxation == null) {
+                    EmptyCard("No active relaxation. Protection is at its normal level for this site.")
+                } else {
                     RelaxationCard(relaxation = relaxation, onUndo = onUndoRelaxation)
                 }
             }
 
             item(key = "overrides-header") {
                 SectionHeader(
-                    title = "Site overrides",
+                    title = if (model.overrides.isEmpty()) {
+                        "Site overrides"
+                    } else {
+                        "Site overrides (${model.overrideCount})"
+                    },
                     subtitle = "Protection settings saved for individual sites.",
                 )
             }
@@ -113,13 +133,17 @@ fun SiteControlsScreen(
 
             item(key = "exceptions-header") {
                 SectionHeader(
-                    title = "Popup exceptions",
+                    title = if (model.exceptions.isEmpty()) {
+                        "Popup exceptions"
+                    } else {
+                        "Popup exceptions (${model.exceptionCount})"
+                    },
                     subtitle = "Saved exceptions apply until revoked. One-time approvals from the protection panel are not saved.",
                 )
             }
             if (model.exceptions.isEmpty()) {
                 item(key = "exceptions-empty") {
-                    EmptyCard("No saved popup exceptions.")
+                    EmptyCard("No saved popup exceptions. Popup approvals you choose to remember appear here.")
                 }
             } else {
                 items(
@@ -153,6 +177,7 @@ fun SiteControlsScreen(
     )
 }
 
+/** Active relaxation banner: site, live countdown, and a 48 dp Undo target. */
 @Composable
 private fun RelaxationCard(relaxation: RelaxationRow, onUndo: () -> Unit) {
     Surface(
@@ -166,10 +191,16 @@ private fun RelaxationCard(relaxation: RelaxationRow, onUndo: () -> Unit) {
                 .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
                     text = "Relaxed for ${relaxation.siteLabel}",
                     style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -195,6 +226,7 @@ private fun RelaxationCard(relaxation: RelaxationRow, onUndo: () -> Unit) {
     }
 }
 
+/** One site's saved overrides: host, summary, and the three protection toggles. */
 @Composable
 private fun SiteOverrideCard(
     row: SiteOverrideRow,
@@ -206,10 +238,12 @@ private fun SiteOverrideCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
-        Column(Modifier.padding(vertical = 8.dp)) {
+        Column {
             Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = row.siteLabel,
@@ -218,30 +252,33 @@ private fun SiteOverrideCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = row.levelLabel,
+                    text = "${row.levelLabel} · ${row.toggleSummary}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = row.toggleSummary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (row.relaxed) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             ToggleRow(
                 label = "Network filtering",
+                description = "Blocks ad and tracker requests on this site.",
                 checked = row.networkFilteringEnabled,
                 onCheckedChange = { onToggleNetworkFiltering(row.siteKey, it) },
             )
             ToggleRow(
                 label = "Cosmetic rules",
+                description = "Hides leftover ad banners and placeholders.",
                 checked = row.cosmeticRulesEnabled,
                 onCheckedChange = { onToggleCosmeticRules(row.siteKey, it) },
             )
             ToggleRow(
                 label = "Overlay neutralization",
+                description = "Defuses deceptive overlays and click traps.",
                 checked = row.overlayNeutralizationEnabled,
                 onCheckedChange = { onToggleOverlayNeutralization(row.siteKey, it) },
             )
@@ -250,12 +287,14 @@ private fun SiteOverrideCard(
 }
 
 /**
- * One 48 dp toggle row. The row owns the toggle action with [Role.Switch]; the trailing
- * Switch is visual only so the whole row stays one accessible target.
+ * One 48 dp toggle row with a one-line description. The row owns the toggle action with
+ * [Role.Switch]; the trailing Switch is visual only so the whole row stays one
+ * accessible target.
  */
 @Composable
 private fun ToggleRow(
     label: String,
+    description: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
@@ -268,18 +307,32 @@ private fun ToggleRow(
                 role = Role.Switch,
                 onValueChange = onCheckedChange,
             )
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.weight(1f),
-        )
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Switch(checked = checked, onCheckedChange = null)
     }
 }
 
+/** One saved popup exception: destination origin, source site, and Revoke. */
 @Composable
 private fun ExceptionRowCard(row: ExceptionRow, onRevoke: (String, String) -> Unit) {
     Card(
@@ -294,13 +347,31 @@ private fun ExceptionRowCard(row: ExceptionRow, onRevoke: (String, String) -> Un
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = row.label,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "Popups allowed",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = row.destinationLabel,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "From ${row.sourceLabel}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             TextButton(
                 onClick = { onRevoke(row.sourceSite, row.destinationOrigin) },
                 modifier = Modifier
@@ -316,10 +387,11 @@ private fun ExceptionRowCard(row: ExceptionRow, onRevoke: (String, String) -> Un
     }
 }
 
+/** Section title with a short explanatory subtitle. */
 @Composable
 private fun SectionHeader(title: String, subtitle: String) {
     Column(
-        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(title, style = MaterialTheme.typography.titleMedium)
@@ -331,6 +403,7 @@ private fun SectionHeader(title: String, subtitle: String) {
     }
 }
 
+/** Neutral placeholder shown when a section has no entries. */
 @Composable
 private fun EmptyCard(text: String) {
     Surface(

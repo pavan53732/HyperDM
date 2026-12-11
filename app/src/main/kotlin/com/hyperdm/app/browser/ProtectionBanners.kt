@@ -1,14 +1,22 @@
 package com.hyperdm.app.browser
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Launch
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -18,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -172,14 +181,42 @@ private fun dismissActionLabel(banner: ProtectionBanner): String = when (banner.
     Kind.AD_NOTICE -> "Dismiss ad notice for ${banner.host}"
 }
 
+/** Concise banner title; the host is shown separately as the supporting line. */
+private fun bannerTitle(kind: Kind): String = when (kind) {
+    Kind.POPUP_APPROVAL -> "Popup blocked"
+    Kind.HANDOFF -> "Redirect blocked"
+    Kind.EXTERNAL_LAUNCH -> "Open in another app?"
+    Kind.AD_NOTICE -> "Ad protection"
+}
+
+/** Leading icon for [kind]; decorative, so it is always announced with a null description. */
+private fun bannerIcon(kind: Kind): ImageVector = when (kind) {
+    Kind.POPUP_APPROVAL -> Icons.Default.OpenInNew
+    Kind.HANDOFF -> Icons.Default.SwapHoriz
+    Kind.EXTERNAL_LAUNCH -> Icons.Default.Launch
+    Kind.AD_NOTICE -> Icons.Default.Block
+}
+
 /**
- * One protection banner: a container whose role depends on [ProtectionBanner.kind] -
- * tertiary for the quiet ad notice, error for approvals and hand-offs - with an
- * affirmative action and a dismiss action.
+ * True for informational banners. A blocked popup or redirect is an error the user
+ * must resolve; an ad notice or an app hand-off is quieter context.
+ */
+private fun isNotice(kind: Kind): Boolean =
+    kind == Kind.AD_NOTICE || kind == Kind.EXTERNAL_LAUNCH
+
+/** At most this many banners are stacked; the rest wait for the first to be resolved. */
+private const val MaxVisibleBanners = 2
+
+/**
+ * One protection banner: a leading icon, a concise title, the redacted host as a
+ * single supporting line, an affirmative action, and a dismiss icon.
  *
- * Layout is 360 dp safe: the message takes the remaining width with a two-line cap and
- * ellipsis, the affirmative action is a compact single-line button, and dismiss is a
- * 48 dp icon button. Both actions keep at least a 48 dp touch target.
+ * The container role follows the banner's meaning: error for a blocked popup or
+ * redirect, tertiary for the quieter ad notice and app hand-off.
+ *
+ * Layout is 360 dp safe: the title/host column takes the remaining width with
+ * single-line ellipsis, the affirmative action is a compact single-line button, and
+ * dismiss is a 48 dp icon button. Both actions keep at least a 48 dp touch target.
  */
 @Composable
 fun ProtectionBannerRow(
@@ -187,38 +224,53 @@ fun ProtectionBannerRow(
     onPrimary: (ProtectionBanner) -> Unit,
     onDismiss: (ProtectionBanner) -> Unit,
 ) {
-    val isNotice = banner.kind == Kind.AD_NOTICE
-    val container = if (isNotice) {
+    val notice = isNotice(banner.kind)
+    val container = if (notice) {
         MaterialTheme.colorScheme.tertiaryContainer
     } else {
         MaterialTheme.colorScheme.errorContainer
     }
-    val content = if (isNotice) {
+    val content = if (notice) {
         MaterialTheme.colorScheme.onTertiaryContainer
     } else {
         MaterialTheme.colorScheme.onErrorContainer
     }
     Surface(color = container, contentColor = content) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = banner.message,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+            Icon(
+                imageVector = bannerIcon(banner.kind),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
             )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                Text(
+                    text = bannerTitle(banner.kind),
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = banner.host,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = content.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             TextButton(
                 onClick = { onPrimary(banner) },
+                colors = ButtonDefaults.textButtonColors(contentColor = content),
                 contentPadding = PaddingValues(horizontal = 8.dp),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .semantics {
                         contentDescription = primaryActionLabel(banner)
-                        stateDescription = if (isNotice) {
-                            "Ad protection notice"
+                        stateDescription = if (notice) {
+                            "Notice for ${banner.host}"
                         } else {
                             "Awaiting your approval"
                         }
@@ -237,21 +289,31 @@ fun ProtectionBannerRow(
                 Icon(
                     imageVector = Icons.Default.Close,
                     contentDescription = dismissActionLabel(banner),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
     }
 }
 
-/** Renders [banners] in order; an empty list renders nothing. */
+/**
+ * Renders at most [MaxVisibleBanners] banners in priority order with 4 dp between
+ * them; an empty list renders nothing. The model keeps the full list, so resolving
+ * the first banner reveals the next on the following recomposition.
+ */
 @Composable
 fun ProtectionBannerColumn(
     banners: List<ProtectionBanner>,
     onPrimary: (ProtectionBanner) -> Unit,
     onDismiss: (ProtectionBanner) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth()) {
-        banners.forEach { banner ->
+    val visible = banners.take(MaxVisibleBanners)
+    if (visible.isEmpty()) return
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        visible.forEach { banner ->
             ProtectionBannerRow(banner = banner, onPrimary = onPrimary, onDismiss = onDismiss)
         }
     }

@@ -1,19 +1,29 @@
 package com.hyperdm.app.browser
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
@@ -34,17 +44,22 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -52,6 +67,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hyperdm.app.downloads.DownloadSheetContent
 import com.hyperdm.app.downloads.VideoReadyBanner
@@ -59,8 +77,26 @@ import com.hyperdm.browser.tabs.TabEvent
 import com.hyperdm.browser.tabs.TabLoadState
 import org.mozilla.geckoview.GeckoView
 
+/**
+ * The browsing surface: the adaptive toolbar and its chrome above the active GeckoView.
+ *
+ * Fullscreen is a user toggle (the icon beside the tab chip, or the overflow item at compact
+ * width). While active it hides this screen's chrome and the system bars, leaving the web
+ * content plus a floating exit button. There is intentionally no scroll-to-hide: GeckoView's
+ * scroll position is not exposed to this screen without changing [BrowserViewModel], so the
+ * toggle is the only trigger. Back exits fullscreen first, and the system bars are restored
+ * on exit and on dispose.
+ *
+ * [onFullscreenChange] reports the state to the host so it can hide its own chrome (the app's
+ * bottom navigation lives in MainActivity's Scaffold). The default keeps existing call sites
+ * unchanged.
+ */
 @Composable
-fun BrowserScreen(viewModel: BrowserViewModel, onOpenTabs: () -> Unit) {
+fun BrowserScreen(
+    viewModel: BrowserViewModel,
+    onOpenTabs: () -> Unit,
+    onFullscreenChange: (Boolean) -> Unit = {},
+) {
     val tabs by viewModel.tabs.collectAsStateWithLifecycle()
     val selected by viewModel.selectedTab.collectAsStateWithLifecycle()
     val engine by viewModel.selectedEngine.collectAsStateWithLifecycle()
@@ -77,6 +113,7 @@ fun BrowserScreen(viewModel: BrowserViewModel, onOpenTabs: () -> Unit) {
     val protection by viewModel.protectionState.collectAsStateWithLifecycle()
     val protectionOpen by viewModel.protectionPanelOpen.collectAsStateWithLifecycle()
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var fullscreen by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(protection?.relaxation?.expiresAtEpochMs) {
         while (protection?.relaxation != null) {
@@ -100,6 +137,37 @@ fun BrowserScreen(viewModel: BrowserViewModel, onOpenTabs: () -> Unit) {
         address = ""
     }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
+    val activityWindow = remember(context) { context.findActivity()?.window }
+    val currentOnFullscreenChange by rememberUpdatedState(onFullscreenChange)
+
+    // Let the host hide its own chrome (the bottom navigation) while fullscreen is active.
+    LaunchedEffect(fullscreen) { currentOnFullscreenChange(fullscreen) }
+    DisposableEffect(Unit) {
+        onDispose { currentOnFullscreenChange(false) }
+    }
+
+    // Immersive system bars: hidden while fullscreen, restored on exit and on dispose.
+    DisposableEffect(fullscreen, activityWindow, view) {
+        val window = activityWindow
+        if (window != null && fullscreen) {
+            WindowCompat.getInsetsController(window, view).apply {
+                systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            if (window != null) {
+                WindowCompat.getInsetsController(window, view)
+                    .show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    // Back leaves fullscreen before it navigates, restoring the toolbar and bottom navigation.
+    BackHandler(enabled = fullscreen) { fullscreen = false }
 
     LaunchedEffect(Unit) {
         // Links delivered by ACTION_VIEW (also while running) open once, in a new tab.
@@ -136,89 +204,100 @@ fun BrowserScreen(viewModel: BrowserViewModel, onOpenTabs: () -> Unit) {
 
     Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            BrowserToolbar(
-                address = address,
-                currentUrl = selected?.url ?: "",
-                onAddressChange = { address = it },
-                onSubmit = {
-                    submitAddress()
-                    focusManager.clearFocus()
-                },
-                tabCount = tabs.size,
-                onBack = { viewModel.goBack() },
-                onForward = { viewModel.goForward() },
-                onReload = { viewModel.reload() },
-                backEnabled = page?.canGoBack == true,
-                forwardEnabled = page?.canGoForward == true,
-                reloadEnabled = !page?.url.isNullOrBlank(),
-                onDownload = { viewModel.openSheet() },
-                downloadCount = sheetState.confirmedVideoCount,
-                onOpenTabs = onOpenTabs,
-                onProtection = { viewModel.openProtectionPanel() },
-            )
-            protectionModel?.let { model ->
-                ProtectionRelaxedBar(model = model, onUndo = { viewModel.undoRelaxation() })
-            }
-            selected?.takeIf { it.state == TabLoadState.LOADING }?.let { loading ->
-                val percent = loading.progress
-                LinearProgressIndicator(
-                    progress = { percent / 100f },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { stateDescription = "Loading page: $percent%" },
-                )
-            }
-            ProtectionBannerColumn(
-                banners = bannersFor(
-                    popupApproval = popupApproval,
-                    adNotice = adNotice,
-                    handoffHost = pendingHandoff?.destinationHost,
-                    externalHost = pendingExternalLaunch?.destinationHost,
-                ),
-                onPrimary = { banner ->
-                    when (banner.kind) {
-                        Kind.POPUP_APPROVAL -> viewModel.approvePopup()
-                        Kind.AD_NOTICE -> viewModel.proceedAdNotice()
-                        Kind.HANDOFF -> viewModel.approveHandoff()
-                        Kind.EXTERNAL_LAUNCH -> viewModel.confirmExternalLaunch()
-                    }
-                },
-                onDismiss = { banner ->
-                    when (banner.kind) {
-                        Kind.POPUP_APPROVAL -> viewModel.dismissPopup()
-                        Kind.AD_NOTICE -> viewModel.dismissAdNotice()
-                        Kind.HANDOFF -> viewModel.dismissHandoff()
-                        Kind.EXTERNAL_LAUNCH -> viewModel.dismissExternalLaunch()
-                    }
-                },
-            )
-            PermissionPromptBanner(
-                prompt = permissionPrompt,
-                onAllow = { id -> viewModel.allowPermission(id) },
-                onDeny = { id -> viewModel.denyPermission(id) },
-            )
-            if (videoReady) {
-                VideoReadyBanner(
-                    onOpenSheet = {
-                        viewModel.openSheet()
-                        viewModel.dismissVideoReady()
+            // Kept as a stable slot so hiding it never re-creates the sibling web content
+            // (and with it the keyed GeckoView attachment to the current session).
+            ChromeSlot(visible = !fullscreen) {
+                BrowserToolbar(
+                    address = address,
+                    currentUrl = selected?.url ?: "",
+                    onAddressChange = { address = it },
+                    onSubmit = {
+                        submitAddress()
+                        focusManager.clearFocus()
                     },
-                    onDismiss = { viewModel.dismissVideoReady() },
+                    tabCount = tabs.size,
+                    onBack = { viewModel.goBack() },
+                    onForward = { viewModel.goForward() },
+                    onReload = { viewModel.reload() },
+                    backEnabled = page?.canGoBack == true,
+                    forwardEnabled = page?.canGoForward == true,
+                    reloadEnabled = !page?.url.isNullOrBlank(),
+                    onDownload = { viewModel.openSheet() },
+                    downloadCount = sheetState.confirmedVideoCount,
+                    onOpenTabs = onOpenTabs,
+                    onProtection = { viewModel.openProtectionPanel() },
+                    onToggleFullscreen = {
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        fullscreen = true
+                    },
                 )
-            }
-            selected?.takeIf { it.state == TabLoadState.FAILED }?.let { failed ->
-                Surface(color = MaterialTheme.colorScheme.errorContainer) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = failed.lastError ?: "This tab failed to load.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { viewModel.retryTab(failed.tabId) }) { Text("Retry") }
+                protectionModel?.let { model ->
+                    ProtectionRelaxedBar(model = model, onUndo = { viewModel.undoRelaxation() })
+                }
+                selected?.takeIf { it.state == TabLoadState.LOADING }?.let { loading ->
+                    val percent = loading.progress
+                    LinearProgressIndicator(
+                        progress = { percent / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { stateDescription = "Loading page: $percent%" },
+                    )
+                }
+                ProtectionBannerColumn(
+                    banners = bannersFor(
+                        popupApproval = popupApproval,
+                        adNotice = adNotice,
+                        handoffHost = pendingHandoff?.destinationHost,
+                        externalHost = pendingExternalLaunch?.destinationHost,
+                    ),
+                    onPrimary = { banner ->
+                        when (banner.kind) {
+                            Kind.POPUP_APPROVAL -> viewModel.approvePopup()
+                            Kind.AD_NOTICE -> viewModel.proceedAdNotice()
+                            Kind.HANDOFF -> viewModel.approveHandoff()
+                            Kind.EXTERNAL_LAUNCH -> viewModel.confirmExternalLaunch()
+                        }
+                    },
+                    onDismiss = { banner ->
+                        when (banner.kind) {
+                            Kind.POPUP_APPROVAL -> viewModel.dismissPopup()
+                            Kind.AD_NOTICE -> viewModel.dismissAdNotice()
+                            Kind.HANDOFF -> viewModel.dismissHandoff()
+                            Kind.EXTERNAL_LAUNCH -> viewModel.dismissExternalLaunch()
+                        }
+                    },
+                )
+                PermissionPromptBanner(
+                    prompt = permissionPrompt,
+                    onAllow = { id -> viewModel.allowPermission(id) },
+                    onDeny = { id -> viewModel.denyPermission(id) },
+                )
+                if (videoReady) {
+                    VideoReadyBanner(
+                        onOpenSheet = {
+                            viewModel.openSheet()
+                            viewModel.dismissVideoReady()
+                        },
+                        onDismiss = { viewModel.dismissVideoReady() },
+                    )
+                }
+                selected?.takeIf { it.state == TabLoadState.FAILED }?.let { failed ->
+                    Surface(color = MaterialTheme.colorScheme.errorContainer) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = failed.lastError ?: "This tab failed to load.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { viewModel.retryTab(failed.tabId) }) {
+                                Text("Retry")
+                            }
+                        }
                     }
                 }
             }
@@ -249,6 +328,15 @@ fun BrowserScreen(viewModel: BrowserViewModel, onOpenTabs: () -> Unit) {
                         onRelax = { viewModel.relaxProtection() },
                         onClose = { viewModel.closeProtectionPanel() },
                         modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+                if (fullscreen) {
+                    FullscreenExitButton(
+                        onClick = { fullscreen = false },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .windowInsetsPadding(WindowInsets.safeDrawing)
+                            .padding(12.dp),
                     )
                 }
             }
@@ -296,6 +384,7 @@ private fun BrowserToolbar(
     onDownload: () -> Unit,
     onOpenTabs: () -> Unit,
     onProtection: () -> Unit,
+    onToggleFullscreen: () -> Unit,
 ) {
     Surface(color = MaterialTheme.colorScheme.surface) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -329,6 +418,7 @@ private fun BrowserToolbar(
                         onReload = onReload,
                         onProtection = onProtection,
                         onDownload = onDownload,
+                        onToggleFullscreen = onToggleFullscreen,
                     )
                 } else {
                     IconButton(onClick = onProtection, modifier = Modifier.size(48.dp)) {
@@ -336,6 +426,9 @@ private fun BrowserToolbar(
                     }
                     IconButton(onClick = onDownload, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Filled.Download, contentDescription = "Download media ($downloadCount)")
+                    }
+                    IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Filled.Fullscreen, contentDescription = "Enter fullscreen")
                     }
                 }
                 AssistChip(
@@ -390,6 +483,7 @@ private fun BrowserOverflowMenu(
     onReload: () -> Unit,
     onProtection: () -> Unit,
     onDownload: () -> Unit,
+    onToggleFullscreen: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -422,8 +516,59 @@ private fun BrowserOverflowMenu(
                 },
                 leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
             )
+            DropdownMenuItem(
+                text = { Text("Fullscreen") },
+                onClick = {
+                    expanded = false
+                    onToggleFullscreen()
+                },
+                leadingIcon = { Icon(Icons.Filled.Fullscreen, contentDescription = null) },
+            )
         }
     }
+}
+
+/**
+ * Holds the browser chrome in the layout tree even while fullscreen hides it. The slot at
+ * the call site stays stable, so the sibling web-content Box - and the keyed GeckoView
+ * attached to the current session - is never disposed and re-created by a fullscreen toggle.
+ */
+@Composable
+private fun ChromeSlot(visible: Boolean, content: @Composable () -> Unit) {
+    if (visible) content()
+}
+
+/**
+ * The only control left on screen in fullscreen. A 48 dp target with an explicit content
+ * description; Back on the keyboard or gesture also leaves fullscreen.
+ */
+@Composable
+private fun FullscreenExitButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.size(48.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+        tonalElevation = 3.dp,
+        shadowElevation = 3.dp,
+    ) {
+        IconButton(onClick = onClick, modifier = Modifier.fillMaxSize()) {
+            Icon(
+                Icons.Filled.FullscreenExit,
+                contentDescription = "Exit fullscreen",
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
+}
+
+/**
+ * Unwraps the activity from a Compose [Context]; the window is needed for the system-bar
+ * controller. Returns null outside an activity (for example in a preview).
+ */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 /** Below this toolbar width the secondary actions move into the overflow menu. */

@@ -5,6 +5,8 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,22 +15,29 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -55,6 +64,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -129,6 +139,7 @@ fun DownloadsScreen(viewModel: DownloadsViewModel) {
             }
         },
     ) { padding ->
+        val visible = remember(jobs, activeFilter) { jobs.filter { it.matches(activeFilter) } }
         Column(Modifier.fillMaxSize().padding(padding)) {
             DestinationBar(
                 label = destination?.let(::folderLabel) ?: "Downloads/HyperDM",
@@ -139,26 +150,36 @@ fun DownloadsScreen(viewModel: DownloadsViewModel) {
                 counts = DownloadFilter.entries.associateWith { f -> jobs.count { it.matches(f) } },
                 onSelect = { filter = it.name },
             )
+            if (visible.isNotEmpty()) {
+                SummaryStrip(visible)
+            }
             HorizontalDivider()
-            val visible = remember(jobs, activeFilter) { jobs.filter { it.matches(activeFilter) } }
             if (visible.isEmpty()) {
-                EmptyState(activeFilter)
+                EmptyState(activeFilter, onAddLink = { showAddLink = true })
             } else {
+                // The All view groups by state; a single keyed LazyColumn still lays it out,
+                // with section headers as ordinary items.
+                val rows = remember(visible, activeFilter) {
+                    buildRows(visible, grouped = activeFilter == DownloadFilter.ALL)
+                }
                 LazyColumn(
                     Modifier.fillMaxSize().padding(horizontal = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     // Bottom inset keeps the FAB from covering the last row.
                     contentPadding = PaddingValues(top = 12.dp, bottom = 88.dp),
                 ) {
-                    items(visible, key = { it.id }) { job ->
-                        JobCard(
-                            job = job,
-                            onPause = { viewModel.pause(job) },
-                            onCancel = { viewModel.cancel(job) },
-                            onRetry = { viewModel.retry(job) },
-                            onDownloadNow = { viewModel.downloadNow(job) },
-                            onOpen = { viewModel.open(job) },
-                        )
+                    items(rows, key = { it.key }) { row ->
+                        when (row) {
+                            is DownloadRow.Section -> SectionHeader(row.state, row.count)
+                            is DownloadRow.Job -> JobCard(
+                                job = row.job,
+                                onPause = { viewModel.pause(row.job) },
+                                onCancel = { viewModel.cancel(row.job) },
+                                onRetry = { viewModel.retry(row.job) },
+                                onDownloadNow = { viewModel.downloadNow(row.job) },
+                                onOpen = { viewModel.open(row.job) },
+                            )
+                        }
                     }
                 }
             }
@@ -277,7 +298,11 @@ private fun FilterRow(
     onSelect: (DownloadFilter) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        Modifier
+            .fillMaxWidth()
+            // Four counted chips can exceed a 360 dp width; scroll instead of clipping.
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         DownloadFilter.entries.forEach { filter ->
@@ -290,28 +315,120 @@ private fun FilterRow(
     }
 }
 
+/** "N jobs · M active · X downloaded", derived from the currently visible jobs. */
 @Composable
-private fun EmptyState(filter: DownloadFilter) {
+private fun SummaryStrip(jobs: List<DownloadJob>) {
+    val active = jobs.count { it.state.isActive }
+    val downloaded = jobs.sumOf { it.downloadedBytes }
+    val jobsLabel = if (jobs.size == 1) "1 job" else "${jobs.size} jobs"
+    Text(
+        text = "$jobsLabel · $active active · ${bytes(downloaded)} downloaded",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun EmptyState(filter: DownloadFilter, onAddLink: () -> Unit) {
+    val (icon, title, hint) = when (filter) {
+        DownloadFilter.ALL -> Triple(
+            Icons.Filled.Download,
+            "No downloads yet",
+            "Links you download from the browser appear here.",
+        )
+        DownloadFilter.ACTIVE -> Triple(
+            Icons.Filled.Schedule,
+            "Nothing in progress",
+            "Queued and running downloads show up here.",
+        )
+        DownloadFilter.DONE -> Triple(
+            Icons.Filled.Check,
+            "Nothing completed",
+            "Finished downloads land here, ready to open.",
+        )
+        DownloadFilter.FAILED -> Triple(
+            Icons.Filled.ErrorOutline,
+            "No failed downloads",
+            "Jobs that need attention appear here.",
+        )
+    }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.padding(horizontal = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Icon(
-                Icons.Filled.Download,
+                icon,
                 contentDescription = null,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(48.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.padding(4.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium)
             Text(
-                if (filter == DownloadFilter.ALL) "No downloads yet" else "Nothing ${filter.label.lowercase()}",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                "Media you download from the browser appears here.",
-                style = MaterialTheme.typography.bodySmall,
+                hint,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
             )
+            FilledTonalButton(onClick = onAddLink) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Add link")
+            }
         }
     }
+}
+
+/** A header or a job in the single LazyColumn; [key] keeps both stable across updates. */
+private sealed interface DownloadRow {
+    val key: String
+
+    data class Section(val state: DownloadState, val count: Int) : DownloadRow {
+        override val key: String get() = "section:${state.name}"
+    }
+
+    data class Job(val job: DownloadJob) : DownloadRow {
+        override val key: String get() = "job:${job.id}"
+    }
+}
+
+/** Active transfers first, finished ones last, so a running job is never buried. */
+private val sectionOrder: List<DownloadState> = listOf(
+    DownloadState.RUNNING,
+    DownloadState.FINALIZING,
+    DownloadState.QUEUED,
+    DownloadState.RETRY_PENDING,
+    DownloadState.HELD,
+    DownloadState.PAUSED,
+    DownloadState.ACTION_REQUIRED,
+    DownloadState.FAILED,
+    DownloadState.COMPLETED,
+    DownloadState.CANCELLED,
+)
+
+private fun buildRows(jobs: List<DownloadJob>, grouped: Boolean): List<DownloadRow> {
+    if (!grouped) return jobs.map(DownloadRow::Job)
+    val byState = jobs.groupBy { it.state }
+    return sectionOrder.flatMap { state ->
+        val group = byState[state].orEmpty()
+        if (group.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(DownloadRow.Section(state, group.size)) + group.map(DownloadRow::Job)
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(state: DownloadState, count: Int) {
+    Text(
+        text = "${state.label()} · $count",
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp),
+    )
 }
 
 @Composable
@@ -324,19 +441,14 @@ private fun JobCard(
     onOpen: () -> Unit,
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
         tonalElevation = 1.dp,
     ) {
-        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp, end = 4.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = job.state.icon(),
-                    contentDescription = null,
-                    tint = job.state.tint(),
-                    modifier = Modifier.size(22.dp),
-                )
-                Spacer(Modifier.width(10.dp))
+                StateBadge(job.state)
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = job.fileName,
@@ -345,70 +457,135 @@ private fun JobCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = statusLine(job),
+                        text = metaLine(job),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (job.state != DownloadState.COMPLETED && job.state != DownloadState.FINALIZING) {
-                    IconButton(onClick = onCancel) {
-                        Icon(Icons.Filled.Close, contentDescription = "Cancel download")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    when (job.state) {
+                        DownloadState.COMPLETED ->
+                            JobAction(Icons.Filled.OpenInNew, "Open file", onOpen)
+                        DownloadState.QUEUED, DownloadState.RUNNING, DownloadState.RETRY_PENDING ->
+                            JobAction(Icons.Filled.Pause, "Pause download", onPause)
+                        DownloadState.HELD ->
+                            JobAction(Icons.Filled.PlayArrow, "Download now", onDownloadNow)
+                        DownloadState.PAUSED ->
+                            JobAction(Icons.Filled.PlayArrow, "Resume download", onRetry)
+                        DownloadState.FAILED, DownloadState.ACTION_REQUIRED ->
+                            JobAction(Icons.Filled.Refresh, "Retry download", onRetry)
+                        DownloadState.FINALIZING, DownloadState.CANCELLED -> Unit
+                    }
+                    if (job.state != DownloadState.COMPLETED && job.state != DownloadState.FINALIZING) {
+                        JobAction(Icons.Filled.Close, "Cancel download", onCancel)
                     }
                 }
             }
-            if (job.state == DownloadState.RUNNING || job.state == DownloadState.FINALIZING) {
-                if (job.totalBytes > 0) {
-                    LinearProgressIndicator(
-                        progress = { (job.downloadedBytes.toFloat() / job.totalBytes).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    )
-                } else {
-                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
-                }
+            if (job.showsProgress()) {
+                JobProgress(job)
             }
-            job.errorReason?.let {
+            job.errorReason?.takeIf { it.isNotBlank() }?.let {
                 Text(
                     it,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 4.dp, end = 8.dp),
                 )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                when (job.state) {
-                    DownloadState.COMPLETED -> ActionButton("Open", Icons.Filled.Download, onOpen)
-                    DownloadState.QUEUED, DownloadState.RUNNING, DownloadState.RETRY_PENDING ->
-                        ActionButton("Pause", Icons.Filled.Pause, onPause)
-                    DownloadState.HELD -> ActionButton("Download now", Icons.Filled.PlayArrow, onDownloadNow)
-                    DownloadState.PAUSED -> ActionButton("Resume", Icons.Filled.PlayArrow, onRetry)
-                    DownloadState.FAILED, DownloadState.ACTION_REQUIRED ->
-                        ActionButton("Retry", Icons.Filled.Refresh, onRetry)
-                    else -> Unit
-                }
             }
         }
     }
 }
 
+/** Circular state glyph; the container/content pair comes from the theme's color roles. */
 @Composable
-private fun ActionButton(label: String, icon: ImageVector, onClick: () -> Unit) {
-    TextButton(onClick = onClick) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(label)
+private fun StateBadge(state: DownloadState) {
+    val container = when {
+        state == DownloadState.COMPLETED -> MaterialTheme.colorScheme.secondaryContainer
+        state == DownloadState.FAILED || state == DownloadState.ACTION_REQUIRED ->
+            MaterialTheme.colorScheme.errorContainer
+        state == DownloadState.RUNNING || state == DownloadState.FINALIZING ->
+            MaterialTheme.colorScheme.primaryContainer
+        state == DownloadState.PAUSED || state == DownloadState.HELD ->
+            MaterialTheme.colorScheme.tertiaryContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val content = when {
+        state == DownloadState.COMPLETED -> MaterialTheme.colorScheme.onSecondaryContainer
+        state == DownloadState.FAILED || state == DownloadState.ACTION_REQUIRED ->
+            MaterialTheme.colorScheme.onErrorContainer
+        state == DownloadState.RUNNING || state == DownloadState.FINALIZING ->
+            MaterialTheme.colorScheme.onPrimaryContainer
+        state == DownloadState.PAUSED || state == DownloadState.HELD ->
+            MaterialTheme.colorScheme.onTertiaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Box(
+        Modifier.size(40.dp).background(container, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = state.icon(),
+            contentDescription = null,
+            tint = content,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
-private fun statusLine(job: DownloadJob): String {
-    val size = when {
-        job.totalBytes > 0 -> "${bytes(job.downloadedBytes)} / ${bytes(job.totalBytes)}"
-        job.downloadedBytes > 0 -> bytes(job.downloadedBytes)
-        else -> ""
+@Composable
+private fun JobProgress(job: DownloadJob) {
+    val known = job.totalBytes > 0
+    val fraction = if (known) {
+        (job.downloadedBytes.toFloat() / job.totalBytes).coerceIn(0f, 1f)
+    } else {
+        0f
     }
-    return listOf(job.state.name.lowercase().replace('_', ' '), job.hostLabel, size)
+    Row(
+        Modifier.fillMaxWidth().padding(top = 10.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (known) {
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.weight(1f).height(4.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "${(fraction * 100).toInt()}%",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            LinearProgressIndicator(Modifier.weight(1f).height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun JobAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Icon(icon, contentDescription = label, modifier = Modifier.size(22.dp))
+    }
+}
+
+private fun DownloadJob.showsProgress(): Boolean = when (state) {
+    DownloadState.RUNNING, DownloadState.FINALIZING -> true
+    DownloadState.COMPLETED, DownloadState.CANCELLED, DownloadState.QUEUED -> false
+    else -> totalBytes > 0 && downloadedBytes > 0
+}
+
+private fun metaLine(job: DownloadJob): String =
+    listOf(job.state.label(), job.hostLabel, sizeLabel(job))
         .filter { it.isNotBlank() }
         .joinToString(" · ")
+
+private fun sizeLabel(job: DownloadJob): String = when {
+    job.state == DownloadState.COMPLETED && job.totalBytes > 0 -> bytes(job.totalBytes)
+    job.totalBytes > 0 -> "${bytes(job.downloadedBytes)} / ${bytes(job.totalBytes)}"
+    job.downloadedBytes > 0 -> bytes(job.downloadedBytes)
+    else -> ""
 }
 
 private fun bytes(value: Long): String = when {
@@ -418,18 +595,26 @@ private fun bytes(value: Long): String = when {
     else -> "$value B"
 }
 
-private fun DownloadState.icon(): ImageVector = when {
-    this == DownloadState.COMPLETED -> Icons.Filled.Check
-    this == DownloadState.FAILED || this == DownloadState.ACTION_REQUIRED -> Icons.Filled.Close
-    this == DownloadState.RUNNING -> Icons.Filled.Download
-    else -> Icons.Filled.PlayArrow
+private fun DownloadState.label(): String = when (this) {
+    DownloadState.QUEUED -> "Queued"
+    DownloadState.HELD -> "Held"
+    DownloadState.RUNNING -> "Running"
+    DownloadState.PAUSED -> "Paused"
+    DownloadState.RETRY_PENDING -> "Retrying"
+    DownloadState.FINALIZING -> "Finishing"
+    DownloadState.COMPLETED -> "Completed"
+    DownloadState.FAILED -> "Failed"
+    DownloadState.ACTION_REQUIRED -> "Needs action"
+    DownloadState.CANCELLED -> "Cancelled"
 }
 
-@Composable
-private fun DownloadState.tint() = when {
-    this == DownloadState.COMPLETED -> MaterialTheme.colorScheme.secondary
-    this == DownloadState.FAILED || this == DownloadState.ACTION_REQUIRED -> MaterialTheme.colorScheme.error
-    else -> MaterialTheme.colorScheme.primary
+private fun DownloadState.icon(): ImageVector = when (this) {
+    DownloadState.COMPLETED -> Icons.Filled.Check
+    DownloadState.FAILED, DownloadState.ACTION_REQUIRED -> Icons.Filled.ErrorOutline
+    DownloadState.RUNNING, DownloadState.FINALIZING -> Icons.Filled.Download
+    DownloadState.PAUSED -> Icons.Filled.Pause
+    DownloadState.HELD, DownloadState.QUEUED, DownloadState.RETRY_PENDING -> Icons.Filled.Schedule
+    DownloadState.CANCELLED -> Icons.Filled.Close
 }
 
 /** Human-readable tail of a SAF tree URI (`content://…/tree/primary%3ADownload%2FHyperDM`). */

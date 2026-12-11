@@ -1,16 +1,27 @@
 package com.hyperdm.app.browser
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Launch
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -20,8 +31,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -32,6 +49,7 @@ import com.hyperdm.browser.protection.BlockEvent
 import com.hyperdm.browser.protection.BlockReason
 import com.hyperdm.browser.protection.ProtectionLevel
 import com.hyperdm.browser.protection.TabProtectionState
+import kotlinx.coroutines.delay
 
 // --------------------------------------------------------------------- pure model
 //
@@ -50,6 +68,19 @@ data class ProtectionPanelModel(
     val pendingCount: Int,
     val relaxation: RelaxationUi?,
     val events: List<String>,
+    val eventDetails: List<ProtectionEventUi> = emptyList(),
+)
+
+/**
+ * Structured form of one recent block, used by the timeline rows. [reason] selects
+ * the icon and short label, [host] is already reduced to a host, and [atEpochMs]
+ * lets the UI render a relative time. It carries the same redaction guarantees as
+ * the display strings in [ProtectionPanelModel.events].
+ */
+data class ProtectionEventUi(
+    val reason: BlockReason,
+    val host: String,
+    val atEpochMs: Long,
 )
 
 /** Display-ready temporary relaxation row with its remaining lifetime. */
@@ -80,16 +111,22 @@ fun panelModel(state: TabProtectionState, nowMs: Long): ProtectionPanelModel {
             canUndo = true,
         )
     }
-    val events = state.recentBlocks
+    val recent = state.recentBlocks
         .sortedByDescending { it.atEpochMs }
         .take(ApprovalTimeoutPolicy.MAX_RECENT_BLOCKS)
-        .map(::describeBlock)
     return ProtectionPanelModel(
         levelLabel = levelLabel,
         blockedCount = state.recentBlocks.size,
         pendingCount = state.pendingApprovals.size,
         relaxation = relaxation,
-        events = events,
+        events = recent.map(::describeBlock),
+        eventDetails = recent.map { event ->
+            ProtectionEventUi(
+                reason = event.reason,
+                host = hostOnly(event.destinationHost),
+                atEpochMs = event.atEpochMs,
+            )
+        },
     )
 }
 
@@ -140,9 +177,120 @@ private fun hostOnly(raw: String): String {
 /** Longest the recent-block list may grow before it scrolls instead of the panel. */
 private val EventListMaxHeight = 320.dp
 
+/** How often relative timestamps refresh while the panel is on screen. */
+private const val RelativeTimeRefreshMs = 15_000L
+
+/** Short label for a timeline row; mirrors the prefix of [describeBlock]. */
+private fun eventLabel(reason: BlockReason): String = when (reason) {
+    BlockReason.AD_RULE -> "Blocked ad"
+    BlockReason.UNWANTED_NAVIGATION -> "Blocked navigation"
+    BlockReason.UNSOLICITED_POPUP -> "Popup blocked"
+    BlockReason.EXTERNAL_APP_LAUNCH -> "App launch blocked"
+    BlockReason.DRIVE_BY_DOWNLOAD -> "Download blocked"
+}
+
+/** Icon for a timeline row, matching [eventLabel]. */
+private fun eventIcon(reason: BlockReason): ImageVector = when (reason) {
+    BlockReason.AD_RULE -> Icons.Default.Block
+    BlockReason.UNWANTED_NAVIGATION -> Icons.Default.SwapHoriz
+    BlockReason.UNSOLICITED_POPUP -> Icons.Default.OpenInNew
+    BlockReason.EXTERNAL_APP_LAUNCH -> Icons.Default.Launch
+    BlockReason.DRIVE_BY_DOWNLOAD -> Icons.Default.Download
+}
+
 /**
- * Protection panel card: level, counts, the active relaxation row with Undo, the
- * recent block list, and Relax/Standard actions.
+ * Compact relative time ("just now", "12s ago", "3m ago"), or null when the event
+ * has no usable timestamp. Kept pure so the model and UI agree on formatting.
+ */
+private fun relativeTimeLabel(atEpochMs: Long, nowMs: Long): String? {
+    if (atEpochMs <= 0L) return null
+    val seconds = ((nowMs - atEpochMs) / 1000L).coerceAtLeast(0L)
+    return when {
+        seconds < 5L -> "just now"
+        seconds < 60L -> "${seconds}s ago"
+        seconds < 3600L -> "${seconds / 60L}m ago"
+        else -> "${seconds / 3600L}h ago"
+    }
+}
+
+/** Rounded level pill: tertiary while relaxed, primary while standard. */
+@Composable
+private fun LevelPill(model: ProtectionPanelModel) {
+    val relaxed = model.relaxation != null
+    val container = if (relaxed) {
+        MaterialTheme.colorScheme.tertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.primaryContainer
+    }
+    val content = if (relaxed) {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    }
+    Surface(color = container, contentColor = content, shape = CircleShape) {
+        Text(
+            text = model.levelLabel,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+/** One timeline row: reason icon, short label with host, and a relative time. */
+@Composable
+private fun EventRow(event: ProtectionEventUi, nowMs: Long) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Surface(
+            modifier = Modifier.size(28.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = eventIcon(event.reason),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = eventLabel(event.reason),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = event.host,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        relativeTimeLabel(event.atEpochMs, nowMs)?.let { time ->
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = time,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * Protection panel card: a shield header with a level pill and counts, the active
+ * relaxation card with countdown and Undo, a bounded timeline of recent blocks, and
+ * a Relax/Standard action at the bottom.
  *
  * The card fills the available width with a small horizontal margin. The event list
  * is bounded and scrolls, so a long block history cannot push the actions off-screen
@@ -156,6 +304,16 @@ fun ProtectionPanel(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    if (model.eventDetails.isNotEmpty()) {
+        LaunchedEffect(model.eventDetails) {
+            while (true) {
+                nowMs = System.currentTimeMillis()
+                delay(RelativeTimeRefreshMs)
+            }
+        }
+    }
+
     Surface(
         modifier = modifier.padding(horizontal = 8.dp).fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -163,29 +321,48 @@ fun ProtectionPanel(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Shield,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = "Protection",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Close protection panel")
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close protection panel",
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
-            Text(model.levelLabel, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                text = "${model.blockedCount} blocked · ${model.pendingCount} awaiting approval",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LevelPill(model)
+                Text(
+                    text = "${model.blockedCount} blocked · ${model.pendingCount} awaiting",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             model.relaxation?.let { relaxation ->
                 Surface(
                     color = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                     shape = MaterialTheme.shapes.medium,
                 ) {
                     Row(
@@ -193,7 +370,13 @@ fun ProtectionPanel(
                             .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Default.LockOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                             Text(
                                 text = "Relaxed for ${relaxation.siteLabel}",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -203,7 +386,6 @@ fun ProtectionPanel(
                             Text(
                                 text = relaxation.remainingLabel,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -223,20 +405,23 @@ fun ProtectionPanel(
                 }
             }
             HorizontalDivider()
-            if (model.events.isEmpty()) {
-                Text(
-                    text = "No blocks yet.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Text("Recently blocked", style = MaterialTheme.typography.labelMedium)
-                Column(
+            Text("Recently blocked", style = MaterialTheme.typography.labelMedium)
+            when {
+                model.eventDetails.isNotEmpty() -> Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = EventListMaxHeight)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    model.eventDetails.forEach { event -> EventRow(event, nowMs) }
+                }
+
+                model.events.isNotEmpty() -> Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = EventListMaxHeight)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     model.events.forEach { event ->
                         Text(
@@ -248,33 +433,46 @@ fun ProtectionPanel(
                         )
                     }
                 }
+
+                else -> Text(
+                    text = "No blocks yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val relaxation = model.relaxation
-                if (relaxation == null) {
-                    Button(
-                        onClick = onRelax,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .semantics { stateDescription = "Protection is currently standard" },
-                    ) {
-                        Text("Relax")
-                    }
-                } else {
-                    Button(
-                        onClick = onUndo,
-                        enabled = relaxation.canUndo,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .semantics { stateDescription = "Protection is currently relaxed" },
-                    ) {
-                        Text("Standard")
-                    }
+            val relaxation = model.relaxation
+            if (relaxation == null) {
+                Button(
+                    onClick = onRelax,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics { stateDescription = "Protection is currently standard" },
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.LockOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Relax")
+                }
+            } else {
+                Button(
+                    onClick = onUndo,
+                    enabled = relaxation.canUndo,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics { stateDescription = "Protection is currently relaxed" },
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Shield,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Standard")
                 }
             }
         }
@@ -298,6 +496,7 @@ fun ProtectionRelaxedBar(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
         shape = MaterialTheme.shapes.medium,
     ) {
         Row(
@@ -305,6 +504,12 @@ fun ProtectionRelaxedBar(
                 .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Icon(
+                imageVector = Icons.Default.LockOpen,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                 Text(
                     text = "Protection relaxed for ${relaxation.siteLabel}",
@@ -315,7 +520,6 @@ fun ProtectionRelaxedBar(
                 Text(
                     text = relaxation.remainingLabel,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
