@@ -96,6 +96,7 @@ fun BrowserScreen(
     viewModel: BrowserViewModel,
     onOpenTabs: () -> Unit,
     onFullscreenChange: (Boolean) -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
 ) {
     val tabs by viewModel.tabs.collectAsStateWithLifecycle()
     val selected by viewModel.selectedTab.collectAsStateWithLifecycle()
@@ -112,6 +113,21 @@ fun BrowserScreen(
     val permissionPrompt by viewModel.permissionPrompt.collectAsStateWithLifecycle()
     val protection by viewModel.protectionState.collectAsStateWithLifecycle()
     val protectionOpen by viewModel.protectionPanelOpen.collectAsStateWithLifecycle()
+    // The sheet renders one preview at a time, so it follows the group whose quality the user
+    // last selected; the main group is the initial choice.
+    var previewGroupId by remember { mutableStateOf<String?>(null) }
+    val previewGroup = sheetState.videos.firstOrNull { it.id == previewGroupId }
+        ?: sheetState.videos.firstOrNull()
+    val previewQuality = previewGroup?.let { group ->
+        group.qualities.firstOrNull { it.id == sheetState.selectedQualities[group.id] }
+            ?: group.qualities.firstOrNull()
+    }
+    val previewSource = if (previewGroup != null && previewQuality != null) {
+        viewModel.previewSourceFor(previewGroup.id, previewQuality.id)
+    } else {
+        null
+    }
+    val previewFactory = previewSource?.let { viewModel.previewDataSourceFactory(it) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
 
@@ -303,9 +319,14 @@ fun BrowserScreen(
             }
             Box(Modifier.fillMaxSize()) {
                 val current = engine
-                if (current == null) {
+                if (current == null && tabs.isEmpty()) {
+                    StartPage(
+                        onOpenUrl = { viewModel.openUrl(it) },
+                        onOpenDownloads = onOpenDownloads,
+                    )
+                } else if (current == null) {
                     Text(
-                        text = if (tabs.isEmpty()) "Open a tab to start browsing." else "Preparing tab…",
+                        text = "Preparing tab…",
                         modifier = Modifier.align(Alignment.Center),
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -348,13 +369,21 @@ fun BrowserScreen(
             state = sheetState,
             saveForLaterSupported = true,
             revealed = revealed,
-            onDismiss = { viewModel.closeSheet() },
-            onSelectQuality = { videoId, qualityId -> viewModel.selectQuality(videoId, qualityId) },
+            onDismiss = {
+                previewGroupId = null
+                viewModel.closeSheet()
+            },
+            onSelectQuality = { videoId, qualityId ->
+                previewGroupId = videoId
+                viewModel.selectQuality(videoId, qualityId)
+            },
             onDownloadNow = { videoId -> viewModel.downloadNow(videoId) },
             onSaveForLater = { videoId -> viewModel.saveForLater(videoId) },
             onReveal = { videoId, qualityId -> viewModel.revealUrl(videoId, qualityId) },
             onCopy = { videoId, qualityId -> viewModel.copyUrl(videoId, qualityId) },
             onHideReveal = { viewModel.clearReveal() },
+            previewSource = previewSource,
+            previewDataSourceFactory = previewFactory,
         )
     }
 }

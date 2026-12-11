@@ -9,4 +9,76 @@
     <string name="welcome_to_hyperdm">Welcome to HyperDM</string>
     <string name="download_manager">Download Manager</string>
     <string name="media_browser">Media Browser</string>
+
+    <!-- Downloads screen -->
+    <string name="downloads_title">Downloads</string>
+    <string name="downloads_default_folder">Default folder</string>
+    <string name="downloads_add_link">Add link</string>
+    <string name="downloads_default_destination_path" translatable="false">Downloads/HyperDM</string>
+    <string name="downloads_save_to">Save to: %1$s</string>
+    <string name="downloads_change">Change</string>
+    <string name="downloads_folder_access_failed">Could not keep access to that folder</string>
+    <string name="downloads_add_failed">Could not add that download</string>
+
+    <!-- Filters -->
+    <string name="downloads_filter_all">All</string>
+    <string name="downloads_filter_active">Active</string>
+    <string name="downloads_filter_done">Done</string>
+    <string name="downloads_filter_failed">Failed</string>
+    <string name="downloads_filter_chip">%1$s (%2$d)</string>
+
+    <!-- Summary and sections -->
+    <plurals name="downloads_job_count">
+        <item quantity="one">%1$d job</item>
+        <item quantity="other">%1$d jobs</item>
+    </plurals>
+    <string name="downloads_summary">%1$s · %2$d active · %3$s downloaded</string>
+    <string name="downloads_section_header">%1$s · %2$d</string>
+
+    <!-- Empty states -->
+    <string name="downloads_empty_all_title">No downloads yet</string>
+    <string name="downloads_empty_all_hint">Links you download from the browser appear here.</string>
+    <string name="downloads_empty_active_title">Nothing in progress</string>
+    <string name="downloads_empty_active_hint">Queued and running downloads show up here.</string>
+    <string name="downloads_empty_done_title">Nothing completed</string>
+    <string name="downloads_empty_done_hint">Finished downloads land here, ready to open.</string>
+    <string name="downloads_empty_failed_title">No failed downloads</string>
+    <string name="downloads_empty_failed_hint">Jobs that need attention appear here.</string>
+
+    <!-- Add link dialog -->
+    <string name="downloads_add_link_title">Add download link</string>
+    <string name="downloads_url_label">URL</string>
+    <string name="downloads_url_placeholder" translatable="false">https://example.com/file.mp4</string>
+    <string name="downloads_url_error">Enter an http(s) link</string>
+    <string name="downloads_file_name_optional">File name (optional)</string>
+    <string name="downloads_download">Download</string>
+    <string name="downloads_cancel">Cancel</string>
+
+    <!-- Progress and sizes -->
+    <string name="downloads_progress_percent">%1$d%%</string>
+    <string name="downloads_size_gb">%1$.1f GB</string>
+    <string name="downloads_size_mb">%1$.1f MB</string>
+    <string name="downloads_size_kb">%1$.0f KB</string>
+    <string name="downloads_size_bytes">%1$d B</string>
+    <string name="downloads_size_of_total">%1$s / %2$s</string>
+
+    <!-- Job actions -->
+    <string name="downloads_action_open">Open file</string>
+    <string name="downloads_action_pause">Pause download</string>
+    <string name="downloads_action_download_now">Download now</string>
+    <string name="downloads_action_resume">Resume download</string>
+    <string name="downloads_action_retry">Retry download</string>
+    <string name="downloads_action_cancel">Cancel download</string>
+
+    <!-- Job states -->
+    <string name="downloads_state_queued">Queued</string>
+    <string name="downloads_state_held">Held</string>
+    <string name="downloads_state_running">Running</string>
+    <string name="downloads_state_paused">Paused</string>
+    <string name="downloads_state_retrying">Retrying</string>
+    <string name="downloads_state_finishing">Finishing</string>
+    <string name="downloads_state_completed">Completed</string>
+    <string name="downloads_state_failed">Failed</string>
+    <string name="downloads_state_needs_action">Needs action</string>
+    <string name="downloads_state_cancelled">Cancelled</string>
 </resources>

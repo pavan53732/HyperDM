@@ -9,9 +9,12 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.datasource.DataSource
 import com.hyperdm.app.downloads.DownloadDestinationStore
 import com.hyperdm.app.downloads.DownloadForegroundService
+import com.hyperdm.app.downloads.PreviewSource
 import com.hyperdm.app.downloads.VideoReadyGate
+import com.hyperdm.app.downloads.previewDataSourceFactory as corePreviewDataSourceFactory
 import com.hyperdm.app.downloads.toSheetCandidate
 import com.hyperdm.browser.geckoview.HandoffApproval
 import com.hyperdm.browser.geckoview.PendingExternalLaunch
@@ -63,6 +66,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.mozilla.geckoview.GeckoView
 import java.util.UUID
 import javax.inject.Inject
@@ -76,7 +80,7 @@ class BrowserViewModel @Inject constructor(
     private val aiPrefs: AiRankingPreferencesProvider,
     private val destinationStore: DownloadDestinationStore,
     private val tabManager: TabManager,
-    http: com.hyperdm.core.network.HttpClient,
+    private val http: com.hyperdm.core.network.HttpClient,
 ) : AndroidViewModel(application) {
 
     private val discovery = com.hyperdm.media.discovery.DiscoveryStore()
@@ -416,6 +420,31 @@ class BrowserViewModel @Inject constructor(
         clipboard.setPrimaryClip(ClipData.newPlainText("media url", quality.url))
         Toast.makeText(getApplication(), "Media link copied", Toast.LENGTH_SHORT).show()
     }
+
+    /**
+     * In-memory preview description for the selected quality [qualityId] of [videoId], or null
+     * when that quality no longer exists in the sheet.
+     *
+     * Headers stay empty because GeckoView cookies are not readable from the app. The URL is
+     * marked reusable only when it carries no query string: signed links may be single-use, so
+     * anything ambiguous is conservatively not previewable.
+     */
+    fun previewSourceFor(videoId: String, qualityId: String): PreviewSource? {
+        val quality = resolveQuality(videoId, qualityId) ?: return null
+        val parsed = quality.url.toHttpUrlOrNull()
+        return PreviewSource(
+            url = quality.url,
+            headers = emptyMap(),
+            reusable = parsed != null && parsed.query == null,
+        )
+    }
+
+    /**
+     * Media3 data source for [source], resolved through the injected shared :core HTTP client
+     * so redirects and credential scoping match probes and transfers. No cache is attached.
+     */
+    fun previewDataSourceFactory(source: PreviewSource): DataSource.Factory =
+        corePreviewDataSourceFactory(http, source)
 
     private fun resolveQuality(videoId: String, qualityId: String): QualityOption? {
         val group = _sheetState.value.videos.firstOrNull { it.id == videoId } ?: return null

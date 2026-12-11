@@ -9,4 +9,8 @@
     <color name="on_primary">#FFFFFF</color>
     <color name="on_background">#000000</color>
     <color name="on_surface">#000000</color>
+
+    <!-- Launcher icon and Android 12+ splash screen brand color. -->
+    <color name="ic_launcher_background">#5B3FD9</color>
+    <color name="splash_background">#5B3FD9</color>
 </resources>

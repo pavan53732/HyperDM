@@ -1,5 +1,9 @@
 package com.hyperdm.app.downloads
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,8 +31,10 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Inbox
@@ -51,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -370,6 +377,7 @@ private fun VideoGroupCard(
                 ) {
                     ActionRow(
                         actions = actions,
+                        mediaUrl = selected.url,
                         preview = if (offer == PreviewOffer.AVAILABLE) {
                             { onPreview(group.id, selected.id) }
                         } else {
@@ -573,6 +581,7 @@ private fun previewOffer(
 @Composable
 private fun ActionRow(
     actions: List<LinkAction>,
+    mediaUrl: String,
     preview: (() -> Unit)?,
     previewUnavailable: Boolean,
     onDownloadNow: (String) -> Unit,
@@ -625,13 +634,17 @@ private fun ActionRow(
                     Text("Reveal")
                 }
 
-                is LinkAction.CopyUrl -> TextButton(
-                    onClick = { onCopy(action.videoId, action.qualityId) },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                ) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Copy")
+                is LinkAction.CopyUrl -> {
+                    TextButton(
+                        onClick = { onCopy(action.videoId, action.qualityId) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    ) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Copy")
+                    }
+                    ShareMediaLinkButton(url = mediaUrl)
+                    OpenMediaLinkButton(url = mediaUrl)
                 }
             }
         }
@@ -643,6 +656,63 @@ private fun ActionRow(
                 modifier = Modifier.padding(vertical = 14.dp),
             )
         }
+    }
+}
+
+/**
+ * Shares the selected media URL through the system chooser. Sharing is an explicit user action:
+ * the raw URL only leaves the app after this button is pressed, and it is never logged.
+ */
+@Composable
+private fun ShareMediaLinkButton(url: String) {
+    val context = LocalContext.current
+    IconButton(
+        onClick = {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, url)
+            }
+            try {
+                context.startActivity(Intent.createChooser(send, "Share media link"))
+            } catch (e: ActivityNotFoundException) {
+                Toast.makeText(context, "No app found to share this link", Toast.LENGTH_SHORT).show()
+            }
+        },
+        modifier = Modifier.size(48.dp),
+    ) {
+        Icon(Icons.Filled.Share, contentDescription = "Share media link")
+    }
+}
+
+/**
+ * Opens the selected media URL with ACTION_VIEW. The action is hidden when the platform reports
+ * no handler, so the row never offers a button that can only fail.
+ */
+@Composable
+private fun OpenMediaLinkButton(url: String) {
+    val context = LocalContext.current
+    val viewIntent = remember(url) {
+        Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
+    }
+    val hasHandler = remember(url, context) {
+        runCatching { viewIntent.resolveActivity(context.packageManager) != null }
+            .getOrDefault(false)
+    }
+    if (!hasHandler) return
+    IconButton(
+        onClick = {
+            try {
+                context.startActivity(viewIntent)
+            } catch (e: ActivityNotFoundException) {
+                // The handler can disappear between resolution and the tap.
+                Toast.makeText(context, "No app found to open this link", Toast.LENGTH_SHORT).show()
+            }
+        },
+        modifier = Modifier.size(48.dp),
+    ) {
+        Icon(Icons.Filled.OpenInBrowser, contentDescription = "Open media link in browser")
     }
 }
 

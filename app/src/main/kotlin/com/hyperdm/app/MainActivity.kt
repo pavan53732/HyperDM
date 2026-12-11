@@ -216,6 +216,7 @@ private fun AppNav(siteControlStore: SiteControlStore) {
                     vm,
                     onOpenTabs = { openTabs() },
                     onFullscreenChange = { browserFullscreen = it },
+                    onOpenDownloads = { go(ROUTE_DOWNLOADS) },
                 )
             }
             composable(ROUTE_TABS) {
@@ -232,6 +233,14 @@ private fun AppNav(siteControlStore: SiteControlStore) {
                     onOpenDownloads = { go(ROUTE_DOWNLOADS) },
                     onOpenSiteProtection = { openDetail(ROUTE_SITE_CONTROLS) },
                     versionLabel = "HyperDM ${BuildConfig.VERSION_NAME}",
+                )
+            }
+            composable(ROUTE_ABOUT) {
+                com.hyperdm.app.settings.AboutScreen(
+                    onOpenLicenses = {},
+                    onBack = { navController.popBackStack() },
+                    versionLabel = "HyperDM ${BuildConfig.VERSION_NAME}",
+                    buildTypeLabel = if (BuildConfig.DEBUG) "Debug" else "Release",
                 )
             }
             composable(ROUTE_SITE_CONTROLS) {
@@ -350,6 +359,7 @@ private const val ROUTE_DOWNLOADS = "downloads"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_AI_RANKING = "settings/ai-ranking"
 private const val ROUTE_SITE_CONTROLS = "settings/site-controls"
+private const val ROUTE_ABOUT = "settings/about"
 private const val ROUTE_MANAGE = "manage"
 
 // Material motion timings, in milliseconds.

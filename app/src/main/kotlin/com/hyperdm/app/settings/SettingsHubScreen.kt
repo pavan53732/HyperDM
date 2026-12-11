@@ -2,6 +2,7 @@ package com.hyperdm.app.settings
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,9 +13,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Card
@@ -22,16 +25,24 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 /** Stable row ids; navigation wiring keys off these instead of display titles. */
@@ -111,6 +122,19 @@ fun groupItems(items: List<SettingsItem>): Map<String, List<SettingsItem>> {
 }
 
 /**
+ * Case-insensitive title/subtitle search. A blank (or whitespace-only) query returns
+ * [items] unchanged, so the unfiltered hub shows every row. Pure and unit-testable.
+ */
+fun filterSettingsItems(items: List<SettingsItem>, query: String): List<SettingsItem> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return items
+    return items.filter { item ->
+        item.title.contains(needle, ignoreCase = true) ||
+            item.subtitle.contains(needle, ignoreCase = true)
+    }
+}
+
+/**
  * Settings hub reached from the bottom navigation. Rows are grouped into cards;
  * only rows with a destination are clickable and show a chevron.
  */
@@ -120,16 +144,21 @@ fun SettingsHubScreen(
     onOpenAiRanking: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSiteProtection: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
     versionLabel: String = "HyperDM",
 ) {
-    val actions = remember(onOpenAiRanking, onOpenDownloads, onOpenSiteProtection) {
+    val actions = remember(onOpenAiRanking, onOpenDownloads, onOpenSiteProtection, onOpenAbout) {
         mapOf(
             SettingsItemIds.AI_RANKING to onOpenAiRanking,
             SettingsItemIds.SITE_PROTECTION to onOpenSiteProtection,
+            SettingsItemIds.VERSION to onOpenAbout,
             SettingsItemIds.SAVE_LOCATION to onOpenDownloads,
         )
     }
-    val groups = remember(versionLabel) { groupItems(settingsItems(versionLabel)) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val allItems = remember(versionLabel) { settingsItems(versionLabel) }
+    val groups = remember(allItems, query) { groupItems(filterSettingsItems(allItems, query)) }
+    val isSearching = query.isNotBlank()
 
     Scaffold(
         topBar = {
@@ -139,33 +168,73 @@ fun SettingsHubScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(padding),
         ) {
-            groups.forEach { (group, items) ->
-                Text(
-                    text = group,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
-                )
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    ),
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .semantics { contentDescription = "Search settings" },
+                singleLine = true,
+                placeholder = { Text("Search settings") },
+                leadingIcon = {
+                    Icon(Icons.Filled.Search, contentDescription = null)
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+            )
+            if (groups.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 32.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Column {
-                        items.forEachIndexed { index, item ->
-                            if (index > 0) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 56.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                )
+                    Text(
+                        text = "No settings match",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    groups.forEach { (group, items) ->
+                        Text(
+                            text = if (isSearching) "$group (${items.size})" else group,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 4.dp),
+                        )
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            ),
+                        ) {
+                            Column {
+                                items.forEachIndexed { index, item ->
+                                    if (index > 0) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(start = 56.dp),
+                                            color = MaterialTheme.colorScheme.outlineVariant,
+                                        )
+                                    }
+                                    SettingsRow(item = item, onClick = actions[item.id])
+                                }
                             }
-                            SettingsRow(item = item, onClick = actions[item.id])
                         }
                     }
                 }

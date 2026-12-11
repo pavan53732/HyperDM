@@ -1,5 +1,6 @@
 package com.hyperdm.app.tabs
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -67,6 +68,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hyperdm.app.ui.ListItemFadeInSpec
+import com.hyperdm.app.ui.ListItemFadeOutSpec
+import com.hyperdm.app.ui.ListItemPlacementSpec
+import com.hyperdm.app.ui.SummaryResizeSpec
 import com.hyperdm.browser.tabs.TabEntry
 import com.hyperdm.browser.tabs.TabLoadState
 
@@ -243,6 +248,13 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                         contentType = { "tab" },
                     ) { tab ->
                         TabRow(
+                            // Keyed rows animate appearance/removal/moves inside the LazyColumn's
+                            // own item animator; only composed (visible) rows hold animation state.
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = ListItemFadeInSpec,
+                                placementSpec = ListItemPlacementSpec,
+                                fadeOutSpec = ListItemFadeOutSpec,
+                            ),
                             tab = tab,
                             isSelected = tab.tabId == selectedTabId,
                             selectionMode = selectionMode,
@@ -312,7 +324,11 @@ private fun TabsSummary(tabs: List<TabEntry>) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.small,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        // Hugging the text lets count changes (9 -> 10 tabs) animate the pill's width; the
+        // spring is critically damped so the text never jumps past its bounds.
+        modifier = Modifier
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .animateContentSize(animationSpec = SummaryResizeSpec),
     ) {
         Text(
             text = summary,
@@ -426,6 +442,7 @@ private fun NewTabDialog(
 
 @Composable
 private fun TabRow(
+    modifier: Modifier = Modifier,
     tab: TabEntry,
     isSelected: Boolean,
     selectionMode: Boolean,
@@ -477,7 +494,7 @@ private fun TabRow(
         shape = MaterialTheme.shapes.medium,
         tonalElevation = if (checked || isSelected) 0.dp else 1.dp,
         border = border,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = rowModifier.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),

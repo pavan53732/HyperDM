@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ClearAll
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -65,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -103,7 +106,6 @@ private enum class ManageSection(val label: String) {
 fun ManageScreen(viewModel: ManageViewModel) {
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
-    val query by viewModel.query.collectAsStateWithLifecycle()
     val privateActive by viewModel.privateActive.collectAsStateWithLifecycle()
     val consentGranted by viewModel.consentGranted.collectAsStateWithLifecycle()
     val importResult by viewModel.importResult.collectAsStateWithLifecycle()
@@ -113,6 +115,14 @@ fun ManageScreen(viewModel: ManageViewModel) {
     val siteControls by viewModel.siteControls.collectAsStateWithLifecycle()
 
     var section by rememberSaveable { mutableStateOf(ManageSection.Bookmarks) }
+    // The search text survives rotation and process death. It is handed to the view model, which
+    // applies it in the bookmark and history stores, so the bookmark, history, and batch lists all
+    // share one case-insensitive filter over title and host.
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(searchQuery) { viewModel.onQueryChange(searchQuery) }
+    val searchable = section == ManageSection.Bookmarks ||
+        section == ManageSection.History ||
+        section == ManageSection.Batch
 
     val counts = mapOf(
         ManageSection.Bookmarks to bookmarks.size,
@@ -131,14 +141,25 @@ fun ManageScreen(viewModel: ManageViewModel) {
             modifier = Modifier.semantics { heading() },
         )
         SectionSelector(selected = section, counts = counts, onSelect = { section = it })
+        if (searchable) {
+            ManageSearchField(query = searchQuery, onQueryChange = { searchQuery = it })
+        }
         Box(Modifier.fillMaxWidth().weight(1f)) {
             when (section) {
-                ManageSection.Bookmarks -> BookmarksSection(viewModel, bookmarks, query)
-                ManageSection.History -> HistorySection(viewModel, history, query)
+                ManageSection.Bookmarks -> BookmarksSection(viewModel, bookmarks, searchQuery)
+                ManageSection.History -> HistorySection(viewModel, history, searchQuery)
                 ManageSection.Private -> PrivateSection(viewModel, privateActive, consentGranted)
                 ManageSection.Import -> ImportSection(viewModel, importResult)
                 ManageSection.Batch ->
-                    BatchSection(viewModel, bookmarks, history, selectedCount, selectedIds, batchConfirmed)
+                    BatchSection(
+                        viewModel,
+                        bookmarks,
+                        history,
+                        searchQuery,
+                        selectedCount,
+                        selectedIds,
+                        batchConfirmed,
+                    )
                 ManageSection.Sites -> SitesSection(viewModel, siteControls)
             }
         }
@@ -172,6 +193,34 @@ private fun SectionSelector(
             )
         }
     }
+}
+
+/**
+ * Search field shared by the bookmark, history, and batch lists.
+ *
+ * The content description is the field's accessible name. The trailing clear button only exists
+ * while there is text and is a full 48 dp touch target. Everything is full-width, so it fits a
+ * 360 dp screen.
+ */
+@Composable
+private fun ManageSearchField(query: String, onQueryChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = "Search bookmarks and history" },
+        singleLine = true,
+        placeholder = { Text("Search bookmarks and history") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Filled.Clear, contentDescription = "Clear search")
+                }
+            }
+        },
+    )
 }
 
 /** Card group with a heading and optional supporting text. */
@@ -363,21 +412,13 @@ private fun BookmarksSection(viewModel: ManageViewModel, bookmarks: List<Bookmar
                 title = "Bookmarks",
                 subtitle = "Pages you saved from the browser.",
                 modifier = Modifier.padding(bottom = 12.dp),
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = viewModel::onQueryChange,
-                    label = { Text("Filter bookmarks") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            )
         }
         if (bookmarks.isEmpty()) {
             item {
                 EmptyState(
                     icon = Icons.Filled.Bookmark,
-                    title = if (query.isBlank()) "No bookmarks yet" else "No matching bookmarks",
+                    title = if (query.isBlank()) "No bookmarks yet" else "No matches",
                     body = if (query.isBlank()) {
                         "Save a page from the browser and it will appear here."
                     } else {
@@ -417,13 +458,6 @@ private fun HistorySection(viewModel: ManageViewModel, history: List<HistoryEntr
                 subtitle = "Recent pages from ordinary tabs. Private tabs are never recorded.",
                 modifier = Modifier.padding(bottom = 12.dp),
             ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = viewModel::onQueryChange,
-                    label = { Text("Filter history") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -450,7 +484,7 @@ private fun HistorySection(viewModel: ManageViewModel, history: List<HistoryEntr
             item {
                 EmptyState(
                     icon = Icons.Filled.History,
-                    title = if (query.isBlank()) "No history yet" else "No matching history",
+                    title = if (query.isBlank()) "No history yet" else "No matches",
                     body = if (query.isBlank()) {
                         "Pages you visit in ordinary tabs are listed here."
                     } else {
@@ -760,6 +794,7 @@ private fun BatchSection(
     viewModel: ManageViewModel,
     bookmarks: List<Bookmark>,
     history: List<HistoryEntry>,
+    query: String,
     selectedCount: Int,
     selectedIds: Set<String>,
     confirmed: ConfirmedBatch?,
@@ -832,8 +867,12 @@ private fun BatchSection(
             item {
                 EmptyState(
                     icon = Icons.Filled.Checklist,
-                    title = "No links to select yet",
-                    body = "Bookmark or visit a page first.",
+                    title = if (query.isBlank()) "No links to select yet" else "No matches",
+                    body = if (query.isBlank()) {
+                        "Bookmark or visit a page first."
+                    } else {
+                        "Nothing matches \"$query\"."
+                    },
                 )
             }
         } else {

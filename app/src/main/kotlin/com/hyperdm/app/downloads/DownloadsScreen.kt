@@ -62,22 +62,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hyperdm.app.R
 import com.hyperdm.downloads.DownloadJob
 import com.hyperdm.downloads.DownloadState
 import kotlinx.coroutines.launch
 
 /** Local filter over the job list; counts are derived from the live jobs. */
-private enum class DownloadFilter(val label: String) {
-    ALL("All"),
-    ACTIVE("Active"),
-    DONE("Done"),
-    FAILED("Failed"),
+private enum class DownloadFilter(val labelRes: Int) {
+    ALL(R.string.downloads_filter_all),
+    ACTIVE(R.string.downloads_filter_active),
+    DONE(R.string.downloads_filter_done),
+    FAILED(R.string.downloads_filter_failed),
 }
 
 private val DownloadState.isActive: Boolean
@@ -117,7 +120,11 @@ fun DownloadsScreen(viewModel: DownloadsViewModel) {
             if (persisted) {
                 viewModel.setDestination(uri.toString())
             } else {
-                Toast.makeText(context, "Could not keep access to that folder", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.downloads_folder_access_failed),
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
         }
     }
@@ -125,24 +132,27 @@ fun DownloadsScreen(viewModel: DownloadsViewModel) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Downloads") },
+                title = { Text(stringResource(R.string.downloads_title)) },
                 actions = {
                     if (destination != null) {
-                        TextButton(onClick = { viewModel.setDestination(null) }) { Text("Default folder") }
+                        TextButton(onClick = { viewModel.setDestination(null) }) {
+                            Text(stringResource(R.string.downloads_default_folder))
+                        }
                     }
                 },
             )
         },
         floatingActionButton = {
             FloatingActionButton(onClick = { showAddLink = true }) {
-                Icon(Icons.Filled.Add, contentDescription = "Add link")
+                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.downloads_add_link))
             }
         },
     ) { padding ->
         val visible = remember(jobs, activeFilter) { jobs.filter { it.matches(activeFilter) } }
         Column(Modifier.fillMaxSize().padding(padding)) {
             DestinationBar(
-                label = destination?.let(::folderLabel) ?: "Downloads/HyperDM",
+                label = destination?.let(::folderLabel)
+                    ?: stringResource(R.string.downloads_default_destination_path),
                 onChange = { pickFolder.launch(null) },
             )
             FilterRow(
@@ -195,7 +205,11 @@ fun DownloadsScreen(viewModel: DownloadsViewModel) {
                 if (added) {
                     showAddLink = false
                 } else {
-                    Toast.makeText(context, "Could not add that download", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.downloads_add_failed),
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 }
                 added
             },
@@ -218,14 +232,14 @@ private fun AddLinkDialog(
 
     AlertDialog(
         onDismissRequest = { if (!submitting) onDismiss() },
-        title = { Text("Add download link") },
+        title = { Text(stringResource(R.string.downloads_add_link_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
-                    label = { Text("URL") },
-                    placeholder = { Text("https://example.com/file.mp4") },
+                    label = { Text(stringResource(R.string.downloads_url_label)) },
+                    placeholder = { Text(stringResource(R.string.downloads_url_placeholder)) },
                     singleLine = true,
                     isError = showUrlError,
                     keyboardOptions = KeyboardOptions(
@@ -236,7 +250,7 @@ private fun AddLinkDialog(
                 )
                 if (showUrlError) {
                     Text(
-                        "Enter an http(s) link",
+                        stringResource(R.string.downloads_url_error),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -244,7 +258,7 @@ private fun AddLinkDialog(
                 OutlinedTextField(
                     value = fileName,
                     onValueChange = { fileName = it },
-                    label = { Text("File name (optional)") },
+                    label = { Text(stringResource(R.string.downloads_file_name_optional)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     modifier = Modifier.fillMaxWidth(),
@@ -263,10 +277,12 @@ private fun AddLinkDialog(
                         }
                     }
                 },
-            ) { Text("Download") }
+            ) { Text(stringResource(R.string.downloads_download)) }
         },
         dismissButton = {
-            TextButton(enabled = !submitting, onClick = onDismiss) { Text("Cancel") }
+            TextButton(enabled = !submitting, onClick = onDismiss) {
+                Text(stringResource(R.string.downloads_cancel))
+            }
         },
     )
 }
@@ -279,13 +295,13 @@ private fun DestinationBar(label: String, onChange: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Save to: $label",
+                text = stringResource(R.string.downloads_save_to, label),
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onChange) { Text("Change") }
+            TextButton(onClick = onChange) { Text(stringResource(R.string.downloads_change)) }
         }
     }
 }
@@ -309,7 +325,15 @@ private fun FilterRow(
             FilterChip(
                 selected = filter == selected,
                 onClick = { onSelect(filter) },
-                label = { Text("${filter.label} (${counts[filter] ?: 0})") },
+                label = {
+                    Text(
+                        stringResource(
+                            R.string.downloads_filter_chip,
+                            stringResource(filter.labelRes),
+                            counts[filter] ?: 0,
+                        )
+                    )
+                },
             )
         }
     }
@@ -320,9 +344,9 @@ private fun FilterRow(
 private fun SummaryStrip(jobs: List<DownloadJob>) {
     val active = jobs.count { it.state.isActive }
     val downloaded = jobs.sumOf { it.downloadedBytes }
-    val jobsLabel = if (jobs.size == 1) "1 job" else "${jobs.size} jobs"
+    val jobsLabel = pluralStringResource(R.plurals.downloads_job_count, jobs.size, jobs.size)
     Text(
-        text = "$jobsLabel · $active active · ${bytes(downloaded)} downloaded",
+        text = stringResource(R.string.downloads_summary, jobsLabel, active, bytes(downloaded)),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -331,26 +355,26 @@ private fun SummaryStrip(jobs: List<DownloadJob>) {
 
 @Composable
 private fun EmptyState(filter: DownloadFilter, onAddLink: () -> Unit) {
-    val (icon, title, hint) = when (filter) {
+    val (icon, titleRes, hintRes) = when (filter) {
         DownloadFilter.ALL -> Triple(
             Icons.Filled.Download,
-            "No downloads yet",
-            "Links you download from the browser appear here.",
+            R.string.downloads_empty_all_title,
+            R.string.downloads_empty_all_hint,
         )
         DownloadFilter.ACTIVE -> Triple(
             Icons.Filled.Schedule,
-            "Nothing in progress",
-            "Queued and running downloads show up here.",
+            R.string.downloads_empty_active_title,
+            R.string.downloads_empty_active_hint,
         )
         DownloadFilter.DONE -> Triple(
             Icons.Filled.Check,
-            "Nothing completed",
-            "Finished downloads land here, ready to open.",
+            R.string.downloads_empty_done_title,
+            R.string.downloads_empty_done_hint,
         )
         DownloadFilter.FAILED -> Triple(
             Icons.Filled.ErrorOutline,
-            "No failed downloads",
-            "Jobs that need attention appear here.",
+            R.string.downloads_empty_failed_title,
+            R.string.downloads_empty_failed_hint,
         )
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -365,9 +389,9 @@ private fun EmptyState(filter: DownloadFilter, onAddLink: () -> Unit) {
                 modifier = Modifier.size(48.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(titleRes), style = MaterialTheme.typography.titleMedium)
             Text(
-                hint,
+                stringResource(hintRes),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -375,7 +399,7 @@ private fun EmptyState(filter: DownloadFilter, onAddLink: () -> Unit) {
             FilledTonalButton(onClick = onAddLink) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Add link")
+                Text(stringResource(R.string.downloads_add_link))
             }
         }
     }
@@ -424,7 +448,7 @@ private fun buildRows(jobs: List<DownloadJob>, grouped: Boolean): List<DownloadR
 @Composable
 private fun SectionHeader(state: DownloadState, count: Int) {
     Text(
-        text = "${state.label()} · $count",
+        text = stringResource(R.string.downloads_section_header, stringResource(state.labelRes()), count),
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 2.dp),
@@ -467,19 +491,43 @@ private fun JobCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     when (job.state) {
                         DownloadState.COMPLETED ->
-                            JobAction(Icons.Filled.OpenInNew, "Open file", onOpen)
+                            JobAction(
+                                Icons.Filled.OpenInNew,
+                                stringResource(R.string.downloads_action_open),
+                                onOpen,
+                            )
                         DownloadState.QUEUED, DownloadState.RUNNING, DownloadState.RETRY_PENDING ->
-                            JobAction(Icons.Filled.Pause, "Pause download", onPause)
+                            JobAction(
+                                Icons.Filled.Pause,
+                                stringResource(R.string.downloads_action_pause),
+                                onPause,
+                            )
                         DownloadState.HELD ->
-                            JobAction(Icons.Filled.PlayArrow, "Download now", onDownloadNow)
+                            JobAction(
+                                Icons.Filled.PlayArrow,
+                                stringResource(R.string.downloads_action_download_now),
+                                onDownloadNow,
+                            )
                         DownloadState.PAUSED ->
-                            JobAction(Icons.Filled.PlayArrow, "Resume download", onRetry)
+                            JobAction(
+                                Icons.Filled.PlayArrow,
+                                stringResource(R.string.downloads_action_resume),
+                                onRetry,
+                            )
                         DownloadState.FAILED, DownloadState.ACTION_REQUIRED ->
-                            JobAction(Icons.Filled.Refresh, "Retry download", onRetry)
+                            JobAction(
+                                Icons.Filled.Refresh,
+                                stringResource(R.string.downloads_action_retry),
+                                onRetry,
+                            )
                         DownloadState.FINALIZING, DownloadState.CANCELLED -> Unit
                     }
                     if (job.state != DownloadState.COMPLETED && job.state != DownloadState.FINALIZING) {
-                        JobAction(Icons.Filled.Close, "Cancel download", onCancel)
+                        JobAction(
+                            Icons.Filled.Close,
+                            stringResource(R.string.downloads_action_cancel),
+                            onCancel,
+                        )
                     }
                 }
             }
@@ -553,7 +601,7 @@ private fun JobProgress(job: DownloadJob) {
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "${(fraction * 100).toInt()}%",
+                text = stringResource(R.string.downloads_progress_percent, (fraction * 100).toInt()),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -576,36 +624,43 @@ private fun DownloadJob.showsProgress(): Boolean = when (state) {
     else -> totalBytes > 0 && downloadedBytes > 0
 }
 
+@Composable
 private fun metaLine(job: DownloadJob): String =
-    listOf(job.state.label(), job.hostLabel, sizeLabel(job))
+    listOf(stringResource(job.state.labelRes()), job.hostLabel, sizeLabel(job))
         .filter { it.isNotBlank() }
         .joinToString(" · ")
 
+@Composable
 private fun sizeLabel(job: DownloadJob): String = when {
     job.state == DownloadState.COMPLETED && job.totalBytes > 0 -> bytes(job.totalBytes)
-    job.totalBytes > 0 -> "${bytes(job.downloadedBytes)} / ${bytes(job.totalBytes)}"
+    job.totalBytes > 0 -> stringResource(
+        R.string.downloads_size_of_total,
+        bytes(job.downloadedBytes),
+        bytes(job.totalBytes),
+    )
     job.downloadedBytes > 0 -> bytes(job.downloadedBytes)
     else -> ""
 }
 
+@Composable
 private fun bytes(value: Long): String = when {
-    value >= 1_000_000_000 -> "%.1f GB".format(value / 1_000_000_000.0)
-    value >= 1_000_000 -> "%.1f MB".format(value / 1_000_000.0)
-    value >= 1_000 -> "%.0f KB".format(value / 1_000.0)
-    else -> "$value B"
+    value >= 1_000_000_000 -> stringResource(R.string.downloads_size_gb, value / 1_000_000_000.0)
+    value >= 1_000_000 -> stringResource(R.string.downloads_size_mb, value / 1_000_000.0)
+    value >= 1_000 -> stringResource(R.string.downloads_size_kb, value / 1_000.0)
+    else -> stringResource(R.string.downloads_size_bytes, value)
 }
 
-private fun DownloadState.label(): String = when (this) {
-    DownloadState.QUEUED -> "Queued"
-    DownloadState.HELD -> "Held"
-    DownloadState.RUNNING -> "Running"
-    DownloadState.PAUSED -> "Paused"
-    DownloadState.RETRY_PENDING -> "Retrying"
-    DownloadState.FINALIZING -> "Finishing"
-    DownloadState.COMPLETED -> "Completed"
-    DownloadState.FAILED -> "Failed"
-    DownloadState.ACTION_REQUIRED -> "Needs action"
-    DownloadState.CANCELLED -> "Cancelled"
+private fun DownloadState.labelRes(): Int = when (this) {
+    DownloadState.QUEUED -> R.string.downloads_state_queued
+    DownloadState.HELD -> R.string.downloads_state_held
+    DownloadState.RUNNING -> R.string.downloads_state_running
+    DownloadState.PAUSED -> R.string.downloads_state_paused
+    DownloadState.RETRY_PENDING -> R.string.downloads_state_retrying
+    DownloadState.FINALIZING -> R.string.downloads_state_finishing
+    DownloadState.COMPLETED -> R.string.downloads_state_completed
+    DownloadState.FAILED -> R.string.downloads_state_failed
+    DownloadState.ACTION_REQUIRED -> R.string.downloads_state_needs_action
+    DownloadState.CANCELLED -> R.string.downloads_state_cancelled
 }
 
 private fun DownloadState.icon(): ImageVector = when (this) {
