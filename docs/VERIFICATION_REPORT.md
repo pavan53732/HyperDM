@@ -251,5 +251,5 @@ Verification after integration: **929 unit tests, 0 failures**; debug and R8 rel
 - **Release signing:** the release is R8-minified and shrunk but **unsigned**; signing material is not in the repository.
 - **No androidTest sources:** on-device checks were driven through adb/UI Automator, not instrumentation tests.
 - **Renderer crash recovery:** JVM-tested only; on-device induction (about:crashcontent, killing content processes) did not surface `onCrash`, so live recovery stays unverified.
-- **Physical-device coverage:** not run; emulator evidence is scoped only.
+- **Physical-device coverage:** run on a Motorola Edge 70 Pro (API 37, arm64-v8a, 4 KB pages, 11.7 GB RAM) on 2026-12-11: instrumentation smoke test PASS; 1000-tab burst 1000/1000 markers, maxLive 6, over-cap 0, peak PSS 420 MB, 9.9 s; mixed 100 with switch/close/pressure/retry 91 marked ready + 4 failed + 5 closed (all accounted), maxLive 5, over-cap 0, selection 6 ms, load start 543 ms. 16 KB pages are still not testable on this phone (4 KB).
 - Only API 37 was exercised on device; API 26 behavior is untested at runtime.

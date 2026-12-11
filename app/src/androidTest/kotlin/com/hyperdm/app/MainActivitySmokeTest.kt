@@ -3,6 +3,7 @@ package com.hyperdm.app
 import android.Manifest
 import android.os.Build
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
@@ -92,8 +93,13 @@ class MainActivitySmokeTest {
      */
     private fun hasTextWithoutClickAction(text: String): SemanticsMatcher =
         SemanticsMatcher("text \"$text\" without a click action") { node ->
-            node.config.getOrNull(SemanticsProperties.Text)?.any { it.text == text } == true &&
-                node.config.getOrNull(SemanticsActions.OnClick) == null
+            val entries = node.config.toList()
+            val hasText = entries
+                .filter { it.key == SemanticsProperties.Text }
+                .flatMap { it.value as List<AnnotatedString> }
+                .any { it.text == text }
+            val hasClick = entries.any { it.key == SemanticsActions.OnClick }
+            hasText && !hasClick
         }
 
     private companion object {
