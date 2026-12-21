@@ -93,11 +93,11 @@ set CLASSPATH=%APP_HOME%\gradle\wrapper\gradle-wrapper.jar;%APP_HOME%\gradle\wra
 if "%ERRORLEVEL%"=="0" goto mainEnd
 
 :fail
-rem Set variable GRADLE_EXIT_CONSOLE if you need the _script_ return code instead of
-rem the _cmd.exe /c_ return code.
+rem Propagate Gradle's failure to the caller. Scripts that end with "goto :eof" lose
+rem ERRORLEVEL, so cmd /c and PowerShell both see success for a failed build.
 set EXIT_CODE=%ERRORLEVEL%
 if "%EXIT_CODE%"=="" set EXIT_CODE=1
-goto :eof
+if "%OS%"=="Windows_NT" endlocal & exit /b %EXIT_CODE%
 
 :mainEnd
 if "%OS%"=="Windows_NT" endlocal
