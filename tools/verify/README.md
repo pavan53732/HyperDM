@@ -55,9 +55,9 @@ table shows the full picture.
 
 | Check | Proves |
 |---|---|
-| `JAVA_HOME is JDK 21` | Gradle 8.11.1 runs on the supported JDK, not the JRE on `PATH`. |
+| `JAVA_HOME is JDK 21` | Gradle 9.9.4 runs on the supported JDK, not the JRE on `PATH`. |
 | `ANDROID_HOME exists` | The SDK (build-tools, platform-tools) is locatable. |
-| `gradlew.bat --version` | The wrapper resolves the pinned Gradle 8.11.1 distribution. |
+| `gradlew.bat --version` | The wrapper resolves the pinned Gradle 9.9.4 distribution. |
 | `unit tests (testDebugUnitTest)` | Every JVM test suite in all modules compiles and passes. |
 | `assembleDebug + assembleRelease` | Both APK variants build (release is unsigned by design; no signing config exists in the repo). |
 | `unit test counts` | Aggregates `*/build/test-results/testDebugUnitTest/*.xml` per module plus a `TOTAL`; fails if `failures + errors > 0`. Cross-checks the Gradle exit status with the actual test XML. |
@@ -87,3 +87,107 @@ Full Gradle, install, and stress output is teed to `build/verify/`:
   separately (see the verification report) before claiming 16 KB support.
 - The release APK is unsigned; `apksigner` is intentionally run on the debug APK
   only.
+
+## Android gate runner: `run_android_gates.ps1`
+
+`run_android_gates.ps1` is the Windows PowerShell companion to
+`run_all_checks.sh`: it runs the Android gates for one device in strict
+sequence and ends with a PASS/FAIL/SKIP summary table.
+
+### Requirements
+
+- Windows PowerShell 5.1 or later.
+- JDK 21 exported as `JAVA_HOME`. The script prepends `JAVA_HOME\bin` to `PATH`
+  and refuses to run when `JAVA_HOME` is unset or invalid.
+- Android SDK with platform-tools (`adb`), found through `ANDROID_HOME` or the
+  platform default under `%LOCALAPPDATA%\Android\Sdk`.
+- A device whose serial is in the local allowlist. Set
+  `HYPERDM_ALLOWED_SERIALS` (comma-separated) and optionally
+  `HYPERDM_DEVICE_SERIAL`, or pass `-AllowedSerials`. Emulator serials are the
+  default; a physical phone must be configured locally and must never be
+  committed to this repo. Any other serial is refused before anything runs.
+- Gradle dependencies already cached (see offline below).
+
+### Offline requirement
+
+Every Gradle invocation is
+`.\gradlew.bat <tasks> --offline --console=plain`. The runner never downloads
+dependencies, so the Gradle cache must be warm (do one online build first) and
+the Gradle 9.9.4 wrapper distribution must already be installed.
+
+### Concurrency constraint
+
+Commands run strictly sequentially: one Gradle or adb operation at a time,
+each one awaited before the next starts; the script starts no parallel jobs.
+This respects the machine-wide cap of 6 concurrent Gradle/ADB operations
+shared with other teams. Do not launch several gate runs at the same time.
+
+### Usage
+
+```powershell
+# Local, uncommitted setup - one time per machine:
+$env:JAVA_HOME = '<path to JDK 21>'
+$env:HYPERDM_ALLOWED_SERIALS = '<your phone serial>,emulator-5554'
+$env:HYPERDM_DEVICE_SERIAL = '<your phone serial>'
+
+# Full gate on the configured device
+.\tools\verify\run_android_gates.ps1
+
+# Emulator, skip connected tests
+.\tools\verify\run_android_gates.ps1 -DeviceSerial emulator-5554 -SkipConnected
+
+# Compare the working tree with a saved baseline and fail on drift
+git status --porcelain > baseline.txt
+.\tools\verify\run_android_gates.ps1 -BaselinePath baseline.txt -StrictTree
+
+# Capture captures/hyperdm/80_my-shot.png (numbering starts at 80)
+.\tools\verify\run_android_gates.ps1 -SkipConnected -CaptureScreenshot my-shot
+```
+
+### Parameters
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `-DeviceSerial` | `$env:HYPERDM_DEVICE_SERIAL`, else `emulator-5554` | Target serial; must be in the allowlist. |
+| `-AllowedSerials` | `$env:HYPERDM_ALLOWED_SERIALS`, else `emulator-5554` | Comma-separated serials this script may touch. |
+| `-SkipConnected` | off | Skip `:app:connectedAndroidTest`. |
+| `-BaselinePath` | none | File of previous `git status --porcelain` lines to compare against. |
+| `-CaptureScreenshot` | none | Save an adb screenshot as `captures/hyperdm/<n>_<name>.png`; `<n>` starts at 80 and follows the highest existing number. |
+| `-StrictPlaceholders` | off | Turn placeholder hits in added lines into a failure. |
+| `-StrictTree` | off | Turn working-tree drift from `-BaselinePath` into a failure. Requires `-BaselinePath`. |
+
+### Steps
+
+| # | Step | Notes |
+|---|---|---|
+| 1 | `:app:compileDebugKotlin` | |
+| 2 | `:browser:testDebugUnitTest :app:testDebugUnitTest` | One Gradle invocation. |
+| 3 | `:app:assembleDebug` | |
+| 4 | `:app:connectedAndroidTest` | Runs with `ANDROID_SERIAL` and `-Pandroid.injected.device.serial=<serial>`. Skipped with `-SkipConnected`, or when `docs/1DM_FEATURE_PARITY.md` or `docs/1DM_DEPTH_PARITY.md` is missing or has no `COMPLETE` marker (the gate-E precondition). |
+| 5 | screenshot capture | Only with `-CaptureScreenshot`; verifies the PNG signature. |
+| 6 | placeholder audit | Scans added `git diff -U0` lines for `unsplash`, `picsum`, `placeholder`, `placehold`, `lorem`, `TODO`, `coming soon`. Reported by default, fails only with `-StrictPlaceholders`. Untracked files are not in the diff. |
+| 7 | working tree | `git status --porcelain`, compared with `-BaselinePath` when given; added/removed lines are printed. Fails only with `-StrictTree`. |
+
+A failed Gradle or adb command stops the run immediately. Steps 6 and 7 are
+audits: they record their result instead of stopping the run.
+
+### Logs
+
+Every command is teed to `tools/verify/logs/<yyyyMMdd-HHmmss>/<n>-<task>.log`
+(Gradle logs, device state, screenshot metadata, placeholder hits, git
+status). The directory is git-ignored via `/tools/verify/logs/`, so its logs
+never enter the repository and a strict-tree comparison against a pre-run
+baseline will not list it as an added entry.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Every step passed or was skipped (`RESULT: PASS`). |
+| `1` | At least one step failed (`RESULT: FAIL (n check(s) failed)`). |
+| `2` | Usage/environment error: refused device serial, missing `gradlew.bat`, missing baseline file, `-StrictTree` without `-BaselinePath`, or no usable JDK 21. Nothing was run. |
+
+### Safety
+
+The script only reads git state (`git diff`, `git status`); it never runs
+`git add`, `commit`, `push`, `reset`, `checkout`, `clean` or `stash`.

@@ -14,10 +14,12 @@ HyperDM should make that first tap dependable. Keep the page in focus and its pl
 
 | Decision | Proposed baseline |
 |---|---|
-| Android SDK | `minSdk 26` and `compileSdk 36` / `targetSdk 36`. Confirm the minimum against the selected GeckoView and library builds. |
+| Android SDK | `minSdk 26` and `compileSdk 37.2` (AGP `compileSdkMinor = 2`) / `targetSdk 36`. Confirm the minimum against the selected GeckoView and library builds. |
 | ABI | Ship an `arm64-v8a` APK first. Consider additional per-ABI builds after device coverage and native library size are known. |
 | Distribution | Start with signed APKs on GitHub Releases. Evaluate Obtainium compatibility with the release assets. Treat F-Droid and Google Play as separate distribution reviews. Recheck [Play target SDK requirements](https://developer.android.com/google/play/requirements/target-sdk) before submission. |
 | License | GPL-3.0-only proposed, subject to maintainer approval and component compatibility review before publishing a license or bundling engines, filter lists, or optional integrations. |
+
+Implementation status: the seven-module Android app exists (see [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)), with the dependency direction recorded in [ARCHITECTURE.md](ARCHITECTURE.md#module-graph-and-dependency-direction). Verified build and device results live in [VERIFICATION_REPORT.md](VERIFICATION_REPORT.md); the API 37 emulator direct-MP4 flow is the current regression gate. 16 KB runtime coverage is NOT VERIFIED, and the new instrumentation gates are PENDING.
 
 ## The download flow
 
@@ -96,16 +98,16 @@ An optional model can improve classification and ranking once the default flow p
 | Media output | Combine compatible audio and video tracks, save selected subtitles when available, and expose the output only after finalization succeeds. |
 | Transfer options | Support destination and filename selection, Wi-Fi-only transfers, and multi-connection direct downloads when the source supports ranged requests. |
 
-## Proposed Android architecture
+## Android architecture
 
-| Component | Starting point |
+| Component | Current baseline |
 |---|---|
-| Interface | Kotlin, Jetpack Compose, and Material 3. Browser, native download sheet, downloads, and settings are the primary screens. |
-| Browser | Evaluate GeckoView against the acceptance tests below, especially popup handling, current-tab redirects, and embedded playback. |
-| Media catalog | Combine browser observations with HLS and DASH parsing. The native download sheet reads normalized candidates and creates a download job only after selection. |
-| Transfers | Give direct files and segmented media dedicated transfer paths behind one queue. Evaluate aria2 as an optional direct-transfer backend after the built-in flow works. |
-| Media processing | Evaluate FFmpeg for remuxing and merging. Evaluate yt-dlp as an optional extractor for supported sources after browser capture works. |
-| Persistence | Use Room for download jobs and ordinary browser state, DataStore for preferences, and app-controlled temporary storage for unfinished files. |
+| Interface | Kotlin 2.4.21, Jetpack Compose (Compose BOM 2025.06.00), and Material 3. Browser, native download sheet, downloads, and settings are the primary screens. |
+| Browser | GeckoView 161.0.20261118180411 is the browser engine, pinned in `gradle/libs.versions.toml`. The acceptance tests below, especially popup handling, current-tab redirects, and embedded playback, remain the evidence required for its integration. |
+| Media catalog | Combine browser observations with HLS and DASH parsing in `:media`. The native download sheet reads normalized candidates and creates a download job only after selection. |
+| Transfers | Direct files and segmented transfers share one queue in `:downloads`. Evaluate aria2 as an optional direct-transfer backend after the built-in flow works. |
+| Media processing | Evaluate FFmpeg for remuxing and merging; it is not bundled. Evaluate yt-dlp as an optional extractor for supported sources after browser capture works. |
+| Persistence | Room for download jobs, bookmarks, history, and site controls, DataStore for preferences, and app-controlled temporary storage for unfinished files, implemented as adapters in `:storage`. |
 
 Confirm each optional engine's Android packaging, maintenance, and license requirements before bundling it. Validate the [background execution and storage design](ARCHITECTURE.md#android-background-execution) on the supported Android versions before release.
 

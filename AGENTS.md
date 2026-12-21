@@ -17,11 +17,11 @@ Verified on 2026-12-02. Check the current machine when an environment differs.
 | Android Studio | 2026.2.2 installation, product build `AI-262.10968.63.2622.17032966` |
 | Android Studio runtime | Bundled JetBrains Runtime 25.0.4.1 |
 | Separate Gradle JDK | Microsoft OpenJDK 21.0.9 |
-| Android SDK | `%LOCALAPPDATA%\Android\Sdk`. SDK Platforms 34, 35, and 36 are installed. |
-| SDK tools | Build-Tools 34.0.0 and 36.1.0, Platform-Tools 37.0.3, Emulator 37.3.10. The local SDK has no `cmdline-tools` directory. |
-| Gradle | The wrapper is pinned to Gradle 8.11.1. Command-line builds used JDK 21. Verify the Android Studio Gradle JDK locally. |
+| Android SDK | `%LOCALAPPDATA%\Android\Sdk`. SDK Platforms 34, 35, 36, 37.0 and 37.2 are installed. |
+| SDK tools | Build-Tools 34.0.0, 35.0.0, 36.0.0 and 36.1.0, Platform-Tools 37.0.3, Emulator 37.3.10. The local SDK has no `cmdline-tools` directory. |
+| Gradle | The wrapper is pinned to Gradle 9.9.4. Command-line builds use JDK 21. Verify the Android Studio Gradle JDK locally. |
 
-On another machine, install SDK Platform 36 separately from Build-Tools. Let AGP choose its default Build-Tools and install that package if requested.
+On another machine, install the SDK Platform matching `compileSdk` separately from Build-Tools. Let AGP choose its default Build-Tools and install that package if requested.
 
 ## Build baseline
 
@@ -29,11 +29,11 @@ The debug build and direct MP4 flow have been verified on the API 37 emulator. R
 
 | Component | Current baseline |
 |---|---|
-| Android SDK | `minSdk = 26`, `compileSdk = 36`, `targetSdk = 36`, as defined in the project plan |
-| Gradle daemon JDK | Installed Microsoft JDK 21. Set **Gradle JDK** in Android Studio and match it in the shell. JDK 25 is suitable for the IDE itself. Gradle 8.11.1 cannot run on it. |
-| Gradle Wrapper | 8.11.1. Check in the wrapper scripts, JAR, properties, and the official distribution SHA-256. |
-| Android Gradle Plugin | 8.10.1 |
-| Kotlin and Compose compiler | Kotlin 2.2.21 and `org.jetbrains.kotlin.plugin.compose` 2.2.21. Use the matching plugin in each Compose module and remove the legacy compiler-extension pin when migrating. Manage Compose UI libraries separately with the BOM. |
+| Android SDK | `minSdk = 26`, `compileSdk = 37` with `compileSdkMinor = 2`, `targetSdk = 36`, as defined in the project plan |
+| Gradle daemon JDK | Installed Microsoft JDK 21. Set **Gradle JDK** in Android Studio and match it in the shell. JDK 25 is suitable for the IDE itself. |
+| Gradle Wrapper | 9.9.4. Check in the wrapper scripts, JAR, properties, and the official distribution SHA-256. |
+| Android Gradle Plugin | 9.5.3 |
+| Kotlin and Compose compiler | Kotlin 2.4.21, applied by AGP 9's built-in Kotlin support, with `org.jetbrains.kotlin.plugin.compose` 2.4.21. KSP is 2.3.16. Manage Compose UI libraries separately with the BOM. |
 | Java and Kotlin compilation targets | Keep them aligned per module. The Gradle daemon's JDK does not set the bytecode target or the minimum Android SDK. |
 
 Keep exact dependency and plugin versions in `gradle/libs.versions.toml`, and use the generated `libs` aliases. Keep the Gradle distribution version in `gradle/wrapper/gradle-wrapper.properties`. Keep repository declarations in `settings.gradle.kts` and retain `FAIL_ON_PROJECT_REPOS`. Check the official compatibility tables together when changing a pin. Use Gradle sync and a wrapper build to verify the result.
@@ -60,7 +60,7 @@ Record the Gradle version and JVM reported by the wrapper, whether Android Studi
 
 ## Official references
 
-- [Android Gradle Plugin 8.10 compatibility](https://developer.android.com/build/releases/agp-8-10-0-release-notes)
+- [Android Gradle Plugin release notes](https://developer.android.com/build/releases/gradle-plugin)
 - [Gradle Java compatibility](https://docs.gradle.org/current/userguide/compatibility.html)
 - [Kotlin Gradle plugin compatibility](https://kotlinlang.org/docs/gradle-configure-project.html)
 - [Compose compiler migration](https://kotlinlang.org/docs/compose-compiler-migration-guide.html)

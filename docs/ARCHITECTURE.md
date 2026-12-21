@@ -1,6 +1,32 @@
 # HyperDM architecture
 
-The design supports the user journey in the [project plan](PROJECT_PLAN.md). The [project structure](PROJECT_STRUCTURE.md) maps each responsibility to a planned Gradle module. Kotlin, Jetpack Compose, Room, DataStore, and GeckoView are proposed choices. Confirm browser integration, Android background execution requirements, and candidate engines on a device before locking versions.
+The design supports the user journey in the [project plan](PROJECT_PLAN.md). The [project structure](PROJECT_STRUCTURE.md) maps each responsibility to a Gradle module. The implementation uses Kotlin 2.4.21, Jetpack Compose (Compose BOM 2025.06.00), Material 3, Room 2.7.1, DataStore 1.1.7, WorkManager 2.10.1, Media3 1.11.1, and GeckoView 161.0.20261118180411, pinned in `gradle/libs.versions.toml`. Re-confirm browser integration and Android background execution requirements on a device when those pins change.
+
+## Module graph and dependency direction
+
+The seven modules in `settings.gradle.kts` keep this direction (verified from each module's `build.gradle.kts`):
+
+```mermaid
+graph TD
+    app[":app"] --> browser[":browser"]
+    app --> core[":core"]
+    app --> downloads[":downloads"]
+    app --> media[":media"]
+    app --> storage[":storage"]
+    browser --> core
+    media --> core
+    media --> browser
+    downloads --> core
+    storage --> core
+    storage --> browser
+    storage --> downloads
+```
+
+- `:core` has no project dependencies and stays independent of Android feature modules. It owns the shared HTTP client, `RequestContext`, URL redaction, bounded reads, media-observation types, global preference contracts, and the secret-cipher contract.
+- `:app` is the composition root. It wires browser, media, downloads, and storage behind Compose screens, the Android share intent, native preview, and Hilt.
+- `:downloads` owns the transfer contracts, queue, scheduler and publication lifecycle. `:storage` implements their persistence and destination adapters (Room, DataStore, MediaStore, SAF) and depends on `:downloads` only for those interfaces.
+- `:browser` owns the GeckoView session, tabs, navigation policy, protection state, and source observations. `:media` depends on it for the matcher and contract types used by the filter-engine adapter; the graph stays acyclic because `:browser` does not depend on `:media`. `:app` adapts browser observations to catalog inputs.
+- `:testing` carries shared instrumentation fixtures and has no production dependencies. Production modules may consume it only from instrumentation-test configurations (`androidTestImplementation`), never from `implementation` or `api`, so fixture assets stay out of the release APK. The new instrumentation gates are PENDING; see [VERIFICATION_REPORT.md](VERIFICATION_REPORT.md).
 
 ## Runtime flow
 

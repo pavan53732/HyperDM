@@ -1,13 +1,19 @@
 # 16 KB page-size plan: GeckoView 161 upgrade
 
-Status: investigation only (2026-12-10). This document is the only file written; no
-production, build or wrapper file was changed.
+> **Status update (2026-12-17): done.** The upgrade was executed: Gradle 9.9.4, AGP 9.5.3,
+> Kotlin 2.4.21, GeckoView 161, compileSdk 37.2. Results are in
+> [VERIFICATION_REPORT.md](VERIFICATION_REPORT.md) ("16 KB page-size upgrade"). The
+> investigation below is kept as the plan that was followed.
+>
+> **16 KB audit re-run (2026-12-18):** static ELF/ZIP checks pass on the current debug APK and the pinned GeckoView AAR; 16 KB runtime coverage is still not verified. Details in section 7.
 
-Decision: **defer**. The upgrade is blocked by the offline toolchain and by the absence of
-any 16 KB runtime image, and a constrained-resolution workaround would be an unsupported
-hack that cannot be verified. Details and the full plan are below.
+The original decision (2026-12-10) was **defer**: the upgrade was blocked by the
+offline toolchain and by the absence of any 16 KB runtime image, and a
+constrained-resolution workaround would have been an unsupported hack that could
+not be verified. That decision was superseded on 2026-12-17. Sections 1-6 below
+are the historical plan that was followed; section 7 records the executed result.
 
-Related evidence: `docs/VERIFICATION_REPORT.md` ("16 KB page compatibility: blocked").
+Related evidence: `docs/VERIFICATION_REPORT.md` ("16 KB page-size upgrade").
 
 ---
 
@@ -64,7 +70,7 @@ Exact answer: **no 16 KB system image is installed.**
 - `android-37.0\google_apis_playstore\x86_64`
 
 Both are standard Google Play x86_64 images. The only AVD is `Medium_Phone_API_37.0`
-(`C:\Users\pavan\.android\avd\Medium_Phone.avd`, `hw.cpu.arch=x86_64`,
+(`~/.android/avd/Medium_Phone.avd`, `hw.cpu.arch=x86_64`,
 `image.sysdir.1=system-images\android-37.0\google_apis_playstore\x86_64\`). The verification
 report measured its page size as **4096**. The emulator exposes no page-size flag, and page
 size is a property of the system image, so the installed AVD cannot exercise 16 KB pages.
@@ -187,8 +193,9 @@ Run from the repository root with JDK 21 and the SDK environment set.
   gradle/wrapper/gradle-wrapper.properties app/build.gradle.kts browser/build.gradle.kts
   core/build.gradle.kts downloads/build.gradle.kts media/build.gradle.kts
   storage/build.gradle.kts testing/build.gradle.kts`.
-- The known-good pin is GeckoView `130.0.20240913135723` with AGP 8.10.1, Gradle 8.11.1,
-  Kotlin 2.2.21, compileSdk 36.
+- Historical pre-upgrade baseline (for context only): GeckoView `130.0.20240913135723`,
+  AGP 8.10.1, Gradle 8.11.1, Kotlin 2.2.21, compileSdk 36. The committed baseline is
+  now the pinned set in `gradle/libs.versions.toml` and section 7.
 - If the Gradle daemon or project cache is inconsistent: `.\gradlew.bat --stop`, then delete
   only the project `build/` and `.gradle/` directories (never the shared user caches).
 
@@ -215,7 +222,115 @@ Baseline check before any upgrade work:
 .\gradlew.bat --version
 ```
 
-Expected today: Gradle 8.11.1 on JDK 21. To re-check whether the toolchain has appeared
-before starting, inspect
+Historical pre-upgrade expectation: Gradle 8.11.1 on JDK 21. After the upgrade the
+wrapper is pinned to Gradle 9.9.4. To re-check toolchain availability, inspect
 `%USERPROFILE%\.gradle\caches\modules-2\files-2.1\com.android.tools.build\gradle` and
 `%LOCALAPPDATA%\Android\Sdk\platforms`.
+
+---
+
+## 7. 16 KB audit re-run (2026-12-18)
+
+Static re-check with the new standard-library checker `tools/verify/sixteen_kb_check.py`
+against the already-built APKs and the cached GeckoView AARs. No Gradle build and no
+device run were performed in this pass. The pinned GeckoView version was read from
+`gradle/libs.versions.toml`.
+
+### 7.1 Checker usage
+
+```powershell
+# APK only: ZIP entry alignment for every entry + ELF PT_LOAD for every .so
+python tools\verify\sixteen_kb_check.py app\build\outputs\apk\debug\app-debug.apk
+
+# APK plus GeckoView AARs (AARs get the ELF check)
+$aar = Get-ChildItem "$env:USERPROFILE\.gradle\caches\modules-2\files-2.1\org.mozilla.geckoview\geckoview\161.0.20261118180411" -Recurse -Filter *.aar | Select-Object -First 1 -ExpandProperty FullName
+python tools\verify\sixteen_kb_check.py app\build\outputs\apk\debug\app-debug.apk $aar
+```
+
+The checker parses the ELF header and program headers itself (ELF32/ELF64, little- or
+big-endian), prints the `p_align` of every `PT_LOAD` segment, and computes every ZIP
+entry's data offset from its local file header (`offset + 30 + name length + extra
+length`), reporting `% 16384` and `% 4096`. Exit codes: `0` pass, `1` failure, `2`
+usage/unreadable artifact. 32-bit ABI ELF alignment is reported as a warning because
+16 KB-page Android devices are 64-bit; `--strict` turns warnings into failures, and
+`--all-entries` prints every ZIP entry instead of only native `.so` entries. It needs
+only the Python 3 standard library.
+
+### 7.2 GeckoView AAR results
+
+Pinned artifact: **`org.mozilla.geckoview:geckoview:161.0.20261118180411`**.
+
+| AAR | ABIs | `.so` count | 64-bit `PT_LOAD p_align` | 32-bit `PT_LOAD p_align` |
+|---|---|---:|---|---|
+| `130.0.20240913135723` (previous pin) | arm64-v8a, armeabi-v7a, x86, x86_64 | 48 | 4096 on every segment | 4096 on every segment |
+| `161.0.20261118180411` (pinned) | arm64-v8a, armeabi-v7a, x86_64 | 45 | **16384 on every segment** (15 libs per 64-bit ABI) | armeabi-v7a 4096 (15 libs) |
+
+The 161 AAR's `AndroidManifest.xml` declares `minSdkVersion 26`; its
+`aar-metadata.properties` declares `minCompileSdk=37`, `minCompileMinorSdk=2`,
+`minAndroidGradlePluginVersion=1.0.0`. It ships no 32-bit x86 libraries any more. The
+32-bit armeabi-v7a libraries stay 4 KB-aligned, which does not matter on 64-bit-only
+16 KB devices but is still recorded.
+
+### 7.3 APK ZIP entry alignment
+
+| APK | ZIP entries | native `.so` | `.so` at 16 KB | `.so` at 4 KB | stored entries at 4 B |
+|---|---:|---:|---:|---:|---:|
+| `app-debug.apk` (existing build, not rebuilt) | 368 | 53 | **53/53** | 53/53 | 99/99 |
+| `app-release-unsigned.apk` | 265 | 53 | **53/53** | 53/53 | 82/82 |
+
+Only the `.so` entries are page-aligned (53/368 and 53/265 at 16 KB and 4 KB). The
+other entries are resources/assets: compressed entries do not need alignment, and every
+stored (uncompressed) entry is 4-byte aligned. No `.so` entry is compressed, and no
+`.so` entry is misaligned at either 16 KB or 4 KB.
+
+### 7.4 APK ELF results
+
+Per-ABI minimum `PT_LOAD p_align` in both APKs:
+
+| ABI | bits | libs | min `p_align` |
+|---|---|---:|---:|
+| arm64-v8a | 64 | 17 | **16384** |
+| x86_64 | 64 | 17 | **16384** |
+| x86 | 32 | 2 | 16384 |
+| armeabi-v7a | 32 | 17 | 4096 (32-bit ABI, not loaded on 16 KB devices) |
+
+Summary line from the APK + pinned AAR run:
+
+```text
+64-bit min p_align: 16384  PASS
+32-bit min p_align: 4096  WARN (32-bit ABIs are not loaded on 16 KB devices; --strict fails them)
+APK .so ZIP align : 53/53 at 16384 B  PASS
+RESULT: PASS (34 warning(s))
+```
+
+### 7.5 Runtime coverage
+
+**16 KB RUNTIME COVERAGE: NOT VERIFIED (no 16 KB image was run).**
+
+The installed API 37 AVD still uses 4 KB pages (section 1.3), so static alignment is the
+strongest evidence available here. Install, launch, and the controlled MP4 regression
+on a 16384-page system image or device remain open (section 4, phase 3 step 7). These
+results must not be described as 16 KB runtime support.
+
+### 7.6 Bump proposal (text for release notes)
+
+> **GeckoView pin: `org.mozilla.geckoview:geckoview:161.0.20261118180411`** (the exact
+> artifact already pinned in `gradle/libs.versions.toml`). It resolves from the local
+> Gradle cache; no newer release could be checked offline.
+>
+> - **Native ABIs:** arm64-v8a, armeabi-v7a, x86_64 (32-bit x86 dropped since 130).
+>   `minSdkVersion 26`.
+> - **Build metadata:** AAR metadata requires `compileSdk 37` (minor 2) and
+>   `minAndroidGradlePluginVersion 1.0.0`; the dependency graph needs the AGP 9 /
+>   Gradle 9 / Kotlin 2.4 stack described in section 1.2.
+> - **Evidence for the bump:** every 64-bit `.so` in the 161 AAR has `PT_LOAD
+>   p_align = 16384` on every segment (130 had 4096 everywhere), and both current APKs
+>   package all 53 `.so` entries at 16 KB-aligned ZIP offsets with arm64-v8a and x86_64
+>   `PT_LOAD p_align = 16384`.
+> - **Not evidenced:** runtime behavior on a 16 KB-page device. Do not claim 16 KB
+>   support until section 4, phase 3 step 7 passes on a 16384-page image.
+> - **Justifying a further bump:** only a newer artifact that keeps 64-bit `p_align >=
+>   16384`, still satisfies the installed `compileSdk` metadata, and adds a documented
+>   benefit (for example more 16 KB-aligned ABIs). Re-run
+>   `tools\verify\sixteen_kb_check.py` on the APK and the new AAR before changing the
+>   pin.

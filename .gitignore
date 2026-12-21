@@ -22,6 +22,21 @@ Thumbs.db
 /.aichain.json
 /docs/HERMES-HANDOFF.md
 /conversation me and gemini .txt
+/.workbuddy-ai/
+/tools/workers/logs/
+/tools/workers/logs-wave.txt
 
 # Third-party reference APK used for UI study only - never committed.
 1DM v20.0 (Premium).apk
+
+# Signing material and secrets - never commit
+*.jks
+*.keystore
+.env
+.env.*
+
+# Generated local artifacts: Kotlin session data, gate logs, captures
+/.kotlin/
+/tools/verify/logs/
+/captures/
+/*.log

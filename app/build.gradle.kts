@@ -1,15 +1,14 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt.android)
-    alias(libs.plugins.navigation.safe.args)
 }
 
 android {
     namespace = "com.hyperdm.app"
-    compileSdk = 36
+    compileSdk = 37
+    compileSdkMinor = 2
 
     defaultConfig {
         applicationId = "com.hyperdm.app"
@@ -18,6 +17,9 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Each gate runs in its own process with a clean app data dir: tabs, the fixture
+        // port, media cache and the download database can never leak between tests.
+        testInstrumentationRunnerArguments["clearPackageData"] = "true"
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -45,9 +47,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
 
     buildFeatures {
         compose = true
@@ -55,6 +54,8 @@ android {
     }
 
     testOptions {
+        // Per-test process isolation; pairs with clearPackageData above.
+        execution = "ANDROIDX_TEST_ORCHESTRATOR"
         unitTests {
             // Robolectric needs the merged manifest and resources to run service tests on the JVM.
             isIncludeAndroidResources = true
@@ -130,5 +131,15 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.rules)
+    // Compose UI test pulls Espresso 3.5.0 transitively; 3.5.0's input injection reflects
+    // InputManager.getInstance(), which API 37 no longer exposes. Pin a compatible release.
+    androidTestImplementation(libs.androidx.test.espresso.core)
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation(project(":testing"))
+    androidTestUtil(libs.androidx.test.orchestrator)
+}
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }

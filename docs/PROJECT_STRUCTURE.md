@@ -1,14 +1,13 @@
 # HyperDM project structure
 
-This is the proposed Android source layout. The top-level README and the three documentation files exist today. The Gradle modules below are created as their milestones begin.
+This page maps the implemented Android source layout. All seven Gradle modules are included in `settings.gradle.kts` and contain code today.
 
 ```text
 HyperDM/
 ├── README.md
-├── docs/
-│   ├── PROJECT_PLAN.md
-│   ├── ARCHITECTURE.md
-│   └── PROJECT_STRUCTURE.md
+├── AGENTS.md
+├── CLAUDE.md
+├── docs/                                  # plan, architecture, structure, verification, audit, supporting plans
 ├── settings.gradle.kts
 ├── build.gradle.kts
 ├── gradle.properties
@@ -22,75 +21,105 @@ HyperDM/
 │       │   ├── AndroidManifest.xml
 │       │   ├── kotlin/com/hyperdm/app/
 │       │   │   ├── browser/
+│       │   │   ├── di/
 │       │   │   ├── downloads/
-│       │   │   ├── navigation/
-│       │   │   └── settings/
+│       │   │   ├── manage/
+│       │   │   ├── protection/
+│       │   │   ├── settings/
+│       │   │   │   ├── ai/
+│       │   │   │   ├── site/
+│       │   │   │   └── transfers/
+│       │   │   ├── tabs/
+│       │   │   └── ui/
+│       │   │       ├── components/
+│       │   │       └── theme/
 │       │   └── res/
-│       └── androidTest/
+│       ├── debug/
+│       │   ├── kotlin/com/hyperdm/app/stress/
+│       │   └── assets/hyperdm-fixtures/    # direct MP4, HLS and DASH fixtures
+│       ├── test/
+│       │   ├── kotlin/com/hyperdm/app/
+│       │   └── resources/
+│       └── androidTest/kotlin/com/hyperdm/app/
 ├── core/
 │   └── src/
 │       ├── main/kotlin/com/hyperdm/core/
+│       │   ├── media/
 │       │   ├── network/
-│       │   └── preferences/
+│       │   ├── preferences/
+│       │   └── security/
 │       └── test/
 ├── browser/
 │   └── src/
 │       ├── main/
 │       │   ├── kotlin/com/hyperdm/browser/
-│       │   │   ├── session/
+│       │   │   ├── context/
+│       │   │   ├── geckoview/
+│       │   │   ├── manage/
 │       │   │   ├── navigation/
-│       │   │   ├── protection/
+│       │   │   │   ├── popup/
+│       │   │   │   └── redirect/
 │       │   │   ├── observation/
-│       │   │   └── history/
+│       │   │   ├── permissions/
+│       │   │   ├── protection/
+│       │   │   ├── session/
+│       │   │   └── tabs/
 │       │   └── assets/extensions/hyperdm/
-│       │       └── manifest.json
-│       ├── test/
-│       └── androidTest/
+│       │       ├── manifest.json
+│       │       ├── background.js
+│       │       └── content.js
+│       └── test/
 ├── media/
 │   └── src/
 │       ├── main/kotlin/com/hyperdm/media/
-│       │   ├── catalog/
-│       │   ├── ranking/
-│       │   └── manifest/
+│       │   ├── dash/
+│       │   ├── discovery/
+│       │   ├── filter/
+│       │   ├── hls/
+│       │   ├── manifest/
+│       │   ├── output/
+│       │   └── ranking/
 │       └── test/
 ├── downloads/
 │   └── src/
 │       ├── main/kotlin/com/hyperdm/downloads/
-│       │   ├── queue/
-│       │   ├── transfer/
-│       │   ├── processing/
-│       │   └── background/
-│       ├── test/
-│       └── androidTest/
+│       │   ├── sheet/
+│       │   └── transfer/
+│       └── test/
 ├── storage/
 │   └── src/
 │       ├── main/kotlin/com/hyperdm/storage/
+│       │   ├── background/
 │       │   ├── database/
+│       │   ├── files/
+│       │   ├── media/
 │       │   ├── preferences/
-│       │   └── files/
-│       ├── test/
-│       └── androidTest/
+│       │   ├── security/
+│       │   └── tabs/
+│       └── test/
 └── testing/
+    ├── README.md
     └── src/main/
         ├── kotlin/com/hyperdm/testing/
+        │   └── media/
         └── assets/hyperdm-fixtures/
 ```
 
-Each module will own its `build.gradle.kts`. Use a shared version catalog and Gradle wrapper. Android UI resources, entry points, and app-wide dependency wiring live in `:app`. The planned HyperDM WebExtension lives under `browser/src/main/assets/extensions/hyperdm/`. The filter-engine comparison evaluates Ghostery inside that extension, uBlock Origin as a separate extension package, and adblock-rust as a packaged WASM candidate in that extension, subject to a pinned-build CSP check. See [filter engine and list selection](ARCHITECTURE.md#filter-engine-and-list-selection).
+Local `captures/` and `tools/` folders hold device screenshots and helper scripts; they are not Android source sets. Each module owns its `build.gradle.kts`, and the build uses a shared version catalog and Gradle wrapper. Android UI resources, entry points, and app-wide dependency wiring live in `:app`. The HyperDM WebExtension lives under `browser/src/main/assets/extensions/hyperdm/`. The filter-engine comparison evaluates Ghostery inside that extension, uBlock Origin as a separate extension package, and adblock-rust as a packaged WASM candidate in that extension, subject to a pinned-build CSP check. See [filter engine and list selection](ARCHITECTURE.md#filter-engine-and-list-selection).
 
 ## Module responsibilities and dependencies
 
 | Module | Owns | Project dependencies |
 |---|---|---|
-| `:app` | Compose screens, Android share intent, browser toolbar, native download sheet and its Links section, native preview, download UI, app navigation, and runtime wiring | `:core`, `:browser`, `:media`, `:downloads`, `:storage` |
-| `:core` | Shared HTTP client, scoped request-context contract, URL redaction, bounded reads, and global app preference contracts | None |
-| `:browser` | Engine sessions, tabs, bookmarks, history, navigation decisions, site overrides, and source observations | `:core` |
-| `:media` | Authorized manifest fetches and bounded link probes through `:core`, media format validation, provenance, candidate grouping and ordering, track and variant metadata | `:core` |
-| `:downloads` | Transfer preferences, queue, transfer state, retries and recovery, background execution, file assembly, and publication contract | `:core` |
-| `:storage` | Room and DataStore adapters, checkpoint persistence, staging, and destination adapters | `:core`, `:browser`, `:downloads` for persistence and destination interfaces |
-| `:testing` | Shared instrumentation fixtures, fixture server, and test helpers | None. Production modules may depend on it only from their instrumentation-test configuration. |
+| `:app` | Compose screens, Android share intent, browser toolbar, native download sheet and its Links section, native preview, download UI, app navigation, and runtime and Hilt wiring | `:core`, `:browser`, `:media`, `:downloads`, `:storage` |
+| `:core` | Shared HTTP client, scoped request-context contract, URL redaction, bounded reads, media-observation types, global app and AI-ranking preference contracts, and the secret-cipher contract | None |
+| `:browser` | Engine sessions, tabs, bookmarks and history contracts, navigation decisions, popup and redirect policy, permission handling, protection state, site controls, source observations, and the built-in WebExtension | `:core` |
+| `:media` | Authorized manifest fetches and bounded link probes through `:core`, HLS and DASH parsing, discovery, probe eligibility, media format validation, provenance, candidate grouping and ordering, ranking, filter-engine adapter, and output planning | `:core`, `:browser` for matcher and contract types only |
+| `:downloads` | Sheet models, transfer preferences, queue and scheduler, concurrency gate, direct and segmented transfer, retries and recovery, file assembly, and publication contract | `:core` |
+| `:storage` | Room and DataStore adapters, MediaStore and SAF destination adapters, tab metadata store, Keystore-backed cipher, and background-execution contracts | `:core`, `:browser`, `:downloads` for persistence and destination interfaces |
+| `:testing` | Shared instrumentation fixtures, fixture server and hosts, Gecko debug configuration, and synthetic media helpers | None in production. Consumed only from instrumentation-test configurations. |
 
-Browser code exposes observations without depending on the media catalog. App wiring adapts observations to catalog inputs and selected variants to download requests. Core, browser, and downloads own their persistence contracts, which storage implements. Keep Android browser and transfer code out of core. Optional engines start as adapters inside the owning modules.
+The dependency direction is `:core` ← feature libraries ← `:app`: `:core` is independent of every Android feature module; `:browser` and `:downloads` depend only on `:core`; `:storage` implements the persistence and destination contracts owned by `:browser` and `:downloads`; `:media` uses `:browser` contract types, which stays acyclic because `:browser` does not depend on `:media`. Browser code exposes observations without depending on the media catalog. App wiring adapts observations to catalog inputs and selected variants to download requests. Keep Android browser and transfer code out of core. Optional engines start as adapters inside the owning modules. `:testing` must never appear in a production runtime configuration; the instrumentation gates that consume it are PENDING (see [VERIFICATION_REPORT.md](VERIFICATION_REPORT.md)).
 
 ## Build sequence
 
@@ -106,14 +135,14 @@ Browser code exposes observations without depending on the media catalog. App wi
 | Location | Coverage |
 |---|---|
 | `core/src/test/` | Request-context scope, redirect credential handling, URL redaction, and app preference defaults. |
-| `browser/src/androidTest/` | GeckoView extension and delegate hooks, frame and document attribution, private-session behavior, and playback with navigation blocking enabled. |
-| `browser/src/test/` | Policy decisions for tabs, redirects, external-app requests, and intentional navigation. |
-| `media/src/test/` | Link confirmation, including failed probes preserving browser-confirmed results, manifest parsing, multiple variants, subtitle tracks, duplicate segments, candidate ordering, and the shared ranking parser used by connection tests and live ranking. Cover missing, duplicate, and unknown IDs, malformed payloads, and live fallback to local ranking. |
-| `downloads/src/test/` | Queue transitions, range validation, request retries, cancellation, manual-start queue eligibility, and restart scenarios. |
-| `downloads/src/androidTest/` | Android background execution, stop and restart recovery, and on-device media assembly if a native processor is selected. |
-| `storage/src/test/` | Filename normalization and path or destination naming logic. |
-| `storage/src/androidTest/` | Room migrations, MediaStore publication, document-provider permission handling, and temporary-file recovery. |
-| `app/src/androidTest/` | Browser-to-download flows and named fixtures below. |
+| `browser/src/test/` | Policy decisions for tabs, redirects, popups, external-app requests, intentional navigation, permissions, protection state, site controls, and document attribution. |
+| `media/src/test/` | Link confirmation, including failed probes preserving browser-confirmed results, HLS/DASH manifest parsing, multiple variants, subtitle tracks, duplicate segments, candidate ordering, and the shared ranking parser used by connection tests and live ranking. Cover missing, duplicate, and unknown IDs, malformed payloads, and live fallback to local ranking. |
+| `downloads/src/test/` | Queue transitions, range validation, request retries, cancellation, manual-start queue eligibility, segmented-transfer checkpoints, and restart scenarios. |
+| `storage/src/test/` | Filename normalization, destination naming logic, DataStore adapters, tab metadata, background policy, and database adapters. |
+| `app/src/test/` | View-model and pure UI models for the browser, downloads, protection, tabs, manage, settings, AI ranking, site controls, and transfers. |
+| `app/src/androidTest/` | Instrumentation entry point. It currently holds `MainActivitySmokeTest` and a temporary semantics dump test. |
+
+There is no `androidTest` source set yet in `:browser`, `:media`, `:downloads`, `:storage` or `:testing`. The Room-migration, MediaStore, SAF, GeckoView-hook and fixture-server checks described elsewhere in this table are device-level gates that the new instrumentation work is PENDING on; the lead runs them later and records results in [VERIFICATION_REPORT.md](VERIFICATION_REPORT.md).
 
 Keep module-specific fixtures with their tests and shared instrumentation fixtures in the test-only library described below. Reproduce the behavior seen in the recording using a synthetic page and media we can redistribute. Keep personal recordings, live URLs, credentials, and signed stream links out of repository fixtures.
 
@@ -137,7 +166,7 @@ In the independent-player fixture, exercise the fallback `window.open(u) || (loc
 
 Run both player fixtures and legitimate sign-in with Standard, Relaxed, and Undo. Verify two tabs on the same site have independent relaxation state.
 
-Use a small Android library, `:testing`, for shared device fixtures and helpers. Consuming modules add `androidTestImplementation(project(":testing"))` only. Keep shared HTML and media under `testing/src/main/assets/hyperdm-fixtures/` so they can be packaged with the instrumentation APK. In Milestone 1, add a device smoke test that opens one HTML asset and one media asset using the instrumentation context. Check that the release APK and production runtime dependency graph exclude the fixture assets and library. Keep pure parser and state-machine data in the corresponding module's JVM test sources.
+`:testing` is the small Android library for shared device fixtures and helpers (`FixtureServer`, `FixtureAssets`, `FixtureHosts`, `GeckoDebugConfig`, and synthetic media). Consuming modules add `androidTestImplementation(project(":testing"))` only. Keep shared HTML and media under `testing/src/main/assets/hyperdm-fixtures/` so they can be packaged with the instrumentation APK. In Milestone 1, add a device smoke test that opens one HTML asset and one media asset using the instrumentation context. Check that the release APK and production runtime dependency graph exclude the fixture assets and library. Keep pure parser and state-machine data in the corresponding module's JVM test sources. As of this documentation pass, no module references `:testing` from a production configuration; the instrumentation gates that consume it are PENDING.
 
 ### Cross-site device fixtures
 
