@@ -1,6 +1,8 @@
 package com.hyperdm.app.browser
 
 import com.google.common.truth.Truth.assertThat
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.UiText
 import com.hyperdm.browser.permissions.PermissionKind
 import org.junit.Test
 
@@ -13,18 +15,17 @@ class PermissionPromptModelTest {
     private val host = "example.com"
 
     @Test
-    fun `every kind has a non-blank question naming the host`() {
+    fun `every kind has a question naming the host`() {
         for (kind in PermissionKind.entries) {
             val text = promptText(kind, host)
-            assertThat(text).isNotEmpty()
-            assertThat(text).contains(host)
-            assertThat(text).endsWith("?")
+            assertThat(text.res).isNotEqualTo(0)
+            assertThat(text.args).contains(host)
         }
     }
 
     @Test
     fun `each kind reads differently`() {
-        val texts = PermissionKind.entries.map { promptText(it, host) }
+        val texts = PermissionKind.entries.map { promptText(it, host).res }
         assertThat(texts.distinct()).hasSize(texts.size)
     }
 
@@ -62,35 +63,44 @@ class PermissionPromptModelTest {
             "https://user:password@example.com:8443/private/path?token=secret#frag",
         )
 
-        assertThat(text).contains("example.com")
-        assertThat(text).doesNotContain("https")
-        assertThat(text).doesNotContain("/")
-        assertThat(text).doesNotContain("token")
-        assertThat(text).doesNotContain("#")
-        assertThat(text).doesNotContain("@")
-        assertThat(text).doesNotContain("password")
-        assertThat(text).doesNotContain("secret")
-        assertThat(text).doesNotContain("8443")
+        assertThat(text.args).contains("example.com")
+        for (arg in text.args) {
+            assertThat(arg.toString()).doesNotContain("https")
+            assertThat(arg.toString()).doesNotContain("/")
+            assertThat(arg.toString()).doesNotContain("token")
+            assertThat(arg.toString()).doesNotContain("#")
+            assertThat(arg.toString()).doesNotContain("@")
+            assertThat(arg.toString()).doesNotContain("password")
+            assertThat(arg.toString()).doesNotContain("secret")
+            assertThat(arg.toString()).doesNotContain("8443")
+        }
     }
 
     @Test
     fun `host with path but no scheme is reduced to the host`() {
         val text = promptText(PermissionKind.CAMERA, "example.com/watch?video=1")
 
-        assertThat(text).isEqualTo("Allow example.com to use your camera?")
+        assertThat(text).isEqualTo(
+            UiText.of(R.string.permission_prompt_camera, "example.com"),
+        )
     }
 
     @Test
     fun `bracketed ipv6 host keeps its literal and drops the port`() {
         val text = promptText(PermissionKind.MICROPHONE, "[2001:db8::1]:8080/path")
 
-        assertThat(text).contains("[2001:db8::1]")
-        assertThat(text).doesNotContain("8080")
+        assertThat(text.args).contains("[2001:db8::1]")
+        assertThat(text.args).doesNotContain("8080")
     }
 
     @Test
     fun `blank host reads as this site`() {
         assertThat(promptText(PermissionKind.NOTIFICATIONS, "   "))
-            .isEqualTo("Allow this site to send you notifications?")
+            .isEqualTo(
+                UiText.of(
+                    R.string.permission_prompt_notifications,
+                    UiText.of(R.string.permission_this_site),
+                ),
+            )
     }
 }

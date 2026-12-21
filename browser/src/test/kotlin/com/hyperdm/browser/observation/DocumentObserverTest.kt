@@ -118,11 +118,13 @@ class DocumentObserverTest {
     }
 
     @Test
-    fun `null tab id is rejected for wire observations`() {
+    fun `null tab id passes through for downstream attribution`() {
         val observer = DocumentObserver()
 
-        // No mapped app tab id means there is no per-tab state to reconcile against.
-        assertNull(observer.filter(observation(null, "gecko-doc-a")))
+        // Background-script messages have no sender session. The app attributes them to the
+        // selected tab, and that tab's catalog still reconciles the document id, so the
+        // observation must not be dropped here.
+        assertNotNull(observer.filter(observation(null, "gecko-doc-a")))
         assertEquals(0, observer.trackedTabCount())
     }
 

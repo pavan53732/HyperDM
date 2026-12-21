@@ -16,6 +16,9 @@ import com.hyperdm.app.downloads.PreviewSource
 import com.hyperdm.app.downloads.VideoReadyGate
 import com.hyperdm.app.downloads.previewDataSourceFactory as corePreviewDataSourceFactory
 import com.hyperdm.app.downloads.toSheetCandidate
+import com.hyperdm.browser.context.ContextMenuAction
+import com.hyperdm.browser.context.ContextMenuActionId
+import com.hyperdm.browser.context.ContextMenuTarget
 import com.hyperdm.browser.geckoview.HandoffApproval
 import com.hyperdm.browser.geckoview.PendingExternalLaunch
 import com.hyperdm.browser.navigation.popup.AdNoticeState
@@ -39,6 +42,9 @@ import com.hyperdm.downloads.DownloadState
 import com.hyperdm.downloads.sheet.DownloadSheetModel
 import com.hyperdm.downloads.sheet.DownloadSheetState
 import com.hyperdm.downloads.sheet.QualityOption
+import com.hyperdm.downloads.sheet.SheetAvailability
+import com.hyperdm.downloads.sheet.SheetSessionRequirement
+import com.hyperdm.downloads.sheet.SheetSourceType
 import com.hyperdm.downloads.sheet.VideoGroup
 import com.hyperdm.media.MediaCandidate
 import com.hyperdm.media.MediaCatalogRegistry
@@ -123,6 +129,21 @@ class BrowserViewModel @Inject constructor(
         .flatMapLatest { engine -> engine?.session?.state ?: flowOf(null) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    /**
+     * The long-press target of the selected tab, or null when no menu is open.
+     *
+     * The engine reports it to the tab ([com.hyperdm.browser.session.ContextMenuEventSink]);
+     * the view model only holds it until a row is chosen or the sheet is dismissed.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val contextMenuTarget: StateFlow<ContextMenuTarget?> = _selectedEngine
+        .flatMapLatest { engine -> engine?.session?.contextMenuTarget ?: flowOf(null) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Media preview opened from a context-menu Preview row, or null. */
+    private val _contextPreview = MutableStateFlow<PreviewSource?>(null)
+    val contextPreview: StateFlow<PreviewSource?> = _contextPreview.asStateFlow()
+
     private val _pendingHandoff = MutableStateFlow<HandoffApproval?>(null)
 
     /** Same-tab hand-off the guard policy is holding for an explicit user decision. */
@@ -159,6 +180,13 @@ class BrowserViewModel @Inject constructor(
 
     private val sheetModel = DownloadSheetModel()
     private val videoReadyGate = VideoReadyGate()
+
+    /**
+     * A long-pressed URL offered through the native download sheet as its own row. It is a
+     * candidate only: no transfer exists until the sheet's own Download action submits one, so
+     * the chosen destination, the candidate snapshot and the transfer validation all apply.
+     */
+    private var contextSheetGroup: VideoGroup? = null
     private var rankingJob: Job? = null
 
     private val _sheetState = MutableStateFlow(DownloadSheetState.EMPTY)
@@ -172,6 +200,12 @@ class BrowserViewModel @Inject constructor(
 
     private val _sheetOpen = MutableStateFlow(false)
     val sheetOpen: StateFlow<Boolean> = _sheetOpen.asStateFlow()
+
+    /** Bounded multi-selection of Possible links in the sheet (selecting sends no request). */
+    private val batchSelection = com.hyperdm.browser.manage.BatchSelection()
+    private val _batchSelected = MutableStateFlow<Set<String>>(emptySet())
+    val batchSelected: StateFlow<Set<String>> = _batchSelected.asStateFlow()
+    private var batchJob: Job? = null
 
     /** Short, redacted status of the last optional AI ranking attempt, or null when never run. */
     private val _aiRankingStatus = MutableStateFlow<String?>(null)
@@ -229,6 +263,13 @@ class BrowserViewModel @Inject constructor(
                     lastDocumentByTab[tabId] = documentId
                     discovery.beginDocument(tabId, documentId)
                     probeJob?.cancel()
+                    // The selected rows belong to the old document; drop them. A background
+                    // tab's navigation must not clear the sheet the user is looking at.
+                    if (tabId == selectedId) {
+                        batchJob?.cancel()
+                        batchSelection.clear()
+                        _batchSelected.value = emptySet()
+                    }
                 }
                 scheduleProbe(tabId, observation.documentId)
                 if (tabId == selectedId) refreshSheet()
@@ -248,7 +289,11 @@ class BrowserViewModel @Inject constructor(
             tabManager.selected
                 .map { it?.tabId }
                 .distinctUntilChanged()
-                .collect { refreshSheet() }
+                .collect {
+                    // A preview belongs to the tab that opened it.
+                    _contextPreview.value = null
+                    refreshSheet()
+                }
         }
         viewModelScope.launch {
             // Bounded catalogs: drop media of tabs that no longer exist.
@@ -272,9 +317,31 @@ class BrowserViewModel @Inject constructor(
     /** Opens [count] copies of [url] in one burst (used by the debug stress harness). */
     suspend fun openBurst(urls: List<String>): OpenResult = tabManager.openTabs(urls)
 
+    /** Fire-and-forget wrapper for UI callbacks that cannot suspend. */
+    fun openBurstFromUi(urls: List<String>) {
+        viewModelScope.launch { openBurst(urls) }
+    }
+
     fun openTabHere(url: String, privateTab: Boolean = false) {
         viewModelScope.launch {
             tabManager.openTab(url, if (privateTab) PrivacyMode.PRIVATE else PrivacyMode.NORMAL)
+        }
+    }
+
+    /** Duplicates the selected tab into a new one with the same URL and privacy mode. */
+    fun cloneSelectedTab() {
+        viewModelScope.launch {
+            val current = tabManager.selected.value ?: return@launch
+            tabManager.openTab(current.url, current.privacyMode)
+        }
+    }
+
+    /** Opens a blank tab and selects it — the browser overflow's New tab actions. */
+    fun newTab(privateTab: Boolean = false) {
+        viewModelScope.launch {
+            val mode = if (privateTab) PrivacyMode.PRIVATE else PrivacyMode.NORMAL
+            val tabId = tabManager.openTab("", mode) ?: return@launch
+            tabManager.select(tabId)
         }
     }
 
@@ -306,7 +373,194 @@ class BrowserViewModel @Inject constructor(
     // ---------------------------------------------------------------------------- downloads
 
     fun openSheet() { _sheetOpen.value = true }
-    fun closeSheet() { _sheetOpen.value = false }
+
+    fun closeSheet() = hideSheet()
+
+    /** Closes the sheet and drops the long-pressed URL that belonged to this presentation. */
+    private fun hideSheet() {
+        _sheetOpen.value = false
+        if (contextSheetGroup != null) {
+            contextSheetGroup = null
+            refreshSheet(scheduleRanking = false)
+        }
+    }
+
+    // ------------------------------------------------------------------------ context menu
+
+    /** Closes the long-press menu for the selected tab. */
+    fun dismissContextMenu() {
+        _selectedEngine.value?.session?.dismissContextMenu()
+    }
+
+    /**
+     * Dispatches one context-menu row and closes the menu.
+     *
+     * Rows are identified by their stable [ContextMenuAction.id]; the URI travels with the
+     * action and is never logged, written to a diagnostic or included in a crash report.
+     */
+    fun performContextMenuAction(action: ContextMenuAction) {
+        dismissContextMenu()
+        when (action.id) {
+            ContextMenuActionId.DOWNLOAD -> openDownloadSheetFor(action.uri)
+            ContextMenuActionId.DOWNLOAD_IMAGE -> openDownloadSheetFor(action.uri, "image/*")
+            ContextMenuActionId.OPEN_IN_NEW_TAB -> openContextUri(action.uri, select = true)
+            ContextMenuActionId.OPEN_IN_BACKGROUND_TAB -> openContextUri(action.uri, select = false)
+            ContextMenuActionId.OPEN_IN_INCOGNITO_TAB -> openContextUri(
+                action.uri,
+                select = true,
+                forcePrivate = true,
+            )
+            ContextMenuActionId.COPY_LINK -> copyContextUri(action.uri)
+            ContextMenuActionId.SHARE_LINK -> shareContextUri(action.uri)
+            ContextMenuActionId.PREVIEW -> _contextPreview.value = previewSourceForUrl(action.uri)
+        }
+    }
+
+    /** Closes the context-menu media preview. */
+    fun closeContextPreview() {
+        _contextPreview.value = null
+    }
+
+    /**
+     * Opens the native download sheet with [url] as one more candidate.
+     *
+     * Nothing is enqueued here: the sheet still requires its Download action, which snapshots
+     * the destination and runs the ordinary transfer validation.
+     */
+    private fun openDownloadSheetFor(url: String, contentType: String? = null) {
+        if (url.isBlank()) return
+        contextSheetGroup = contextSheetGroupFor(url, contentType)
+        _sheetOpen.value = true
+        // The long-pressed row is not ranked: only the page's own catalog is.
+        refreshSheet(scheduleRanking = false)
+    }
+
+    /**
+     * The long-pressed URL as its own sheet row.
+     *
+     * It is built as a group rather than fed through the catalog so the pressed URL is exactly
+     * the row's quality - a page candidate with a similar filename can never be merged into it
+     * and downloaded instead.
+     */
+    private fun contextSheetGroupFor(url: String, contentType: String?): VideoGroup {
+        val tab = tabManager.selected.value
+        val host = com.hyperdm.core.network.UrlRedaction.hostLabel(url)
+        val name = url.substringBefore('#').substringBefore('?')
+            .substringAfterLast('/').takeIf { it.isNotBlank() }
+        return VideoGroup(
+            id = "context:" + Integer.toHexString(url.hashCode()),
+            displayName = name,
+            hostLabel = host,
+            isMain = true,
+            sourceType = SheetSourceType.DIRECT,
+            durationMs = null,
+            contentLength = null,
+            availability = SheetAvailability.AVAILABLE,
+            sessionRequirement = SheetSessionRequirement.UNKNOWN,
+            qualities = listOf(
+                QualityOption(
+                    id = "context-q:" + Integer.toHexString(url.hashCode()),
+                    label = host,
+                    url = url,
+                    contentType = contentType,
+                    sourceType = SheetSourceType.DIRECT,
+                    sessionRequirement = SheetSessionRequirement.UNKNOWN,
+                    availability = SheetAvailability.AVAILABLE,
+                ),
+            ),
+            tracks = emptyList(),
+            candidateIds = emptyList(),
+            tabId = tab?.tabId,
+            documentId = _selectedEngine.value?.session?.state?.value?.documentId,
+        )
+    }
+
+    /**
+     * Opens [url] in a tab that inherits the current tab's privacy mode.
+     *
+     * [forcePrivate] is set by the incognito context-menu row: that row always creates a
+     * private tab, even from a normal one. A press inside a private tab cannot opt back out.
+     */
+    private fun openContextUri(url: String, select: Boolean, forcePrivate: Boolean = false) {
+        if (url.isBlank()) return
+        val privacy = if (forcePrivate || tabManager.selected.value?.privacyMode == PrivacyMode.PRIVATE) {
+            PrivacyMode.PRIVATE
+        } else {
+            PrivacyMode.NORMAL
+        }
+        viewModelScope.launch {
+            val tabId = tabManager.openTab(url, privacy) ?: return@launch
+            if (select) tabManager.select(tabId)
+        }
+    }
+
+    private fun copyContextUri(url: String) {
+        val clipboard = getApplication<Application>()
+            .getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("link", url))
+        Toast.makeText(getApplication(), "Link copied", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun shareContextUri(url: String) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, url)
+        }
+        val chooser = Intent.createChooser(send, "Share link")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { getApplication<Application>().startActivity(chooser) }
+    }
+
+    /** Adds or removes one Possible link from the bounded batch selection. Sends no request. */
+    fun toggleBatchLink(id: String) {
+        batchSelection.toggle(id)
+        _batchSelected.value = batchSelection.selectedIds
+    }
+
+    fun clearBatchLinks() {
+        batchSelection.clear()
+        _batchSelected.value = emptySet()
+    }
+
+    /**
+     * Probes the selected Possible links through [prober], which runs at most two probes at a
+     * time and skips ineligible (signed/session-bound) URLs. Confirmed rows move into the Ready
+     * section when the sheet rebuilds; the selection is cleared afterwards.
+     */
+    fun confirmBatchLinks() {
+        val ids = batchSelection.selectedIds
+        if (ids.isEmpty()) return
+        batchJob?.cancel()
+        batchJob = viewModelScope.launch {
+            val tabId = selectedTab.value?.tabId
+            val catalog = tabId?.let { catalogs.active(it) }
+            if (tabId == null || catalog == null) {
+                // Nothing can be probed; do not leave the counter stuck at a non-zero value.
+                batchSelection.clear()
+                _batchSelected.value = emptySet()
+                return@launch
+            }
+            val base = com.hyperdm.core.network.RequestContext(
+                url = "",
+                tabId = tabId,
+                documentId = selectedEngine.value?.session?.state?.value?.documentId,
+            )
+            // Selected rows are sheet groups; each group may cover several candidates.
+            val candidateIds = _sheetState.value.possibleLinks
+                .filter { it.id in ids }
+                .flatMap { it.candidateIds }
+                .toSet()
+            val targets = catalog.candidates.value.filter { it.id in candidateIds && !it.confirmed }
+            kotlinx.coroutines.coroutineScope {
+                targets.forEach { candidate ->
+                    launch { prober.consider(candidate, base.copy(url = candidate.url)) }
+                }
+            }
+            batchSelection.clear()
+            _batchSelected.value = emptySet()
+            refreshSheet()
+        }
+    }
     fun dismissVideoReady() { _videoReady.value = false }
 
     /** Approves the pending hand-off and re-issues navigation to its exact destination. */
@@ -401,7 +655,7 @@ class BrowserViewModel @Inject constructor(
         val group = _sheetState.value.videos.firstOrNull { it.id == videoId } ?: return
         val quality = sheetModel.selectedQuality(_sheetState.value, group)
         val job = buildJob(group, quality, DownloadState.HELD)
-        _sheetOpen.value = false
+        hideSheet()
         viewModelScope.launch { queue.saveForLater(job) }
     }
 
@@ -431,11 +685,23 @@ class BrowserViewModel @Inject constructor(
      */
     fun previewSourceFor(videoId: String, qualityId: String): PreviewSource? {
         val quality = resolveQuality(videoId, qualityId) ?: return null
-        val parsed = quality.url.toHttpUrlOrNull()
+        return previewSourceForUrl(quality.url)
+    }
+
+    /**
+     * In-memory preview description for [url], or null when it is not an HTTP(S) URL.
+     *
+     * Same policy as [previewSourceFor]: cookies are not readable from GeckoView, so headers
+     * stay empty, and a URL with a query string is treated as possibly single-use and is not
+     * previewable.
+     */
+    fun previewSourceForUrl(url: String): PreviewSource? {
+        if (url.isBlank()) return null
+        val parsed = url.toHttpUrlOrNull() ?: return null
         return PreviewSource(
-            url = quality.url,
+            url = url,
             headers = emptyMap(),
-            reusable = parsed != null && parsed.query == null,
+            reusable = parsed.query == null,
         )
     }
 
@@ -453,7 +719,7 @@ class BrowserViewModel @Inject constructor(
 
     private fun enqueueQuality(group: VideoGroup, quality: QualityOption) {
         val job = buildJob(group, quality, DownloadState.QUEUED)
-        _sheetOpen.value = false
+        hideSheet()
         viewModelScope.launch {
             queue.enqueue(job)
             DownloadForegroundService.start(getApplication())
@@ -509,12 +775,11 @@ class BrowserViewModel @Inject constructor(
      * Rebuilds the sheet from the selected tab's own catalog. Tab switches therefore keep
      * each tab's media, and one tab's document change never clears another tab's list.
      */
-    private fun refreshSheet() {
-        val list = tabManager.selected.value?.tabId
+    private fun refreshSheet(scheduleRanking: Boolean = true) {
+        val catalogList = tabManager.selected.value?.tabId
             ?.let { catalogs.active(it)?.candidates?.value }
             ?: emptyList()
-        val built = sheetModel.build(
-            list.map { candidate ->
+        val catalogCandidates = catalogList.map { candidate ->
                 val sheet = candidate.toSheetCandidate()
                 val enriched = enrichments[candidate.id]
                 if (enriched != null && sheet.variants.isEmpty()) {
@@ -546,19 +811,38 @@ class BrowserViewModel @Inject constructor(
                 } else {
                     sheet
                 }
-            },
-        )
+        }
+        val fromCatalog = sheetModel.build(catalogCandidates)
+        // A long-pressed URL is offered beside the page's own candidates, never instead of them.
+        val built = contextSheetGroup?.let { group ->
+            fromCatalog.copy(
+                videos = listOf(group) + fromCatalog.videos,
+                confirmedVideoCount = fromCatalog.confirmedVideoCount + 1,
+            )
+        } ?: fromCatalog
         // Keep selections for videos that still exist; drop stale ones.
         val kept = _sheetState.value.selectedQualities.filterKeys { id ->
             built.videos.any { it.id == id }
         }
         _sheetState.value = built.copy(selectedQualities = kept)
-
-        val documentId = built.videos.firstOrNull()?.documentId
-        if (videoReadyGate.evaluate(documentId, built.confirmedVideoCount)) {
-            _videoReady.value = true
+        // The batch selection follows the visible Possible rows: a tab switch, a confirmed row,
+        // or a document change drops ids that no longer exist instead of showing a phantom
+        // "N of 20 selected" or blocking new selections at the cap.
+        val possibleIds = built.possibleLinks.map { it.id }.toSet()
+        if (batchSelection.selectedIds.any { it !in possibleIds }) {
+            batchSelection.retainOnly(possibleIds)
+            _batchSelected.value = batchSelection.selectedIds
         }
-        scheduleRanking()
+
+        // A long-pressed URL must not raise the "Video ready" banner: that announcement belongs
+        // to media the page itself delivered.
+        if (contextSheetGroup == null) {
+            val documentId = built.videos.firstOrNull()?.documentId
+            if (videoReadyGate.evaluate(documentId, built.confirmedVideoCount)) {
+                _videoReady.value = true
+            }
+        }
+        if (scheduleRanking) scheduleRanking()
     }
 
     /**
@@ -622,7 +906,9 @@ class BrowserViewModel @Inject constructor(
         when (val outcome = result.outcome) {
             is LiveRankingOutcome.ModelApplied -> {
                 catalog.rankWithModel(outcome.order)
-                refreshSheet()
+                // Re-render the new order, but do not schedule another ranking request: the
+                // refreshed sheet would otherwise re-rank itself every debounce interval.
+                refreshSheet(scheduleRanking = false)
             }
             is LiveRankingOutcome.LocalFallback -> Unit
         }
@@ -659,6 +945,9 @@ class BrowserViewModel @Inject constructor(
             contentType?.contains("webm") == true -> "webm"
             contentType?.contains("ogg") == true -> "ogg"
             contentType?.contains("quicktime") == true -> "mov"
+            contentType?.startsWith("image/") == true ->
+                contentType?.substringAfter('/')?.substringBefore(';')
+                    ?.takeIf { it.isNotBlank() && it != "*" } ?: "jpg"
             else -> "mp4"
         }
         return if (base.contains('.')) base else "$base.$ext"

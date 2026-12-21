@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
@@ -27,8 +28,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.resolve
 import com.hyperdm.browser.protection.ExplicitLinkNotice
 import com.hyperdm.browser.protection.PendingApproval
 import com.hyperdm.browser.protection.TabProtectionState
@@ -70,6 +78,7 @@ fun ApprovalChip(
         val total = (it - approval.shownAtEpochMs).toFloat().coerceAtLeast(1f)
         ((it - now).toFloat() / total).coerceIn(0f, 1f)
     }
+    val remainingLabel = stringResource(R.string.protection_open_anyway_title)
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -80,9 +89,13 @@ fun ApprovalChip(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("Open anyway?", style = MaterialTheme.typography.titleSmall)
             Text(
-                text = "${approval.destinationHost} · ${approval.disposition.label()}",
+                stringResource(R.string.protection_open_anyway_title),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
+            )
+            Text(
+                text = "${approval.destinationHost} · ${approval.disposition.label().resolve()}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -91,18 +104,27 @@ fun ApprovalChip(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
                     onClick = { onApprove(approval) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
-                    Text("Open anyway")
+                    Text(stringResource(R.string.protection_open_anyway))
                 }
-                TextButton(onClick = { onDismiss(approval) }) {
-                    Text("Not now")
+                TextButton(
+                    onClick = { onDismiss(approval) },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.protection_not_now))
                 }
             }
             if (remaining != null) {
                 LinearProgressIndicator(
                     progress = { remaining },
-                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .semantics {
+                            contentDescription = remainingLabel
+                            stateDescription = "${(remaining * 100).toInt()}%"
+                        },
                 )
             }
         }
@@ -139,7 +161,10 @@ fun QuietBlockedNotice(
             )
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
-                Text("Blocked by ad protection", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    stringResource(R.string.protection_blocked_by_ad),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
                 Text(
                     text = notice.destinationHost,
                     style = MaterialTheme.typography.bodySmall,
@@ -148,11 +173,17 @@ fun QuietBlockedNotice(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            TextButton(onClick = { onProceed(notice) }) {
-                Text("Proceed")
+            TextButton(
+                onClick = { onProceed(notice) },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(stringResource(R.string.protection_proceed))
             }
             IconButton(onClick = { onDismiss(notice) }) {
-                Icon(Icons.Default.Close, contentDescription = "Dismiss")
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = stringResource(R.string.protection_dismiss),
+                )
             }
         }
     }
@@ -177,12 +208,19 @@ fun ProtectionRelaxedIndicator(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = if (site != null) "Protection relaxed for $site" else "Protection relaxed",
+                text = if (site != null) {
+                    stringResource(R.string.protection_relaxed_for_site, site)
+                } else {
+                    stringResource(R.string.protection_relaxed)
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onUndo) {
-                Text("Undo")
+            TextButton(
+                onClick = onUndo,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(stringResource(R.string.protection_undo))
             }
         }
     }
@@ -210,15 +248,22 @@ fun ProtectionPanel(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Protection", style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(R.string.protection_title),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
             if (state.relaxed) {
                 ProtectionRelaxedIndicator(state.relaxedSite?.value, onUndo)
             } else {
-                TextButton(onClick = onPageBroken) {
-                    Text("Page broken?")
+                TextButton(
+                    onClick = onPageBroken,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.protection_page_broken))
                 }
                 Text(
-                    text = "Temporarily turn off ad filtering for this site.",
+                    text = stringResource(R.string.protection_temporarily_off),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -226,12 +271,15 @@ fun ProtectionPanel(
             HorizontalDivider()
             if (state.recentBlocks.isEmpty()) {
                 Text(
-                    text = "No blocks yet.",
+                    text = stringResource(R.string.protection_no_blocks),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                Text("Recently blocked", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    stringResource(R.string.protection_recently_blocked),
+                    style = MaterialTheme.typography.labelMedium,
+                )
                 state.recentBlocks.take(8).forEach { block ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -239,14 +287,14 @@ fun ProtectionPanel(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = block.reason.label(),
+                            text = block.reason.label().resolve(),
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "${block.destinationHost} · ${relativeTime(block.atEpochMs)}",
+                            text = "${block.destinationHost} · ${relativeTime(block.atEpochMs).resolve()}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

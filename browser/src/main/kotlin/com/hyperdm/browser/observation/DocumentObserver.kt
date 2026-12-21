@@ -64,14 +64,16 @@ class DocumentObserver(
      * Returns [observation] when it is attributable to the tab's current (or newly adopted)
      * document, or null when it must be dropped.
      *
-     * Wire observations require both identities. Without a mapped tab id there is no tab state
-     * to reconcile against; without a document id the observation cannot be proven to belong to
-     * the document that is current now, and accepting it could re-populate a catalog for a
-     * document that has already been replaced.
+     * Wire observations require a document id: without it the observation cannot be proven to
+     * belong to the document that is current now, and accepting it could re-populate a catalog
+     * for a document that has already been replaced. A missing tab id is different: messages
+     * from an extension background script carry no sender session, so there is no tab to
+     * reconcile against here. They pass through with their document id and are attributed to
+     * the selected tab downstream, where the per-tab catalog still rejects stale documents.
      */
     fun filter(observation: MediaObservation): MediaObservation? {
-        val tabId = observation.tabId ?: return null
         val documentId = observation.documentId ?: return null
+        val tabId = observation.tabId ?: return observation
         return if (observe(tabId, documentId)) observation else null
     }
 

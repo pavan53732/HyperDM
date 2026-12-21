@@ -1,5 +1,6 @@
 package com.hyperdm.browser.geckoview
 
+import com.hyperdm.browser.context.ContextMenuTarget
 import com.hyperdm.browser.session.NavigationEventSink
 
 /**
@@ -93,4 +94,7 @@ class NavigationEventRouter(
     fun onCanGoForwardChanged(canGoForward: Boolean) = sink.onCanGoForwardChanged(canGoForward)
 
     fun onLoadError(url: String, errorCode: Int) = sink.onLoadError(url, errorCode)
+
+    /** Forwards a long-press target to the tab; the tab decides whether it raises a menu. */
+    fun onContextMenu(target: ContextMenuTarget) = sink.onContextMenu(target)
 }

@@ -27,11 +27,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.UiText
+import com.hyperdm.app.ui.resolve
 import com.hyperdm.browser.navigation.popup.AdNoticeState
 import com.hyperdm.browser.navigation.popup.ApprovalChipState
 
@@ -58,8 +62,8 @@ enum class Kind {
 data class ProtectionBanner(
     val kind: Kind,
     val host: String,
-    val message: String,
-    val primaryLabel: String,
+    val message: UiText,
+    val primaryLabel: UiText,
 )
 
 /**
@@ -87,8 +91,8 @@ fun bannersFor(
                 ProtectionBanner(
                     kind = Kind.POPUP_APPROVAL,
                     host = it,
-                    message = "A popup from $it was blocked.",
-                    primaryLabel = "Open anyway",
+                    message = UiText.of(R.string.protection_popup_blocked_message, it),
+                    primaryLabel = UiText.of(R.string.protection_open_anyway),
                 ),
             )
         }
@@ -97,8 +101,8 @@ fun bannersFor(
                 ProtectionBanner(
                     kind = Kind.HANDOFF,
                     host = it,
-                    message = "HyperDM blocked a redirect to $it.",
-                    primaryLabel = "Open",
+                    message = UiText.of(R.string.protection_handoff_blocked_message, it),
+                    primaryLabel = UiText.of(R.string.protection_open),
                 ),
             )
         }
@@ -107,8 +111,8 @@ fun bannersFor(
                 ProtectionBanner(
                     kind = Kind.EXTERNAL_LAUNCH,
                     host = it,
-                    message = "Open $it in another app?",
-                    primaryLabel = "Open app",
+                    message = UiText.of(R.string.protection_external_message, it),
+                    primaryLabel = UiText.of(R.string.protection_open_app),
                 ),
             )
         }
@@ -118,8 +122,8 @@ fun bannersFor(
                     ProtectionBanner(
                         kind = Kind.AD_NOTICE,
                         host = it,
-                        message = "Blocked by ad protection on $it.",
-                        primaryLabel = "Proceed",
+                        message = UiText.of(R.string.protection_ad_notice_message, it),
+                        primaryLabel = UiText.of(R.string.protection_proceed),
                     ),
                 )
             }
@@ -166,27 +170,27 @@ private fun redactHost(raw: String?): String? {
 // ---------------------------------------------------------------------------------------
 
 /** Spoken name for the affirmative action, including the redacted destination host. */
-private fun primaryActionLabel(banner: ProtectionBanner): String = when (banner.kind) {
-    Kind.POPUP_APPROVAL -> "Open popup from ${banner.host}"
-    Kind.HANDOFF -> "Proceed to ${banner.host}"
-    Kind.EXTERNAL_LAUNCH -> "Open ${banner.host} in another app"
-    Kind.AD_NOTICE -> "Proceed to ${banner.host}"
+private fun primaryActionLabel(banner: ProtectionBanner): UiText = when (banner.kind) {
+    Kind.POPUP_APPROVAL -> UiText.of(R.string.protection_open_popup_from, banner.host)
+    Kind.HANDOFF -> UiText.of(R.string.protection_proceed_to, banner.host)
+    Kind.EXTERNAL_LAUNCH -> UiText.of(R.string.protection_open_host_in_app, banner.host)
+    Kind.AD_NOTICE -> UiText.of(R.string.protection_proceed_to, banner.host)
 }
 
 /** Spoken name for the dismiss action, including the redacted destination host. */
-private fun dismissActionLabel(banner: ProtectionBanner): String = when (banner.kind) {
-    Kind.POPUP_APPROVAL -> "Dismiss popup from ${banner.host}"
-    Kind.HANDOFF -> "Dismiss redirect notice for ${banner.host}"
-    Kind.EXTERNAL_LAUNCH -> "Dismiss app launch for ${banner.host}"
-    Kind.AD_NOTICE -> "Dismiss ad notice for ${banner.host}"
+private fun dismissActionLabel(banner: ProtectionBanner): UiText = when (banner.kind) {
+    Kind.POPUP_APPROVAL -> UiText.of(R.string.protection_dismiss_popup, banner.host)
+    Kind.HANDOFF -> UiText.of(R.string.protection_dismiss_redirect, banner.host)
+    Kind.EXTERNAL_LAUNCH -> UiText.of(R.string.protection_dismiss_app_launch, banner.host)
+    Kind.AD_NOTICE -> UiText.of(R.string.protection_dismiss_ad, banner.host)
 }
 
 /** Concise banner title; the host is shown separately as the supporting line. */
-private fun bannerTitle(kind: Kind): String = when (kind) {
-    Kind.POPUP_APPROVAL -> "Popup blocked"
-    Kind.HANDOFF -> "Redirect blocked"
-    Kind.EXTERNAL_LAUNCH -> "Open in another app?"
-    Kind.AD_NOTICE -> "Ad protection"
+private fun bannerTitle(kind: Kind): UiText = when (kind) {
+    Kind.POPUP_APPROVAL -> UiText.of(R.string.protection_title_popup)
+    Kind.HANDOFF -> UiText.of(R.string.protection_title_handoff)
+    Kind.EXTERNAL_LAUNCH -> UiText.of(R.string.protection_title_external)
+    Kind.AD_NOTICE -> UiText.of(R.string.protection_title_ad)
 }
 
 /** Leading icon for [kind]; decorative, so it is always announced with a null description. */
@@ -235,6 +239,15 @@ fun ProtectionBannerRow(
     } else {
         MaterialTheme.colorScheme.onErrorContainer
     }
+    val title = bannerTitle(banner.kind).resolve()
+    val primaryLabel = banner.primaryLabel.resolve()
+    val primaryDescription = primaryActionLabel(banner).resolve()
+    val dismissDescription = dismissActionLabel(banner).resolve()
+    val stateLabel = if (notice) {
+        stringResource(R.string.protection_notice_for, banner.host)
+    } else {
+        stringResource(R.string.protection_awaiting_approval)
+    }
     Surface(color = container, contentColor = content) {
         Row(
             Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
@@ -248,7 +261,7 @@ fun ProtectionBannerRow(
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                 Text(
-                    text = bannerTitle(banner.kind),
+                    text = title,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -268,16 +281,12 @@ fun ProtectionBannerRow(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .semantics {
-                        contentDescription = primaryActionLabel(banner)
-                        stateDescription = if (notice) {
-                            "Notice for ${banner.host}"
-                        } else {
-                            "Awaiting your approval"
-                        }
+                        contentDescription = primaryDescription
+                        stateDescription = stateLabel
                     },
             ) {
                 Text(
-                    text = banner.primaryLabel,
+                    text = primaryLabel,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -288,7 +297,7 @@ fun ProtectionBannerRow(
             ) {
                 Icon(
                     imageVector = Icons.Default.Close,
-                    contentDescription = dismissActionLabel(banner),
+                    contentDescription = dismissDescription,
                     modifier = Modifier.size(20.dp),
                 )
             }

@@ -3,40 +3,47 @@ package com.hyperdm.app.browser
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Tab
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -57,9 +64,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -67,12 +78,17 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hyperdm.app.R
 import com.hyperdm.app.downloads.DownloadSheetContent
+import com.hyperdm.app.downloads.MediaPreview
 import com.hyperdm.app.downloads.VideoReadyBanner
+import com.hyperdm.app.ui.theme.HyperDMSemanticColors
+import com.hyperdm.browser.session.PrivacyMode
 import com.hyperdm.browser.tabs.TabEvent
 import com.hyperdm.browser.tabs.TabLoadState
 import org.mozilla.geckoview.GeckoView
@@ -80,8 +96,8 @@ import org.mozilla.geckoview.GeckoView
 /**
  * The browsing surface: the adaptive toolbar and its chrome above the active GeckoView.
  *
- * Fullscreen is a user toggle (the icon beside the tab chip, or the overflow item at compact
- * width). While active it hides this screen's chrome and the system bars, leaving the web
+ * Fullscreen is a user toggle in the toolbar overflow. While active it hides this screen's
+ * chrome and the system bars, leaving the web
  * content plus a floating exit button. There is intentionally no scroll-to-hide: GeckoView's
  * scroll position is not exposed to this screen without changing [BrowserViewModel], so the
  * toggle is the only trigger. Back exits fullscreen first, and the system bars are restored
@@ -97,6 +113,15 @@ fun BrowserScreen(
     onOpenTabs: () -> Unit,
     onFullscreenChange: (Boolean) -> Unit = {},
     onOpenDownloads: () -> Unit = {},
+    onOpenBookmarks: () -> Unit = {},
+    onOpenHistory: () -> Unit = {},
+    onOpenScheduler: () -> Unit = {},
+    onOpenClipboardLinks: () -> Unit = {},
+    onOpenPageResources: () -> Unit = {},
+    onOpenQr: () -> Unit = {},
+    onOpenClearData: () -> Unit = {},
+    onOpenPlayer: (String) -> Unit = {},
+    onTranslatePage: (String) -> Unit = {},
 ) {
     val tabs by viewModel.tabs.collectAsStateWithLifecycle()
     val selected by viewModel.selectedTab.collectAsStateWithLifecycle()
@@ -106,6 +131,9 @@ fun BrowserScreen(
     val videoReady by viewModel.videoReady.collectAsStateWithLifecycle()
     val revealed by viewModel.revealed.collectAsStateWithLifecycle()
     val sheetOpen by viewModel.sheetOpen.collectAsStateWithLifecycle()
+    val batchSelected by viewModel.batchSelected.collectAsStateWithLifecycle()
+    val contextTarget by viewModel.contextMenuTarget.collectAsStateWithLifecycle()
+    val contextPreview by viewModel.contextPreview.collectAsStateWithLifecycle()
     val pendingHandoff by viewModel.pendingHandoff.collectAsStateWithLifecycle()
     val pendingExternalLaunch by viewModel.pendingExternalLaunch.collectAsStateWithLifecycle()
     val popupApproval by viewModel.popupApproval.collectAsStateWithLifecycle()
@@ -113,6 +141,7 @@ fun BrowserScreen(
     val permissionPrompt by viewModel.permissionPrompt.collectAsStateWithLifecycle()
     val protection by viewModel.protectionState.collectAsStateWithLifecycle()
     val protectionOpen by viewModel.protectionPanelOpen.collectAsStateWithLifecycle()
+    val aiRankingStatus by viewModel.aiRankingStatus.collectAsStateWithLifecycle()
     // The sheet renders one preview at a time, so it follows the group whose quality the user
     // last selected; the main group is the initial choice.
     var previewGroupId by remember { mutableStateOf<String?>(null) }
@@ -152,6 +181,19 @@ fun BrowserScreen(
         if (input.isNotBlank()) viewModel.openUrl(normalize(input))
         address = ""
     }
+
+    /** Shares the current page through the system chooser; the raw URL is never logged. */
+    fun sharePage() {
+        val url = selected?.url?.takeIf { it.isNotBlank() } ?: return
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, url)
+            selected?.title?.takeIf { it.isNotBlank() }?.let { putExtra(Intent.EXTRA_SUBJECT, it) }
+        }
+        context.startActivity(
+            Intent.createChooser(send, context.getString(R.string.browser_share_page_chooser)),
+        )
+    }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val view = LocalView.current
@@ -184,6 +226,10 @@ fun BrowserScreen(
 
     // Back leaves fullscreen before it navigates, restoring the toolbar and bottom navigation.
     BackHandler(enabled = fullscreen) { fullscreen = false }
+    // Registered after the fullscreen handler: the last enabled handler wins, and the
+    // protection panel is the topmost layer, so Back closes it before leaving fullscreen
+    // or letting the page navigate underneath it.
+    BackHandler(enabled = protectionOpen) { viewModel.closeProtectionPanel() }
 
     LaunchedEffect(Unit) {
         // Links delivered by ACTION_VIEW (also while running) open once, in a new tab.
@@ -191,6 +237,15 @@ fun BrowserScreen(
             if (url != null) {
                 viewModel.openUrl(url)
                 PendingOpenUrl.set(null)
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        // A validated link batch from the clipboard feature opens as background tabs.
+        PendingUrlBurst.urls.collect { urls ->
+            if (urls.isNotEmpty()) {
+                viewModel.openBurstFromUi(urls)
+                PendingUrlBurst.set(emptyList())
             }
         }
     }
@@ -210,10 +265,11 @@ fun BrowserScreen(
     LaunchedEffect(Unit) {
         viewModel.tabEvents.collect { event ->
             when (event) {
-                is TabEvent.LimitReached ->
-                    snackbarHostState.showSnackbar("Tab limit reached: ${event.limit} tabs open.")
+                is TabEvent.LimitReached -> snackbarHostState.showSnackbar(
+                    context.getString(R.string.browser_tab_limit_reached, event.limit),
+                )
                 is TabEvent.TabCrashed ->
-                    snackbarHostState.showSnackbar("A tab's renderer crashed. Open Tabs to retry it.")
+                    snackbarHostState.showSnackbar(context.getString(R.string.browser_renderer_crashed))
             }
         }
     }
@@ -241,6 +297,56 @@ fun BrowserScreen(
                     onDownload = { viewModel.openSheet() },
                     downloadCount = sheetState.confirmedVideoCount,
                     onOpenTabs = onOpenTabs,
+                    onNewTab = { viewModel.newTab(privateTab = false) },
+                    onNewIncognitoTab = { viewModel.newTab(privateTab = true) },
+                    onOpenDownloads = onOpenDownloads,
+                    onOpenBookmarks = onOpenBookmarks,
+                    onOpenHistory = onOpenHistory,
+                    onOpenScheduler = onOpenScheduler,
+                    onOpenClipboardLinks = onOpenClipboardLinks,
+                    onOpenPageResources = {
+                        val pageUrl = selected?.url ?: ""
+                        val host = pageUrl.takeIf { it.isNotBlank() }
+                            ?.let { com.hyperdm.core.network.UrlRedaction.hostLabel(it) }
+                        val rows = buildList {
+                            host?.let {
+                                add(
+                                    com.hyperdm.app.features.pageresources.PageResourceRow(
+                                        label = "Page", value = it,
+                                        kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.INFO,
+                                    ),
+                                )
+                            }
+                            add(
+                                com.hyperdm.app.features.pageresources.PageResourceRow(
+                                    label = "Security",
+                                    value = if (pageUrl.startsWith("https://", ignoreCase = true)) {
+                                        "HTTPS"
+                                    } else {
+                                        "Not secure"
+                                    },
+                                    kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.INFO,
+                                ),
+                            )
+                            protection?.recentBlocks?.take(20)?.forEach { event ->
+                                add(
+                                    com.hyperdm.app.features.pageresources.PageResourceRow(
+                                        label = event.reason.name,
+                                        value = event.destinationHost,
+                                        kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.BLOCKED,
+                                    ),
+                                )
+                            }
+                        }
+                        PendingPageResources.set(rows)
+                        onOpenPageResources()
+                    },
+                    onOpenQr = onOpenQr,
+                    onOpenClearData = onOpenClearData,
+                    onOpenPlayer = onOpenPlayer,
+                    onTranslatePage = onTranslatePage,
+                    onCloneTab = { viewModel.cloneSelectedTab() },
+                    onSharePage = { sharePage() },
                     onProtection = { viewModel.openProtectionPanel() },
                     onToggleFullscreen = {
                         focusManager.clearFocus()
@@ -253,11 +359,13 @@ fun BrowserScreen(
                 }
                 selected?.takeIf { it.state == TabLoadState.LOADING }?.let { loading ->
                     val percent = loading.progress
+                    val loadingDescription =
+                        stringResource(R.string.browser_loading_page, percent)
                     LinearProgressIndicator(
                         progress = { percent / 100f },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics { stateDescription = "Loading page: $percent%" },
+                            .semantics { stateDescription = loadingDescription },
                     )
                 }
                 ProtectionBannerColumn(
@@ -305,13 +413,13 @@ fun BrowserScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = failed.lastError ?: "This tab failed to load.",
+                                text = failed.lastError ?: stringResource(R.string.browser_tab_failed),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(onClick = { viewModel.retryTab(failed.tabId) }) {
-                                Text("Retry")
+                                Text(stringResource(R.string.browser_retry))
                             }
                         }
                     }
@@ -326,7 +434,7 @@ fun BrowserScreen(
                     )
                 } else if (current == null) {
                     Text(
-                        text = "Preparing tab…",
+                        text = stringResource(R.string.browser_preparing_tab),
                         modifier = Modifier.align(Alignment.Center),
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -349,6 +457,17 @@ fun BrowserScreen(
                         onRelax = { viewModel.relaxProtection() },
                         onClose = { viewModel.closeProtectionPanel() },
                         modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+                aiRankingStatus?.let { status ->
+                    // Overlaid, not inserted above the page: showing or clearing it never
+                    // resizes the web content. The end padding keeps it clear of the
+                    // fullscreen exit button.
+                    AiRankingStatusLine(
+                        status = status,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 12.dp, end = 64.dp, top = 8.dp),
                     )
                 }
                 if (fullscreen) {
@@ -384,17 +503,47 @@ fun BrowserScreen(
             onHideReveal = { viewModel.clearReveal() },
             previewSource = previewSource,
             previewDataSourceFactory = previewFactory,
+            batchSelectedIds = batchSelected,
+            onToggleBatch = { viewModel.toggleBatchLink(it) },
+            onConfirmBatch = { viewModel.confirmBatchLinks() },
+            onClearBatch = { viewModel.clearBatchLinks() },
         )
+    }
+
+    // The long-press menu is modal: tap-outside and Back dismiss it through the tab that
+    // reported the target, and every row dismisses it by dispatching its action.
+    contextTarget?.let { target ->
+        ContextMenuSheet(
+            target = target,
+            requireDownloadConfirmation = selected?.privacyMode == PrivacyMode.PRIVATE,
+            onDismiss = { viewModel.dismissContextMenu() },
+            onAction = { action -> viewModel.performContextMenuAction(action) },
+        )
+    }
+
+    // Preview reuses the native media preview; it exists only while this state is set.
+    contextPreview?.let { source ->
+        Dialog(onDismissRequest = { viewModel.closeContextPreview() }) {
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp,
+            ) {
+                MediaPreview(
+                    source = source,
+                    dataSourceFactory = viewModel.previewDataSourceFactory(source),
+                    onClose = { viewModel.closeContextPreview() },
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                )
+            }
+        }
     }
 }
 
 /**
- * One compact toolbar: navigation icons, a full-width address pill, the media download entry,
- * and the tab-count chip. There is no second URL row - submitting happens from the pill.
- *
- * At phone width (360 dp and up to [COMPACT_TOOLBAR_MAX_WIDTH]) the reload, protection and
- * download actions collapse into a single overflow button so the address pill keeps the
- * remaining width; wider layouts show them inline. Every icon button is a 48 dp target.
+ * One compact 1DM toolbar: navigation icons, the address pill (TLS status, URL field and
+ * reload), the tab-count chip, the media download entry and the overflow. There is no second
+ * URL row - submitting happens from the pill. Every icon button is a 48 dp target.
  */
 @Composable
 private fun BrowserToolbar(
@@ -412,149 +561,380 @@ private fun BrowserToolbar(
     reloadEnabled: Boolean,
     onDownload: () -> Unit,
     onOpenTabs: () -> Unit,
+    onNewTab: () -> Unit,
+    onNewIncognitoTab: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onOpenBookmarks: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenScheduler: () -> Unit,
+    onOpenClipboardLinks: () -> Unit,
+    onOpenPageResources: () -> Unit,
+    onOpenQr: () -> Unit,
+    onOpenClearData: () -> Unit,
+    onOpenPlayer: (String) -> Unit,
+    onTranslatePage: (String) -> Unit,
+    onCloneTab: () -> Unit,
+    onSharePage: () -> Unit,
     onProtection: () -> Unit,
     onToggleFullscreen: () -> Unit,
 ) {
-    Surface(color = MaterialTheme.colorScheme.surface) {
+    Surface(
+        color = HyperDMSemanticColors.toolbar,
+        contentColor = HyperDMSemanticColors.onToolbar,
+    ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val compact = maxWidth < COMPACT_TOOLBAR_MAX_WIDTH
+            // Below this width the chip would squeeze the address field to a few characters,
+            // so its action moves into the overflow instead of disappearing.
+            val showTabChip = maxWidth >= TAB_CHIP_MIN_WIDTH
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = onBack, enabled = backEnabled, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
-                IconButton(onClick = onForward, enabled = forwardEnabled, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
-                }
-                if (!compact) {
-                    IconButton(onClick = onReload, enabled = reloadEnabled, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Reload")
-                    }
-                }
-                AddressField(
+                ToolbarIconButton(
+                    onClick = onBack,
+                    enabled = backEnabled,
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.browser_back),
+                )
+                ToolbarIconButton(
+                    onClick = onForward,
+                    enabled = forwardEnabled,
+                    icon = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = stringResource(R.string.browser_forward),
+                )
+                AddressPill(
                     address = address,
                     currentUrl = currentUrl,
                     onAddressChange = onAddressChange,
                     onSubmit = onSubmit,
+                    onReload = onReload,
+                    reloadEnabled = reloadEnabled,
                     modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                 )
-                if (compact) {
-                    BrowserOverflowMenu(
-                        reloadEnabled = reloadEnabled,
-                        downloadCount = downloadCount,
-                        onReload = onReload,
-                        onProtection = onProtection,
-                        onDownload = onDownload,
-                        onToggleFullscreen = onToggleFullscreen,
-                    )
-                } else {
-                    IconButton(onClick = onProtection, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Filled.Shield, contentDescription = "Site protection")
-                    }
-                    IconButton(onClick = onDownload, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Filled.Download, contentDescription = "Download media ($downloadCount)")
-                    }
-                    IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Filled.Fullscreen, contentDescription = "Enter fullscreen")
-                    }
-                }
-                AssistChip(
-                    onClick = onOpenTabs,
-                    label = { Text("$tabCount") },
-                    leadingIcon = {
-                        Icon(Icons.Filled.Tab, contentDescription = null, modifier = Modifier.size(14.dp))
-                    },
-                    modifier = Modifier.semantics { contentDescription = "Tabs ($tabCount)" },
+                if (showTabChip) TabCountChip(count = tabCount, onClick = onOpenTabs)
+                ToolbarIconButton(
+                    onClick = onDownload,
+                    icon = Icons.Filled.Download,
+                    contentDescription = stringResource(
+                        R.string.browser_download_media,
+                        downloadCount,
+                    ),
+                )
+                BrowserOverflowMenu(
+                    reloadEnabled = reloadEnabled,
+                    shareEnabled = currentUrl.isNotBlank(),
+                    tabCount = tabCount,
+                    showTabsItem = !showTabChip,
+                    currentUrl = currentUrl,
+                    onNewTab = onNewTab,
+                    onNewIncognitoTab = onNewIncognitoTab,
+                    onOpenDownloads = onOpenDownloads,
+                    onOpenBookmarks = onOpenBookmarks,
+                    onOpenHistory = onOpenHistory,
+                    onOpenScheduler = onOpenScheduler,
+                    onOpenClipboardLinks = onOpenClipboardLinks,
+                    onOpenPageResources = onOpenPageResources,
+                    onOpenQr = onOpenQr,
+                    onOpenClearData = onOpenClearData,
+                    onOpenPlayer = onOpenPlayer,
+                    onTranslatePage = onTranslatePage,
+                    onCloneTab = onCloneTab,
+                    onReload = onReload,
+                    onSharePage = onSharePage,
+                    onProtection = onProtection,
+                    onOpenTabs = onOpenTabs,
+                    onToggleFullscreen = onToggleFullscreen,
                 )
             }
         }
     }
 }
 
-/** Address pill: labelled field, IME Go, and an explicit Go action. */
+/** 48 dp icon action with white content on the brand toolbar. */
 @Composable
-private fun AddressField(
+private fun ToolbarIconButton(
+    onClick: () -> Unit,
+    icon: ImageVector,
+    contentDescription: String,
+    enabled: Boolean = true,
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.size(48.dp),
+        colors = IconButtonDefaults.iconButtonColors(
+            contentColor = HyperDMSemanticColors.onToolbar,
+            disabledContentColor = HyperDMSemanticColors.onToolbar.copy(alpha = 0.38f),
+        ),
+    ) {
+        Icon(icon, contentDescription = contentDescription)
+    }
+}
+
+/** The open-tab count as a compact chip on the toolbar. */
+@Composable
+private fun TabCountChip(count: Int, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(percent = 50),
+        color = HyperDMSemanticColors.onToolbar.copy(alpha = 0.18f),
+        contentColor = HyperDMSemanticColors.onToolbar,
+        modifier = Modifier
+            .padding(end = 4.dp)
+            .clickable(role = Role.Button, onClick = onClick),
+    ) {
+        Row(
+            Modifier.heightIn(min = 32.dp).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Filled.Tab,
+                contentDescription = stringResource(R.string.browser_tabs_count, count),
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = stringResource(R.string.browser_tab_count_label, count),
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+    }
+}
+
+/**
+ * The 1DM address pill: TLS status, the editable URL field and reload, inside one rounded
+ * surface. While editing, the field holds only what the user typed; the current URL
+ * reappears when the field loses focus instead of being edited in place.
+ */
+@Composable
+private fun AddressPill(
     address: String,
     currentUrl: String,
     onAddressChange: (String) -> Unit,
     onSubmit: () -> Unit,
+    onReload: () -> Unit,
+    reloadEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    OutlinedTextField(
-        // While editing, the field holds only what the user typed; the current URL
-        // reappears as a placeholder instead of being edited in place.
-        value = address.ifEmpty { if (focused) "" else currentUrl },
-        onValueChange = onAddressChange,
-        singleLine = true,
-        modifier = modifier.onFocusChanged { focused = it.isFocused },
-        label = { Text("Address") },
-        placeholder = { Text(currentUrl.ifBlank { "Search or enter address" }, maxLines = 1) },
-        textStyle = MaterialTheme.typography.bodyMedium,
-        shape = MaterialTheme.shapes.extraLarge,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { onSubmit() }),
-        trailingIcon = {
-            IconButton(onClick = onSubmit) {
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Go to address")
+    val addressLabel = stringResource(R.string.browser_address_label)
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(percent = 50),
+        color = HyperDMSemanticColors.addressField,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Row(
+            Modifier.heightIn(min = 44.dp).padding(start = 12.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SslStatusIcon(url = currentUrl)
+            Spacer(Modifier.width(8.dp))
+            BasicTextField(
+                value = address.ifEmpty { if (focused) "" else currentUrl },
+                onValueChange = onAddressChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    color = MaterialTheme.colorScheme.onSurface,
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier
+                    .weight(1f)
+                    // An empty BasicTextField measures to zero width inside a wrap-content
+                    // Row, which leaves the pill with no visible, tappable field on a fresh
+                    // launch. The old OutlinedTextField carried an intrinsic minimum; this
+                    // one does not, so the floor is set here.
+                    .defaultMinSize(minWidth = 120.dp)
+                    .onFocusChanged { focused = it.isFocused }
+                    .semantics { contentDescription = addressLabel },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { onSubmit() }),
+                decorationBox = { innerTextField ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        val shown = address.ifEmpty { if (focused) "" else currentUrl }
+                        if (shown.isEmpty()) {
+                            Text(
+                                text = stringResource(R.string.browser_address_placeholder),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        innerTextField()
+                    }
+                },
+            )
+            IconButton(
+                onClick = onReload,
+                enabled = reloadEnabled,
+                modifier = Modifier.size(40.dp),
+                colors = IconButtonDefaults.iconButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    disabledContentColor =
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+                ),
+            ) {
+                Icon(
+                    Icons.Filled.Refresh,
+                    contentDescription = stringResource(R.string.browser_reload),
+                    modifier = Modifier.size(20.dp),
+                )
             }
+        }
+    }
+}
+
+/** TLS status of the shown document: lock for HTTPS, warning otherwise. */
+@Composable
+private fun SslStatusIcon(url: String) {
+    val secure = url.startsWith("https://")
+    val hasPage = url.isNotBlank()
+    Icon(
+        imageVector = when {
+            secure -> Icons.Filled.Lock
+            hasPage -> Icons.Filled.Warning
+            else -> Icons.Filled.Info
         },
+        contentDescription = when {
+            secure -> "Secure connection"
+            hasPage -> "Not secure"
+            else -> "No page loaded"
+        },
+        tint = when {
+            secure -> HyperDMSemanticColors.tlsValid
+            hasPage -> HyperDMSemanticColors.tlsNone
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        modifier = Modifier.size(18.dp),
     )
 }
 
-/** Compact replacement for the inline reload, protection and download buttons. */
+/**
+ * The overflow: one long, single-column list of text items (never a grid), holding the
+ * secondary page actions while Download and the tab chip stay on the toolbar.
+ */
 @Composable
 private fun BrowserOverflowMenu(
     reloadEnabled: Boolean,
-    downloadCount: Int,
+    shareEnabled: Boolean,
+    tabCount: Int,
+    showTabsItem: Boolean,
+    currentUrl: String,
+    onNewTab: () -> Unit,
+    onNewIncognitoTab: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onOpenBookmarks: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenScheduler: () -> Unit,
+    onOpenClipboardLinks: () -> Unit,
+    onOpenPageResources: () -> Unit,
+    onOpenQr: () -> Unit,
+    onOpenClearData: () -> Unit,
+    onOpenPlayer: (String) -> Unit,
+    onTranslatePage: (String) -> Unit,
+    onCloneTab: () -> Unit,
     onReload: () -> Unit,
+    onSharePage: () -> Unit,
     onProtection: () -> Unit,
-    onDownload: () -> Unit,
+    onOpenTabs: () -> Unit,
     onToggleFullscreen: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { expanded = true }, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Filled.MoreVert, contentDescription = "More options")
-        }
+        ToolbarIconButton(
+            onClick = { expanded = true },
+            icon = Icons.Filled.MoreVert,
+            contentDescription = stringResource(R.string.browser_more_options),
+        )
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(
-                text = { Text("Reload") },
-                onClick = {
+            OverflowItem(stringResource(R.string.browser_new_tab)) {
+                expanded = false
+                onNewTab()
+            }
+            OverflowItem(stringResource(R.string.browser_new_incognito_tab)) {
+                expanded = false
+                onNewIncognitoTab()
+            }
+            OverflowItem(stringResource(R.string.browser_open_downloads)) {
+                expanded = false
+                onOpenDownloads()
+            }
+            OverflowItem(stringResource(R.string.browser_bookmarks)) {
+                expanded = false
+                onOpenBookmarks()
+            }
+            OverflowItem(stringResource(R.string.browser_history)) {
+                expanded = false
+                onOpenHistory()
+            }
+            OverflowItem(stringResource(R.string.browser_scheduler)) {
+                expanded = false
+                onOpenScheduler()
+            }
+            OverflowItem(stringResource(R.string.browser_clipboard_links)) {
+                expanded = false
+                onOpenClipboardLinks()
+            }
+            OverflowItem(stringResource(R.string.browser_page_resources)) {
+                expanded = false
+                onOpenPageResources()
+            }
+            OverflowItem(stringResource(R.string.browser_scan_qr)) {
+                expanded = false
+                onOpenQr()
+            }
+            OverflowItem(stringResource(R.string.browser_clone_tab)) {
+                expanded = false
+                onCloneTab()
+            }
+            OverflowItem("Clear browsing data") {
+                expanded = false
+                onOpenClearData()
+            }
+            OverflowItem("Translate page", enabled = currentUrl.isNotBlank()) {
+                expanded = false
+                onTranslatePage(currentUrl)
+            }
+            OverflowItem("Video overlay", enabled = currentUrl.isNotBlank()) {
+                expanded = false
+                onOpenPlayer(currentUrl)
+            }
+            OverflowItem(stringResource(R.string.browser_reload), enabled = reloadEnabled) {
+                expanded = false
+                onReload()
+            }
+            OverflowItem(stringResource(R.string.browser_share_page), enabled = shareEnabled) {
+                expanded = false
+                onSharePage()
+            }
+            OverflowItem(stringResource(R.string.browser_site_protection)) {
+                expanded = false
+                onProtection()
+            }
+            if (showTabsItem) {
+                OverflowItem(stringResource(R.string.browser_tabs_count, tabCount)) {
                     expanded = false
-                    onReload()
-                },
-                enabled = reloadEnabled,
-                leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
-            )
-            DropdownMenuItem(
-                text = { Text("Site protection") },
-                onClick = {
-                    expanded = false
-                    onProtection()
-                },
-                leadingIcon = { Icon(Icons.Filled.Shield, contentDescription = null) },
-            )
-            DropdownMenuItem(
-                text = { Text("Download media ($downloadCount)") },
-                onClick = {
-                    expanded = false
-                    onDownload()
-                },
-                leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
-            )
-            DropdownMenuItem(
-                text = { Text("Fullscreen") },
-                onClick = {
-                    expanded = false
-                    onToggleFullscreen()
-                },
-                leadingIcon = { Icon(Icons.Filled.Fullscreen, contentDescription = null) },
-            )
+                    onOpenTabs()
+                }
+            }
+            OverflowItem(stringResource(R.string.browser_fullscreen)) {
+                expanded = false
+                onToggleFullscreen()
+            }
         }
     }
+}
+
+@Composable
+private fun OverflowItem(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label, style = MaterialTheme.typography.bodyMedium) },
+        onClick = onClick,
+        enabled = enabled,
+    )
 }
 
 /**
@@ -583,10 +963,38 @@ private fun FullscreenExitButton(onClick: () -> Unit, modifier: Modifier = Modif
         IconButton(onClick = onClick, modifier = Modifier.fillMaxSize()) {
             Icon(
                 Icons.Filled.FullscreenExit,
-                contentDescription = "Exit fullscreen",
+                contentDescription = stringResource(R.string.browser_exit_fullscreen),
                 tint = MaterialTheme.colorScheme.onSurface,
             )
         }
+    }
+}
+
+/**
+ * A quiet one-line report of the last optional AI ranking attempt.
+ *
+ * The view model already reduces it to a short, redacted message, but anything URL-shaped is
+ * refused here as well so a future producer cannot leak an address into the browser chrome.
+ * The line is plain text: it has nothing to activate, so it never takes focus, and it is
+ * capped to one line with ellipsis so long messages cannot break a 360 dp layout.
+ */
+@Composable
+private fun AiRankingStatusLine(status: String, modifier: Modifier = Modifier) {
+    if (status.contains("://")) return
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f),
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        tonalElevation = 1.dp,
+    ) {
+        Text(
+            text = status,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
     }
 }
 
@@ -600,8 +1008,11 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-/** Below this toolbar width the secondary actions move into the overflow menu. */
-private val COMPACT_TOOLBAR_MAX_WIDTH = 480.dp
+/**
+ * Below this toolbar width the tab-count chip moves into the overflow: five 48 dp actions plus
+ * the chip would leave the address pill only a few characters on a 360 dp phone.
+ */
+private val TAB_CHIP_MIN_WIDTH = 420.dp
 
 private fun normalize(input: String): String = when {
     input.startsWith("http://") || input.startsWith("https://") -> input

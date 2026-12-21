@@ -1,5 +1,7 @@
 package com.hyperdm.app.browser
 
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.UiText
 import com.hyperdm.browser.protection.ApprovalDisposition
 import com.hyperdm.browser.protection.BlockEvent
 import com.hyperdm.browser.protection.BlockReason
@@ -36,19 +38,37 @@ class ProtectionPanelModelTest {
     fun `countdown formats minutes and seconds at several now values`() {
         val state = relaxedState(expiresAtEpochMs = 600_000L)
 
-        assertEquals("expires in 10m 0s", panelModel(state, nowMs = 0L).relaxation!!.remainingLabel)
-        assertEquals("expires in 8m 55s", panelModel(state, nowMs = 65_000L).relaxation!!.remainingLabel)
-        assertEquals("expires in 0m 1s", panelModel(state, nowMs = 599_000L).relaxation!!.remainingLabel)
+        assertEquals(
+            UiText.of(R.string.protection_expires_in, 10L, 0L),
+            panelModel(state, nowMs = 0L).relaxation!!.remainingLabel,
+        )
+        assertEquals(
+            UiText.of(R.string.protection_expires_in, 8L, 55L),
+            panelModel(state, nowMs = 65_000L).relaxation!!.remainingLabel,
+        )
+        assertEquals(
+            UiText.of(R.string.protection_expires_in, 0L, 1L),
+            panelModel(state, nowMs = 599_000L).relaxation!!.remainingLabel,
+        )
         // A sub-second remainder rounds up instead of showing "0m 0s" while active.
-        assertEquals("expires in 0m 1s", panelModel(state, nowMs = 599_500L).relaxation!!.remainingLabel)
+        assertEquals(
+            UiText.of(R.string.protection_expires_in, 0L, 1L),
+            panelModel(state, nowMs = 599_500L).relaxation!!.remainingLabel,
+        )
     }
 
     @Test
     fun `countdown is expired at and after the expiry`() {
         val state = relaxedState(expiresAtEpochMs = 600_000L)
 
-        assertEquals("expired", panelModel(state, nowMs = 600_000L).relaxation!!.remainingLabel)
-        assertEquals("expired", panelModel(state, nowMs = 900_000L).relaxation!!.remainingLabel)
+        assertEquals(
+            UiText.of(R.string.protection_expired),
+            panelModel(state, nowMs = 600_000L).relaxation!!.remainingLabel,
+        )
+        assertEquals(
+            UiText.of(R.string.protection_expired),
+            panelModel(state, nowMs = 900_000L).relaxation!!.remainingLabel,
+        )
     }
 
     @Test
@@ -56,7 +76,7 @@ class ProtectionPanelModelTest {
         val state = relaxedState(expiresAtEpochMs = 0L)
 
         assertEquals(
-            "until you leave the site",
+            UiText.of(R.string.protection_until_leave),
             panelModel(state, nowMs = 123_456L).relaxation!!.remainingLabel,
         )
     }
@@ -85,10 +105,16 @@ class ProtectionPanelModelTest {
         val model = panelModel(state, nowMs = 0L)
 
         assertEquals("example.com", model.relaxation!!.siteLabel)
-        assertEquals(listOf("Blocked ad on ads.example.com"), model.events)
-        assertFalse(model.relaxation!!.siteLabel.contains("secret"))
-        assertFalse(model.relaxation!!.siteLabel.contains("/"))
-        assertTrue(model.events.none { it.contains("secret") || it.contains("?") })
+        assertEquals(
+            listOf(UiText.of(R.string.protection_blocked_ad_on, "ads.example.com")),
+            model.events,
+        )
+        assertFalse(model.relaxation!!.siteLabel!!.contains("secret"))
+        assertFalse(model.relaxation!!.siteLabel!!.contains("/"))
+        assertTrue(
+            model.events.flatMap { it.args }
+                .none { arg -> arg.toString().contains("secret") || arg.toString().contains("?") },
+        )
     }
 
     // -------------------------------------------------------------- event order
@@ -102,8 +128,8 @@ class ProtectionPanelModelTest {
         val model = panelModel(TabProtectionState(recentBlocks = blocks), nowMs = 0L)
 
         assertEquals(20, model.events.size)
-        assertEquals("Blocked ad on host24.example", model.events.first())
-        assertEquals("Blocked ad on host5.example", model.events.last())
+        assertEquals(UiText.of(R.string.protection_blocked_ad_on, "host24.example"), model.events.first())
+        assertEquals(UiText.of(R.string.protection_blocked_ad_on, "host5.example"), model.events.last())
     }
 
     @Test
@@ -120,11 +146,11 @@ class ProtectionPanelModelTest {
 
         assertEquals(
             listOf(
-                "Blocked ad on e.example",
-                "Blocked navigation on d.example",
-                "Popup blocked on c.example",
-                "App launch blocked on b.example",
-                "Download blocked on a.example",
+                UiText.of(R.string.protection_blocked_ad_on, "e.example"),
+                UiText.of(R.string.protection_blocked_navigation_on, "d.example"),
+                UiText.of(R.string.protection_popup_blocked_on, "c.example"),
+                UiText.of(R.string.protection_app_launch_blocked_on, "b.example"),
+                UiText.of(R.string.protection_download_blocked_on, "a.example"),
             ),
             panelModel(state, nowMs = 0L).events,
         )
@@ -137,7 +163,7 @@ class ProtectionPanelModelTest {
         val model = panelModel(TabProtectionState(), nowMs = 0L)
 
         assertNull(model.relaxation)
-        assertEquals("Standard protection", model.levelLabel)
+        assertEquals(UiText.of(R.string.protection_level_standard), model.levelLabel)
         assertEquals(0, model.blockedCount)
         assertEquals(0, model.pendingCount)
         assertTrue(model.events.isEmpty())
@@ -167,14 +193,14 @@ class ProtectionPanelModelTest {
 
         assertEquals(2, model.blockedCount)
         assertEquals(1, model.pendingCount)
-        assertEquals("Standard protection", model.levelLabel)
+        assertEquals(UiText.of(R.string.protection_level_standard), model.levelLabel)
     }
 
     @Test
     fun `relaxed state is labelled and undoable`() {
         val model = panelModel(relaxedState(expiresAtEpochMs = 600_000L), nowMs = 0L)
 
-        assertEquals("Protection relaxed", model.levelLabel)
+        assertEquals(UiText.of(R.string.protection_level_relaxed), model.levelLabel)
         assertTrue(model.relaxation!!.canUndo)
     }
 }

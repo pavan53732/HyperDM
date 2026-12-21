@@ -1,5 +1,6 @@
 package com.hyperdm.browser.session
 
+import com.hyperdm.browser.context.ContextMenuTarget
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -39,6 +40,13 @@ class TabSession private constructor(
     /** New document ids, emitted when a top-level navigation commits. */
     private val _committedDocuments = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val committedDocuments: SharedFlow<String> = _committedDocuments.asSharedFlow()
+
+    /**
+     * The long-press target currently showing a context menu, or null when no menu is open.
+     * A new valid press replaces the open target; a document change dismisses it.
+     */
+    private val _contextMenuTarget = MutableStateFlow<ContextMenuTarget?>(null)
+    val contextMenuTarget: StateFlow<ContextMenuTarget?> = _contextMenuTarget.asStateFlow()
 
     private val _documentListeners = mutableListOf<(oldDocumentId: String, newDocumentId: String) -> Unit>()
 
@@ -105,6 +113,8 @@ class TabSession private constructor(
         val old = _navigation.value.documentId
         val next = documentIds.next()
         _navigation.value = _navigation.value.copy(documentId = next, url = url, loading = false)
+        // A menu belongs to the document it was raised on; never carry it across a commit.
+        _contextMenuTarget.value = null
         _committedDocuments.tryEmit(next)
         _documentListeners.toList().forEach { it(old, next) }
         if (!isPrivate) historyRecorder?.recordCommittedVisit(this, url)
@@ -134,6 +144,21 @@ class TabSession private constructor(
     override fun onLoadError(url: String, errorCode: Int) {
         _navigation.value = _navigation.value.copy(loading = false)
         touch()
+    }
+
+    /**
+     * Raises the context menu for [target], replacing any open menu. A target that derives
+     * no actions (a press on neither a link nor media) raises nothing.
+     */
+    override fun onContextMenu(target: ContextMenuTarget) {
+        if (target.actions().isEmpty()) return
+        _contextMenuTarget.value = target
+        touch()
+    }
+
+    /** Closes the context menu, if one is open. */
+    fun dismissContextMenu() {
+        _contextMenuTarget.value = null
     }
 
     // ------------------------------------------------------ document-change invalidation

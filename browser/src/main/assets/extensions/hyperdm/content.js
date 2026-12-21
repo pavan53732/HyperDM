@@ -1,10 +1,16 @@
 // Enumerates media declared in the page DOM and forwards it to the background script.
-// Reads only media element attributes (src/currentSrc/type) and og:video metadata.
-// It never reads page text, titles, forms, storage, cookies or headers.
+// Reads only media element attributes (src/currentSrc/type), og media metadata and
+// JSON-LD media objects. It never reads page text, titles, forms, storage, cookies or headers.
 
 (function () {
   const MAX_URLS = 32;
   const MAX_URL_LENGTH = 2048;
+  const MAX_JSON_SCRIPTS = 8;
+  const MAX_JSON_LENGTH = 64 * 1024;
+  const MAX_JSON_DEPTH = 8;
+  const MUTATION_BUDGET_MS = 30000;
+  const MUTATION_COALESCE_MS = 150;
+  const MAX_MUTATION_NODES = 256;
   const reported = new Set();
 
   // Resolves against the document base URL and keeps only absolute http(s) links.
@@ -22,6 +28,23 @@
     }
     if (!/^https?:\/\//i.test(resolved)) return null;
     return resolved;
+  }
+
+  // JSON-LD must already carry an absolute http(s) URL; unlike element
+  // attributes it is not resolved against the document base URL.
+  function absoluteOnlyHttpUrl(value) {
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    if (!trimmed || trimmed.length > MAX_URL_LENGTH) return null;
+    if (!/^https?:\/\//i.test(trimmed)) return null;
+    let parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch (e) {
+      return null;
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.href;
   }
 
   function report(url, element, contentType) {
@@ -49,6 +72,69 @@
     if (src) report(absoluteHttpUrl(src), tag, type);
   }
 
+  // --- JSON-LD ---------------------------------------------------------------
+
+  const JSONLD_MEDIA_TYPES = ["VideoObject", "AudioObject"];
+
+  function hasMediaType(type) {
+    if (typeof type === "string") return JSONLD_MEDIA_TYPES.indexOf(type) !== -1;
+    if (Array.isArray(type)) {
+      for (const item of type) {
+        if (hasMediaType(item)) return true;
+      }
+    }
+    return false;
+  }
+
+  // Walks a parsed JSON-LD value, bounded by depth. Only structured @type fields
+  // and contentUrl are read; embedUrl points at a player page, not at the media,
+  // so it is deliberately never followed.
+  function collectJsonLd(node, depth) {
+    if (!node || typeof node !== "object" || depth > MAX_JSON_DEPTH) return;
+    if (Array.isArray(node)) {
+      for (const item of node) collectJsonLd(item, depth + 1);
+      return;
+    }
+    if (hasMediaType(node["@type"])) {
+      const contentUrl = node.contentUrl;
+      if (Array.isArray(contentUrl)) {
+        for (const item of contentUrl) report(absoluteOnlyHttpUrl(item), "json-ld", null);
+      } else {
+        report(absoluteOnlyHttpUrl(contentUrl), "json-ld", null);
+      }
+    }
+    if (node["@graph"]) collectJsonLd(node["@graph"], depth + 1);
+  }
+
+  function scanJsonLd() {
+    const scripts = document.querySelectorAll('script[type="application/ld+json"]');
+    const limit = Math.min(scripts.length, MAX_JSON_SCRIPTS);
+    for (let i = 0; i < limit; i++) {
+      if (reported.size >= MAX_URLS) return;
+      const text = scripts[i].textContent || "";
+      if (!text || text.length > MAX_JSON_LENGTH) continue;
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (e) {
+        // Malformed JSON-LD is ignored.
+        continue;
+      }
+      collectJsonLd(parsed, 0);
+    }
+  }
+
+  // --- Page scan -------------------------------------------------------------
+
+  const OG_MEDIA_SELECTOR = [
+    'meta[property="og:video"]',
+    'meta[property="og:video:url"]',
+    'meta[property="og:video:secure_url"]',
+    'meta[property="og:audio"]',
+    'meta[property="og:audio:url"]',
+    'meta[property="og:audio:secure_url"]',
+  ].join(", ");
+
   function scan() {
     for (const video of document.querySelectorAll("video")) {
       reportElement(video, "video");
@@ -58,12 +144,105 @@
       reportElement(audio, "audio");
       for (const source of audio.querySelectorAll("source")) reportElement(source, "source");
     }
-    const ogVideo = document.querySelectorAll(
-      'meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"]'
-    );
-    for (const meta of ogVideo) {
-      report(absoluteHttpUrl(meta.getAttribute("content")), "og:video", meta.getAttribute("type"));
+    for (const meta of document.querySelectorAll(OG_MEDIA_SELECTOR)) {
+      const property = meta.getAttribute("property") || "";
+      const element = property.indexOf("og:audio") === 0 ? "og:audio" : "og:video";
+      report(absoluteHttpUrl(meta.getAttribute("content")), element, meta.getAttribute("type"));
     }
+    scanJsonLd();
+    if (reported.size >= MAX_URLS) stopObserver();
+  }
+
+  // --- Bounded mutation observer --------------------------------------------
+
+  // Players commonly set the source only when the user presses Play, after the
+  // initial scan. The observer watches src attribute changes and added media
+  // nodes, coalesces a burst into one flush, and disconnects after a fixed
+  // budget or once MAX_URLS is reached.
+  let observer = null;
+  let observerDeadline = 0;
+  let observerTimer = null;
+  let flushTimer = null;
+  const pending = new Set();
+
+  function stopObserver() {
+    if (observer) {
+      observer.disconnect();
+      observer = null;
+    }
+    if (observerTimer !== null) {
+      clearTimeout(observerTimer);
+      observerTimer = null;
+    }
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    pending.clear();
+  }
+
+  function flushPending() {
+    flushTimer = null;
+    if (!pending.size) return;
+    const elements = Array.from(pending);
+    pending.clear();
+    for (const element of elements) {
+      if (reported.size >= MAX_URLS) break;
+      const tag = element.tagName ? element.tagName.toLowerCase() : "media";
+      reportElement(element, tag);
+    }
+    if (reported.size >= MAX_URLS) stopObserver();
+  }
+
+  function scheduleFlush() {
+    if (flushTimer !== null) return;
+    flushTimer = setTimeout(flushPending, MUTATION_COALESCE_MS);
+  }
+
+  function noteElement(node) {
+    if (!node || node.nodeType !== 1 || pending.size >= MAX_MUTATION_NODES) return;
+    const tag = node.tagName ? node.tagName.toLowerCase() : "";
+    if (tag === "video" || tag === "audio" || tag === "source") pending.add(node);
+    // A wrapper inserted around a player may bring media elements with it.
+    if (node.querySelectorAll) {
+      for (const child of node.querySelectorAll("video, audio, source")) {
+        if (pending.size >= MAX_MUTATION_NODES) break;
+        pending.add(child);
+      }
+    }
+  }
+
+  function handleMutations(mutations) {
+    if (!observer) return;
+    if (Date.now() > observerDeadline) {
+      stopObserver();
+      return;
+    }
+    for (const mutation of mutations) {
+      if (mutation.type === "attributes") {
+        noteElement(mutation.target);
+      } else if (mutation.type === "childList") {
+        for (const node of mutation.addedNodes) noteElement(node);
+      }
+    }
+    if (pending.size) scheduleFlush();
+  }
+
+  function startObserver() {
+    if (observer || typeof MutationObserver !== "function") return;
+    if (reported.size >= MAX_URLS) return;
+    observerDeadline = Date.now() + MUTATION_BUDGET_MS;
+    observer = new MutationObserver(handleMutations);
+    observer.observe(document.documentElement || document, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["src"],
+    });
+    observerTimer = setTimeout(function () {
+      observerTimer = null;
+      if (observer) stopObserver();
+    }, MUTATION_BUDGET_MS);
   }
 
   if (document.readyState === "loading") {
@@ -73,4 +252,5 @@
   }
   window.addEventListener("pageshow", scan);
   window.addEventListener("load", scan, { once: true });
+  startObserver();
 })();

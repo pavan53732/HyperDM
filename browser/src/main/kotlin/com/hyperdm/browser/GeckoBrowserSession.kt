@@ -1,11 +1,13 @@
 package com.hyperdm.browser
 
+import com.hyperdm.browser.context.ContextMenuTarget
 import com.hyperdm.browser.geckoview.LiveNavigationPolicyHooks
 import com.hyperdm.browser.geckoview.NavigationAction
 import com.hyperdm.browser.geckoview.NavigationEventRouter
 import com.hyperdm.browser.geckoview.NewSessionAction
 import com.hyperdm.browser.geckoview.NewSessionRequest
 import com.hyperdm.browser.geckoview.ExternalResponseRequest
+import com.hyperdm.browser.geckoview.toContextMenuTarget
 import com.hyperdm.browser.geckoview.toHyperDm
 import com.hyperdm.browser.navigation.popup.PopupTabContext
 import com.hyperdm.browser.navigation.popup.Urls
@@ -61,6 +63,10 @@ class GeckoBrowserSession(
     /** Destinations of popup requests the guard policy allowed; the app may open them as tabs. */
     val approvedPopups: SharedFlow<String> = _approvedPopups.asSharedFlow()
 
+    /** The long-press target currently showing a context menu, or null when none is open. */
+    private val _contextMenuTarget = MutableStateFlow<ContextMenuTarget?>(null)
+    val contextMenuTarget: StateFlow<ContextMenuTarget?> = _contextMenuTarget.asStateFlow()
+
     private var lastCommittedDocumentId: String = documentIds.next()
 
     private val documentListeners = mutableListOf<(oldDocumentId: String, newDocumentId: String) -> Unit>()
@@ -113,6 +119,8 @@ class GeckoBrowserSession(
                     url = url,
                     loading = false,
                 )
+                // A menu belongs to the document it was raised on; never carry it across a commit.
+                _contextMenuTarget.value = null
                 // Policies invalidate their pending approvals and remember the old document.
                 documentListeners.toList().forEach { it(previous, next) }
             }
@@ -139,6 +147,11 @@ class GeckoBrowserSession(
 
             override fun onLoadError(url: String, errorCode: Int) {
                 _state.value = _state.value.copy(loading = false)
+            }
+
+            override fun onContextMenu(target: ContextMenuTarget) {
+                if (target.actions().isEmpty()) return
+                _contextMenuTarget.value = target
             }
         },
         policy,
@@ -231,6 +244,15 @@ class GeckoBrowserSession(
                     ),
                 )
             }
+
+            override fun onContextMenu(
+                session: GeckoSession,
+                x: Int,
+                y: Int,
+                element: GeckoSession.ContentDelegate.ContextElement,
+            ) {
+                router.onContextMenu(element.toContextMenuTarget())
+            }
         }
     }
 
@@ -244,6 +266,11 @@ class GeckoBrowserSession(
             attachedView = null
             view.releaseSession()
         }
+    }
+
+    /** Closes the context menu, if one is open. */
+    fun dismissContextMenu() {
+        _contextMenuTarget.value = null
     }
 
     /**

@@ -17,8 +17,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.UiText
+import com.hyperdm.app.ui.resolve
 import com.hyperdm.browser.permissions.PermissionKind
 import com.hyperdm.browser.permissions.PermissionPrompt
 
@@ -26,9 +30,6 @@ import com.hyperdm.browser.permissions.PermissionPrompt
 // Pure model: no Compose or Android types are referenced here, so it can be unit tested
 // as an ordinary JVM test.
 // ---------------------------------------------------------------------------------------
-
-/** Shown when a prompt carries no usable host. */
-private const val UNKNOWN_HOST = "this site"
 
 /**
  * True for capabilities that expose the person, their device, or their surroundings:
@@ -57,27 +58,26 @@ fun isSensitive(kind: PermissionKind): Boolean = when (kind) {
  * fragment are dropped - so a full URL passed by mistake can never leak credentials,
  * signed parameters, or page paths into the UI. An unusable host reads as "this site".
  */
-fun promptText(kind: PermissionKind, host: String): String {
-    val site = displayHost(host)
-    return when (kind) {
-        PermissionKind.AUTOPLAY_AUDIBLE -> "Allow $site to play audio automatically?"
-        PermissionKind.AUTOPLAY_INAUDIBLE -> "Allow $site to play media automatically?"
-        PermissionKind.GEOLOCATION -> "Allow $site to use your location?"
-        PermissionKind.NOTIFICATIONS -> "Allow $site to send you notifications?"
-        PermissionKind.PERSISTENT_STORAGE -> "Allow $site to store data on this device?"
-        PermissionKind.MEDIA_KEY_SYSTEM_ACCESS ->
-            "Allow $site to use protected media playback?"
-
-        PermissionKind.TRACKING -> "Allow $site to track your activity across sites?"
-        PermissionKind.STORAGE_ACCESS -> "Allow $site to access storage in this browser?"
-        PermissionKind.XR -> "Allow $site to use virtual or augmented reality?"
-        PermissionKind.CAMERA -> "Allow $site to use your camera?"
-        PermissionKind.MICROPHONE -> "Allow $site to use your microphone?"
-        PermissionKind.SCREEN_CAPTURE -> "Allow $site to capture your screen?"
-        PermissionKind.AUDIO_CAPTURE -> "Allow $site to capture audio from this tab?"
-        PermissionKind.MEDIA_CAPTURE -> "Allow $site to use your camera or microphone?"
-        PermissionKind.UNKNOWN -> "Allow $site to use a browser feature?"
+fun promptText(kind: PermissionKind, host: String): UiText {
+    val site: Any = displayHost(host) ?: UiText.of(R.string.permission_this_site)
+    val template = when (kind) {
+        PermissionKind.AUTOPLAY_AUDIBLE -> R.string.permission_prompt_autoplay_audio
+        PermissionKind.AUTOPLAY_INAUDIBLE -> R.string.permission_prompt_autoplay_media
+        PermissionKind.GEOLOCATION -> R.string.permission_prompt_location
+        PermissionKind.NOTIFICATIONS -> R.string.permission_prompt_notifications
+        PermissionKind.PERSISTENT_STORAGE -> R.string.permission_prompt_storage
+        PermissionKind.MEDIA_KEY_SYSTEM_ACCESS -> R.string.permission_prompt_protected_media
+        PermissionKind.TRACKING -> R.string.permission_prompt_tracking
+        PermissionKind.STORAGE_ACCESS -> R.string.permission_prompt_storage_access
+        PermissionKind.XR -> R.string.permission_prompt_xr
+        PermissionKind.CAMERA -> R.string.permission_prompt_camera
+        PermissionKind.MICROPHONE -> R.string.permission_prompt_microphone
+        PermissionKind.SCREEN_CAPTURE -> R.string.permission_prompt_screen_capture
+        PermissionKind.AUDIO_CAPTURE -> R.string.permission_prompt_audio_capture
+        PermissionKind.MEDIA_CAPTURE -> R.string.permission_prompt_media_capture
+        PermissionKind.UNKNOWN -> R.string.permission_prompt_unknown
     }
+    return UiText.of(template, site)
 }
 
 /**
@@ -85,11 +85,11 @@ fun promptText(kind: PermissionKind, host: String): String {
  *
  * Callers normally pass the already-redacted host carried by [PermissionPrompt], but
  * this defensively strips everything that is not the host so a full URL can never reach
- * the UI. Returns [UNKNOWN_HOST] for blank input.
+ * the UI. Returns null for blank input, which the caller renders as "this site".
  */
-private fun displayHost(raw: String): String {
+private fun displayHost(raw: String): String? {
     var host = raw.trim()
-    if (host.isEmpty()) return UNKNOWN_HOST
+    if (host.isEmpty()) return null
 
     val scheme = host.indexOf("://")
     if (scheme >= 0) {
@@ -112,7 +112,7 @@ private fun displayHost(raw: String): String {
             host = host.substring(0, colon)
         }
     }
-    return host.ifBlank { UNKNOWN_HOST }
+    return host.ifBlank { null }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -120,24 +120,24 @@ private fun displayHost(raw: String): String {
 // ---------------------------------------------------------------------------------------
 
 /** Spoken name for the capability, used in button content descriptions. */
-private fun permissionName(kind: PermissionKind): String = when (kind) {
+private fun permissionName(kind: PermissionKind): UiText = when (kind) {
     PermissionKind.AUTOPLAY_AUDIBLE,
     PermissionKind.AUTOPLAY_INAUDIBLE,
-    -> "autoplay"
+    -> UiText.of(R.string.permission_name_autoplay)
 
-    PermissionKind.GEOLOCATION -> "location"
-    PermissionKind.NOTIFICATIONS -> "notifications"
-    PermissionKind.PERSISTENT_STORAGE -> "persistent storage"
-    PermissionKind.MEDIA_KEY_SYSTEM_ACCESS -> "protected media playback"
-    PermissionKind.TRACKING -> "cross-site tracking"
-    PermissionKind.STORAGE_ACCESS -> "storage access"
-    PermissionKind.XR -> "virtual and augmented reality"
-    PermissionKind.CAMERA -> "camera"
-    PermissionKind.MICROPHONE -> "microphone"
-    PermissionKind.SCREEN_CAPTURE -> "screen capture"
-    PermissionKind.AUDIO_CAPTURE -> "audio capture"
-    PermissionKind.MEDIA_CAPTURE -> "camera and microphone"
-    PermissionKind.UNKNOWN -> "browser feature"
+    PermissionKind.GEOLOCATION -> UiText.of(R.string.permission_name_location)
+    PermissionKind.NOTIFICATIONS -> UiText.of(R.string.permission_name_notifications)
+    PermissionKind.PERSISTENT_STORAGE -> UiText.of(R.string.permission_name_persistent_storage)
+    PermissionKind.MEDIA_KEY_SYSTEM_ACCESS -> UiText.of(R.string.permission_name_protected_media)
+    PermissionKind.TRACKING -> UiText.of(R.string.permission_name_tracking)
+    PermissionKind.STORAGE_ACCESS -> UiText.of(R.string.permission_name_storage_access)
+    PermissionKind.XR -> UiText.of(R.string.permission_name_xr)
+    PermissionKind.CAMERA -> UiText.of(R.string.permission_name_camera)
+    PermissionKind.MICROPHONE -> UiText.of(R.string.permission_name_microphone)
+    PermissionKind.SCREEN_CAPTURE -> UiText.of(R.string.permission_name_screen_capture)
+    PermissionKind.AUDIO_CAPTURE -> UiText.of(R.string.permission_name_audio_capture)
+    PermissionKind.MEDIA_CAPTURE -> UiText.of(R.string.permission_name_media_capture)
+    PermissionKind.UNKNOWN -> UiText.of(R.string.permission_name_unknown)
 }
 
 /**
@@ -167,9 +167,9 @@ fun PermissionPromptBanner(
     } else {
         MaterialTheme.colorScheme.onTertiaryContainer
     }
-    val capability = permissionName(prompt.kind)
-    val allowLabel = "Allow $capability for ${prompt.host}"
-    val denyLabel = "Don't allow $capability for ${prompt.host}"
+    val capability = permissionName(prompt.kind).resolve()
+    val allowLabel = stringResource(R.string.permission_allow_for, capability, prompt.host)
+    val denyLabel = stringResource(R.string.permission_deny_for, capability, prompt.host)
 
     Surface(
         color = container,
@@ -183,7 +183,7 @@ fun PermissionPromptBanner(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = promptText(prompt.kind, prompt.host),
+                text = promptText(prompt.kind, prompt.host).resolve(),
                 style = MaterialTheme.typography.bodySmall,
             )
             Spacer(Modifier.height(8.dp))
@@ -197,7 +197,7 @@ fun PermissionPromptBanner(
                         .heightIn(min = 48.dp)
                         .semantics { contentDescription = denyLabel },
                 ) {
-                    Text("Don't allow")
+                    Text(stringResource(R.string.permission_deny))
                 }
                 Spacer(Modifier.width(8.dp))
                 Button(
@@ -206,7 +206,7 @@ fun PermissionPromptBanner(
                         .heightIn(min = 48.dp)
                         .semantics { contentDescription = allowLabel },
                 ) {
-                    Text("Allow")
+                    Text(stringResource(R.string.permission_allow))
                 }
             }
         }

@@ -91,20 +91,36 @@ fun interface SiteProtectionLevelSource {
 }
 
 /**
- * In-memory per-site control store. One record per registrable site key; missing keys fall back
+ * Per-site control store. One record per registrable site key; missing keys fall back
  * to [SiteControlState] defaults. Removing a site restores defaults. Saved popup exceptions live
  * in the same store, keyed by source site and exact destination origin.
+ *
+ * When a [SiteControlPersistence] is supplied, [load] reads existing records and every mutation
+ * is mirrored to it, so a later store instance over the same backing storage sees the same
+ * controls and exceptions. With `null` the store is memory-only.
  */
-class SiteControlStore {
+class SiteControlStore(
+    private val persistence: SiteControlPersistence? = null,
+) {
 
     private val controls = ConcurrentHashMap<SiteKey, SiteControlState>()
     private val popupExceptions = ConcurrentHashMap<SavedPopupException, Boolean>()
+
+    /**
+     * Loads persisted records. The caller runs this from a background thread at startup (the
+     * Room adapter does disk I/O); it is safe to call again and merges into memory.
+     */
+    fun load() {
+        persistence?.loadControls()?.forEach { controls[it.site] = it }
+        persistence?.loadPopupExceptions()?.forEach { popupExceptions[it] = true }
+    }
 
     fun stateFor(site: SiteKey): SiteControlState = controls[site] ?: SiteControlState(site)
 
     fun update(site: SiteKey, transform: (SiteControlState) -> SiteControlState): SiteControlState {
         val next = transform(stateFor(site))
         controls[site] = next
+        persistence?.upsertControl(next)
         return next
     }
 
@@ -141,7 +157,11 @@ class SiteControlStore {
     fun setNotifications(site: SiteKey, policy: NotificationsPolicy): SiteControlState =
         update(site) { it.copy(notifications = policy) }
 
-    fun remove(site: SiteKey): Boolean = controls.remove(site) != null
+    fun remove(site: SiteKey): Boolean {
+        val removed = controls.remove(site) != null
+        if (removed) persistence?.removeControl(site.value)
+        return removed
+    }
 
     fun snapshotAll(): List<SiteControlState> = controls.values.sortedBy { it.site.value }
 
@@ -160,13 +180,16 @@ class SiteControlStore {
         val origin = normalizeOrigin(destinationOrigin) ?: return null
         val exception = SavedPopupException(sourceSite, origin)
         popupExceptions[exception] = true
+        persistence?.upsertPopupException(exception)
         return exception
     }
 
     /** Revokes one saved exception. Returns true when it existed. */
     fun revokePopupException(sourceSite: SiteKey, destinationOrigin: String): Boolean {
         val origin = normalizeOrigin(destinationOrigin) ?: destinationOrigin
-        return popupExceptions.remove(SavedPopupException(sourceSite, origin)) != null
+        val removed = popupExceptions.remove(SavedPopupException(sourceSite, origin)) != null
+        if (removed) persistence?.removePopupException(sourceSite.value, origin)
+        return removed
     }
 }
 

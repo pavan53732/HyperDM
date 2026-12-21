@@ -54,15 +54,17 @@ class DocumentObserverWiringTest {
     }
 
     @Test
-    fun `unmapped session drops wire media while declared media still passes through`() {
+    fun `unmapped session passes wire media through without tab state`() {
         // No sender session (background-script message) or a session that is not leased.
-        assertNull(wire(null, "gecko-doc-a"))
-        assertNull(wire("unknown-session", "gecko-doc-a"))
+        // The observation keeps its document id; the app attributes it to the selected tab,
+        // whose catalog still reconciles the document.
+        assertEquals("gecko-doc-a", wire(null, "gecko-doc-a")?.documentId)
+        assertEquals("gecko-doc-a", wire("unknown-session", "gecko-doc-a")?.documentId)
+        assertEquals(0, observer.trackedTabCount())
 
         // Declared media is unconfirmed; with no provenance the catalog attaches it to the
         // document it is currently tracking.
         assertNotNull(declared(null, null))
-        assertEquals(0, observer.trackedTabCount())
     }
 
     @Test
@@ -74,7 +76,10 @@ class DocumentObserverWiringTest {
         assertEquals("tab-1", unregister("gecko-session-1"))
 
         assertEquals(0, observer.trackedTabCount())
-        assertNull(wire("gecko-session-1", "gecko-doc-a"))
+        // The tab starts over: its old document is not remembered as superseded.
+        sessions.register("gecko-session-1", "tab-1")
+        assertNotNull(wire("gecko-session-1", "gecko-doc-a"))
+        assertEquals("tab-1", unregister("gecko-session-1"))
         assertNull(unregister("gecko-session-1"))
     }
 

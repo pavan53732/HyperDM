@@ -39,11 +39,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.UiText
+import com.hyperdm.app.ui.resolve
 import com.hyperdm.browser.protection.ApprovalTimeoutPolicy
 import com.hyperdm.browser.protection.BlockEvent
 import com.hyperdm.browser.protection.BlockReason
@@ -63,11 +68,11 @@ import kotlinx.coroutines.delay
  * URLs. [relaxation] is null when the tab is not temporarily relaxed.
  */
 data class ProtectionPanelModel(
-    val levelLabel: String,
+    val levelLabel: UiText,
     val blockedCount: Int,
     val pendingCount: Int,
     val relaxation: RelaxationUi?,
-    val events: List<String>,
+    val events: List<UiText>,
     val eventDetails: List<ProtectionEventUi> = emptyList(),
 )
 
@@ -85,8 +90,8 @@ data class ProtectionEventUi(
 
 /** Display-ready temporary relaxation row with its remaining lifetime. */
 data class RelaxationUi(
-    val siteLabel: String,
-    val remainingLabel: String,
+    val siteLabel: String?,
+    val remainingLabel: UiText,
     val canUndo: Boolean,
 )
 
@@ -101,8 +106,8 @@ data class RelaxationUi(
  */
 fun panelModel(state: TabProtectionState, nowMs: Long): ProtectionPanelModel {
     val levelLabel = when (state.level) {
-        ProtectionLevel.STANDARD -> "Standard protection"
-        ProtectionLevel.RELAXED -> "Protection relaxed"
+        ProtectionLevel.STANDARD -> UiText.of(R.string.protection_level_standard)
+        ProtectionLevel.RELAXED -> UiText.of(R.string.protection_level_relaxed)
     }
     val relaxation = state.relaxation?.let { record ->
         RelaxationUi(
@@ -123,32 +128,40 @@ fun panelModel(state: TabProtectionState, nowMs: Long): ProtectionPanelModel {
         eventDetails = recent.map { event ->
             ProtectionEventUi(
                 reason = event.reason,
-                host = hostOnly(event.destinationHost),
+                host = hostOnly(event.destinationHost).orEmpty(),
                 atEpochMs = event.atEpochMs,
             )
         },
     )
 }
 
-private fun remainingLabel(expiresAtEpochMs: Long, nowMs: Long): String {
-    if (expiresAtEpochMs <= 0L) return "until you leave the site"
+private fun remainingLabel(expiresAtEpochMs: Long, nowMs: Long): UiText {
+    if (expiresAtEpochMs <= 0L) return UiText.of(R.string.protection_until_leave)
     val remainingMs = expiresAtEpochMs - nowMs
-    if (remainingMs <= 0L) return "expired"
+    if (remainingMs <= 0L) return UiText.of(R.string.protection_expired)
     // Round up so an active record never displays "0m 0s".
     val totalSeconds = (remainingMs + 999L) / 1000L
-    return "expires in ${totalSeconds / 60}m ${totalSeconds % 60}s"
+    return UiText.of(
+        R.string.protection_expires_in,
+        totalSeconds / 60,
+        totalSeconds % 60,
+    )
 }
 
-private fun describeBlock(event: BlockEvent): String {
-    val host = hostOnly(event.destinationHost)
+private fun describeBlock(event: BlockEvent): UiText {
+    val host = hostText(event.destinationHost)
     return when (event.reason) {
-        BlockReason.AD_RULE -> "Blocked ad on $host"
-        BlockReason.UNWANTED_NAVIGATION -> "Blocked navigation on $host"
-        BlockReason.UNSOLICITED_POPUP -> "Popup blocked on $host"
-        BlockReason.EXTERNAL_APP_LAUNCH -> "App launch blocked on $host"
-        BlockReason.DRIVE_BY_DOWNLOAD -> "Download blocked on $host"
+        BlockReason.AD_RULE -> UiText.of(R.string.protection_blocked_ad_on, host)
+        BlockReason.UNWANTED_NAVIGATION -> UiText.of(R.string.protection_blocked_navigation_on, host)
+        BlockReason.UNSOLICITED_POPUP -> UiText.of(R.string.protection_popup_blocked_on, host)
+        BlockReason.EXTERNAL_APP_LAUNCH -> UiText.of(R.string.protection_app_launch_blocked_on, host)
+        BlockReason.DRIVE_BY_DOWNLOAD -> UiText.of(R.string.protection_download_blocked_on, host)
     }
 }
+
+/** A displayable host, or the localized "unknown site" placeholder. */
+private fun hostText(raw: String): Any =
+    hostOnly(raw) ?: UiText.of(R.string.protection_unknown_site)
 
 /**
  * Reduces an arbitrary destination string to its host: drops the scheme,
@@ -156,9 +169,9 @@ private fun describeBlock(event: BlockEvent): String {
  * stores hosts, so this is a defensive guarantee that the panel never renders a
  * full URL or credential material.
  */
-private fun hostOnly(raw: String): String {
+private fun hostOnly(raw: String): String? {
     var value = raw.trim()
-    if (value.isEmpty()) return "unknown site"
+    if (value.isEmpty()) return null
     val scheme = value.indexOf("://")
     if (scheme >= 0) value = value.substring(scheme + 3)
     value = value.substringBefore('/').substringBefore('?').substringBefore('#')
@@ -169,7 +182,7 @@ private fun hostOnly(raw: String): String {
     } else {
         value.substringBefore(':')
     }
-    return value.ifBlank { "unknown site" }
+    return value.ifBlank { null }
 }
 
 // ----------------------------------------------------------------------- composables
@@ -181,12 +194,12 @@ private val EventListMaxHeight = 320.dp
 private const val RelativeTimeRefreshMs = 15_000L
 
 /** Short label for a timeline row; mirrors the prefix of [describeBlock]. */
-private fun eventLabel(reason: BlockReason): String = when (reason) {
-    BlockReason.AD_RULE -> "Blocked ad"
-    BlockReason.UNWANTED_NAVIGATION -> "Blocked navigation"
-    BlockReason.UNSOLICITED_POPUP -> "Popup blocked"
-    BlockReason.EXTERNAL_APP_LAUNCH -> "App launch blocked"
-    BlockReason.DRIVE_BY_DOWNLOAD -> "Download blocked"
+private fun eventLabel(reason: BlockReason): UiText = when (reason) {
+    BlockReason.AD_RULE -> UiText.of(R.string.protection_event_ad)
+    BlockReason.UNWANTED_NAVIGATION -> UiText.of(R.string.protection_event_navigation)
+    BlockReason.UNSOLICITED_POPUP -> UiText.of(R.string.protection_event_popup)
+    BlockReason.EXTERNAL_APP_LAUNCH -> UiText.of(R.string.protection_event_app_launch)
+    BlockReason.DRIVE_BY_DOWNLOAD -> UiText.of(R.string.protection_event_download)
 }
 
 /** Icon for a timeline row, matching [eventLabel]. */
@@ -202,14 +215,14 @@ private fun eventIcon(reason: BlockReason): ImageVector = when (reason) {
  * Compact relative time ("just now", "12s ago", "3m ago"), or null when the event
  * has no usable timestamp. Kept pure so the model and UI agree on formatting.
  */
-private fun relativeTimeLabel(atEpochMs: Long, nowMs: Long): String? {
+private fun relativeTimeLabel(atEpochMs: Long, nowMs: Long): UiText? {
     if (atEpochMs <= 0L) return null
     val seconds = ((nowMs - atEpochMs) / 1000L).coerceAtLeast(0L)
     return when {
-        seconds < 5L -> "just now"
-        seconds < 60L -> "${seconds}s ago"
-        seconds < 3600L -> "${seconds / 60L}m ago"
-        else -> "${seconds / 3600L}h ago"
+        seconds < 5L -> UiText.of(R.string.protection_just_now)
+        seconds < 60L -> UiText.of(R.string.protection_seconds_ago, seconds)
+        seconds < 3600L -> UiText.of(R.string.protection_minutes_ago, seconds / 60L)
+        else -> UiText.of(R.string.protection_hours_ago, seconds / 3600L)
     }
 }
 
@@ -229,7 +242,7 @@ private fun LevelPill(model: ProtectionPanelModel) {
     }
     Surface(color = container, contentColor = content, shape = CircleShape) {
         Text(
-            text = model.levelLabel,
+            text = model.levelLabel.resolve(),
             style = MaterialTheme.typography.labelMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -262,13 +275,13 @@ private fun EventRow(event: ProtectionEventUi, nowMs: Long) {
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                text = eventLabel(event.reason),
+                text = eventLabel(event.reason).resolve(),
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = event.host,
+                text = event.host.ifBlank { stringResource(R.string.protection_unknown_site) },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -278,7 +291,7 @@ private fun EventRow(event: ProtectionEventUi, nowMs: Long) {
         relativeTimeLabel(event.atEpochMs, nowMs)?.let { time ->
             Spacer(Modifier.width(8.dp))
             Text(
-                text = time,
+                text = time.resolve(),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -305,6 +318,9 @@ fun ProtectionPanel(
     modifier: Modifier = Modifier,
 ) {
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val standardState = stringResource(R.string.protection_standard_state)
+    val relaxedState = stringResource(R.string.protection_relaxed_state)
+    val paneTitleText = stringResource(R.string.browser_fix_protection_pane_title)
     if (model.eventDetails.isNotEmpty()) {
         LaunchedEffect(model.eventDetails) {
             while (true) {
@@ -315,7 +331,12 @@ fun ProtectionPanel(
     }
 
     Surface(
-        modifier = modifier.padding(horizontal = 8.dp).fillMaxWidth(),
+        modifier = modifier
+            .padding(horizontal = 8.dp)
+            .fillMaxWidth()
+            // Pane semantics: assistive technology announces this card as its own pane,
+            // so the browser page behind the overlay is treated as a separate surface.
+            .semantics { paneTitle = paneTitleText },
         shape = MaterialTheme.shapes.large,
         tonalElevation = 3.dp,
     ) {
@@ -332,14 +353,14 @@ fun ProtectionPanel(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Protection",
+                    text = stringResource(R.string.protection_title),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = "Close protection panel",
+                        contentDescription = stringResource(R.string.protection_close_panel),
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -351,7 +372,11 @@ fun ProtectionPanel(
             ) {
                 LevelPill(model)
                 Text(
-                    text = "${model.blockedCount} blocked · ${model.pendingCount} awaiting",
+                    text = stringResource(
+                        R.string.protection_blocked_awaiting,
+                        model.blockedCount,
+                        model.pendingCount,
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -360,6 +385,9 @@ fun ProtectionPanel(
                 )
             }
             model.relaxation?.let { relaxation ->
+                val siteLabel = relaxation.siteLabel ?: stringResource(R.string.protection_unknown_site)
+                val undoDescription =
+                    stringResource(R.string.protection_undo_relaxation, siteLabel)
                 Surface(
                     color = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -378,13 +406,13 @@ fun ProtectionPanel(
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                             Text(
-                                text = "Relaxed for ${relaxation.siteLabel}",
+                                text = stringResource(R.string.protection_relaxed_for, siteLabel),
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = relaxation.remainingLabel,
+                                text = relaxation.remainingLabel.resolve(),
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -395,17 +423,18 @@ fun ProtectionPanel(
                             enabled = relaxation.canUndo,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .semantics {
-                                    contentDescription = "Undo relaxation for ${relaxation.siteLabel}"
-                                },
+                                .semantics { contentDescription = undoDescription },
                         ) {
-                            Text("Undo")
+                            Text(stringResource(R.string.protection_undo))
                         }
                     }
                 }
             }
             HorizontalDivider()
-            Text("Recently blocked", style = MaterialTheme.typography.labelMedium)
+            Text(
+                stringResource(R.string.protection_recently_blocked),
+                style = MaterialTheme.typography.labelMedium,
+            )
             when {
                 model.eventDetails.isNotEmpty() -> Column(
                     modifier = Modifier
@@ -425,7 +454,7 @@ fun ProtectionPanel(
                 ) {
                     model.events.forEach { event ->
                         Text(
-                            text = event,
+                            text = event.resolve(),
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -435,7 +464,7 @@ fun ProtectionPanel(
                 }
 
                 else -> Text(
-                    text = "No blocks yet.",
+                    text = stringResource(R.string.protection_no_blocks),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -447,7 +476,7 @@ fun ProtectionPanel(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .semantics { stateDescription = "Protection is currently standard" },
+                        .semantics { stateDescription = standardState },
                 ) {
                     Icon(
                         imageVector = Icons.Default.LockOpen,
@@ -455,7 +484,7 @@ fun ProtectionPanel(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("Relax")
+                    Text(stringResource(R.string.protection_relax))
                 }
             } else {
                 Button(
@@ -464,7 +493,7 @@ fun ProtectionPanel(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .semantics { stateDescription = "Protection is currently relaxed" },
+                        .semantics { stateDescription = relaxedState },
                 ) {
                     Icon(
                         imageVector = Icons.Default.Shield,
@@ -472,7 +501,7 @@ fun ProtectionPanel(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("Standard")
+                    Text(stringResource(R.string.protection_standard))
                 }
             }
         }
@@ -493,6 +522,8 @@ fun ProtectionRelaxedBar(
     modifier: Modifier = Modifier,
 ) {
     val relaxation = model.relaxation ?: return
+    val siteLabel = relaxation.siteLabel ?: stringResource(R.string.protection_unknown_site)
+    val undoDescription = stringResource(R.string.protection_undo_relaxation, siteLabel)
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -512,13 +543,13 @@ fun ProtectionRelaxedBar(
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                 Text(
-                    text = "Protection relaxed for ${relaxation.siteLabel}",
+                    text = stringResource(R.string.protection_relaxed_for_site, siteLabel),
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = relaxation.remainingLabel,
+                    text = relaxation.remainingLabel.resolve(),
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -529,11 +560,9 @@ fun ProtectionRelaxedBar(
                 enabled = relaxation.canUndo,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
-                    .semantics {
-                        contentDescription = "Undo relaxation for ${relaxation.siteLabel}"
-                    },
+                    .semantics { contentDescription = undoDescription },
             ) {
-                Text("Undo")
+                Text(stringResource(R.string.protection_undo))
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.hyperdm.app.browser
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -32,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,14 +49,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.theme.HyperDMSemanticColors
+import com.hyperdm.app.ui.theme.data
 
 /**
  * The browser start page: shown when there is no tab selected.
@@ -94,37 +101,45 @@ fun StartPage(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(horizontal = 20.dp, vertical = 24.dp),
     ) {
         BrandMark()
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(24.dp))
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            shape = CircleShape,
+            shape = MaterialTheme.shapes.medium,
             textStyle = MaterialTheme.typography.bodyLarge,
-            label = { Text("Search or enter address") },
+            placeholder = { Text(stringResource(R.string.start_search_placeholder)) },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
                 IconButton(onClick = { submitAddress() }, enabled = query.isNotBlank()) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Go")
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = stringResource(R.string.start_go),
+                    )
                 }
             },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            ),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { submitAddress() }),
         )
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(20.dp))
         // Only actions with a callback are rendered; the signature stays at two callbacks.
         QuickActionCard(
             icon = Icons.Filled.Download,
-            title = "Downloads",
-            subtitle = "Transfers and saved media",
+            title = stringResource(R.string.start_quick_downloads),
+            subtitle = stringResource(R.string.start_quick_downloads_subtitle),
             onClick = onOpenDownloads,
         )
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(24.dp))
         ShortcutsSection(
             shortcuts = shortcuts,
             editing = editingShortcuts,
@@ -153,40 +168,50 @@ fun StartPage(
     }
 }
 
-/** Large vector mark plus the product wordmark; decorative icon, readable text. */
+/**
+ * Masthead: a small ink logotype and the wordmark, left-aligned like an instrument's label
+ * plate. The decorative glyph is not announced; the wordmark carries the name.
+ */
 @Composable
 private fun BrandMark() {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Surface(
-            modifier = Modifier.size(96.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.Download,
-                    contentDescription = null,
-                    modifier = Modifier.size(48.dp),
-                )
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Surface(
+                modifier = Modifier.size(30.dp),
+                shape = MaterialTheme.shapes.small,
+                // The mark keeps the toolbar's solid brand purple in both schemes.
+                color = HyperDMSemanticColors.toolbar,
+                contentColor = HyperDMSemanticColors.onToolbar,
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = stringResource(R.string.app_name),
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.8).sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
-            text = "HyperDM",
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = "Browse, download, keep.",
+            text = stringResource(R.string.start_tagline),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
         )
     }
 }
 
-/** One full-width entry point for a top-level destination. */
+/** One full-width entry point, drawn as a bordered ledger row rather than a tinted card. */
 @Composable
 private fun QuickActionCard(
     icon: ImageVector,
@@ -197,37 +222,42 @@ private fun QuickActionCard(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick, role = Role.Button)
-                .padding(16.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondary,
-                contentColor = MaterialTheme.colorScheme.onSecondary,
+                modifier = Modifier.size(36.dp),
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.padding(10.dp).size(24.dp),
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(20.dp))
+                }
             }
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(text = title, style = MaterialTheme.typography.titleMedium)
-                Text(text = subtitle, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.data,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                 contentDescription = null,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -249,7 +279,7 @@ private fun ShortcutsSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Shortcuts",
+                text = stringResource(R.string.start_shortcuts),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
@@ -257,12 +287,16 @@ private fun ShortcutsSection(
                     .semantics { heading() },
             )
             TextButton(onClick = onToggleEditing) {
-                Text(if (editing) "Done" else "Edit")
+                Text(
+                    stringResource(
+                        if (editing) R.string.start_done else R.string.start_edit,
+                    ),
+                )
             }
         }
         if (editing) {
             Text(
-                text = "Tap a shortcut to remove it.",
+                text = stringResource(R.string.start_remove_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 8.dp),
@@ -295,7 +329,7 @@ private fun ShortcutsSection(
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Add shortcut")
+                Text(stringResource(R.string.start_add_shortcut))
             }
         }
     }
@@ -317,15 +351,21 @@ private fun ShortcutTile(
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .combinedClickable(
-                    onClickLabel = if (editing) "Remove ${shortcut.label}" else "Open ${shortcut.label}",
-                    onLongClickLabel = if (editing) "Finish editing shortcuts" else "Edit shortcuts",
+                    onClickLabel = stringResource(
+                        if (editing) R.string.start_remove_shortcut else R.string.start_open_shortcut,
+                        shortcut.label,
+                    ),
+                    onLongClickLabel = stringResource(
+                        if (editing) R.string.start_finish_editing else R.string.start_edit_shortcuts,
+                    ),
                     onLongClick = onLongClick,
                     onClick = onClick,
                 )
@@ -357,7 +397,7 @@ private fun ShortcutTile(
             )
             Text(
                 text = shortcut.hostLabel(),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.data,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -377,7 +417,7 @@ private fun AddShortcutDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add shortcut") },
+        title = { Text(stringResource(R.string.start_add_shortcut)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
@@ -385,14 +425,14 @@ private fun AddShortcutDialog(
                     onValueChange = { label = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Name") },
+                    label = { Text(stringResource(R.string.start_shortcut_name)) },
                 )
                 OutlinedTextField(
                     value = address,
                     onValueChange = { address = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Address") },
+                    label = { Text(stringResource(R.string.start_shortcut_address)) },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Uri,
                         imeAction = ImeAction.Done,
@@ -405,12 +445,12 @@ private fun AddShortcutDialog(
                 onClick = { onAdd(label.trim(), address.trim()) },
                 enabled = label.isNotBlank() && address.isNotBlank(),
             ) {
-                Text("Add")
+                Text(stringResource(R.string.start_add))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(R.string.start_cancel))
             }
         },
     )

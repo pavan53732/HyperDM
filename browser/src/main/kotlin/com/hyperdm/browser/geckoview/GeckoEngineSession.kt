@@ -1,5 +1,7 @@
 package com.hyperdm.browser.geckoview
 
+import com.hyperdm.browser.context.ContextMenuTarget
+import com.hyperdm.browser.context.ContextMenuTargetKind
 import com.hyperdm.browser.session.EngineSession
 import com.hyperdm.browser.session.TabSession
 import org.mozilla.geckoview.AllowOrDeny
@@ -112,6 +114,15 @@ class GeckoEngineSession(
                     ),
                 )
             }
+
+            override fun onContextMenu(
+                session: GeckoSession,
+                x: Int,
+                y: Int,
+                element: GeckoSession.ContentDelegate.ContextElement,
+            ) {
+                router.onContextMenu(element.toContextMenuTarget())
+            }
         }
     }
 
@@ -177,4 +188,30 @@ internal fun GeckoSession.NavigationDelegate.LoadRequest.toHyperDm(
 private fun Map<String, String>?.contentType(): String? {
     if (this == null) return null
     return entries.firstOrNull { it.key.equals("content-type", ignoreCase = true) }?.value
+}
+
+/**
+ * Translates a GeckoView long-press element into the engine-neutral [ContextMenuTarget].
+ *
+ * GeckoView reports absent attributes as empty strings; they are normalized to null so an
+ * empty `href` never becomes a menu row. The element type names a media kind; a plain anchor
+ * is [ContextMenuTargetKind.LINK], and everything else is [ContextMenuTargetKind.NONE].
+ */
+internal fun GeckoSession.ContentDelegate.ContextElement.toContextMenuTarget(): ContextMenuTarget {
+    val link = linkUri?.takeIf { it.isNotBlank() }
+    val media = srcUri?.takeIf { it.isNotBlank() }
+    val kind = when (type) {
+        GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE -> ContextMenuTargetKind.IMAGE
+        GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO -> ContextMenuTargetKind.VIDEO
+        GeckoSession.ContentDelegate.ContextElement.TYPE_AUDIO -> ContextMenuTargetKind.AUDIO
+        else -> if (link != null) ContextMenuTargetKind.LINK else ContextMenuTargetKind.NONE
+    }
+    return ContextMenuTarget(
+        kind = kind,
+        linkUri = link,
+        mediaUri = media,
+        title = title?.takeIf { it.isNotBlank() },
+        altText = altText?.takeIf { it.isNotBlank() },
+        linkText = linkText?.takeIf { it.isNotBlank() },
+    )
 }

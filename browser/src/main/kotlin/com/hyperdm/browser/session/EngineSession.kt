@@ -28,8 +28,10 @@ interface EngineSession {
  * A top-level navigation commit is the single source of truth for document identity: the
  * tab mints a new document id there, and observations stamped with any older id are
  * rejected by the observation boundary.
+ *
+ * Long-press targets arrive through the inherited [ContextMenuEventSink] callback.
  */
-interface NavigationEventSink {
+interface NavigationEventSink : ContextMenuEventSink {
 
     fun onTopLevelNavigationStarted(url: String)
 

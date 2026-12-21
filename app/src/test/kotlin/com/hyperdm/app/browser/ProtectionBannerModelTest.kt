@@ -1,6 +1,8 @@
 package com.hyperdm.app.browser
 
 import com.google.common.truth.Truth.assertThat
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.UiText
 import com.hyperdm.browser.navigation.popup.ActivationId
 import com.hyperdm.browser.navigation.popup.AdNoticeState
 import com.hyperdm.browser.navigation.popup.ApprovalChipState
@@ -113,8 +115,10 @@ class ProtectionBannerModelTest {
             assertThat(banner.host).doesNotContain("@")
             assertThat(banner.host).doesNotContain("secret")
             assertThat(banner.host).doesNotContain("password")
-            assertThat(banner.message).doesNotContain("secret")
-            assertThat(banner.message).doesNotContain("password")
+            for (arg in banner.message.args) {
+                assertThat(arg.toString()).doesNotContain("secret")
+                assertThat(arg.toString()).doesNotContain("password")
+            }
         }
     }
 
@@ -155,7 +159,7 @@ class ProtectionBannerModelTest {
         val banner = banners.single()
         assertThat(banner.kind).isEqualTo(Kind.AD_NOTICE)
         assertThat(banner.host).isEqualTo("ads.example")
-        assertThat(banner.primaryLabel).isEqualTo("Proceed")
+        assertThat(banner.primaryLabel).isEqualTo(UiText.of(R.string.protection_proceed))
     }
 
     @Test
