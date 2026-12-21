@@ -1,0 +1,51 @@
+<resources>
+    <!-- AI ranking screen -->
+    <string name="ai_title">AI ranking</string>
+    <string name="ai_section_ranking">Ranking</string>
+    <string name="ai_section_endpoint">Endpoint</string>
+    <string name="ai_section_connection">Connection</string>
+    <string name="ai_base_url">Base URL</string>
+    <string name="ai_base_url_placeholder" translatable="false">https://api.example.com/v1</string>
+    <string name="ai_model_id">Model ID</string>
+    <string name="ai_model_placeholder">e.g. gpt-4o-mini</string>
+    <string name="ai_enable">Enable AI ranking</string>
+    <string name="ai_enable_description">Ranking runs locally until this is enabled with a saved configuration.</string>
+    <string name="ai_enabled_state">Enabled</string>
+    <string name="ai_disabled_state">Disabled</string>
+    <string name="ai_api_key">API key</string>
+    <string name="ai_saved_key_hidden">Saved API key, hidden</string>
+    <string name="ai_replace">Replace</string>
+    <string name="ai_remove">Remove</string>
+    <string name="ai_replace_action">Replace saved API key</string>
+    <string name="ai_remove_action">Remove saved API key</string>
+    <string name="ai_no_key">No API key — endpoint requests will be unauthenticated.</string>
+    <string name="ai_hide_key">Hide API key</string>
+    <string name="ai_show_key">Show API key</string>
+    <string name="ai_test_connection">Test Connection</string>
+    <string name="ai_test_action">Test the AI ranking connection</string>
+    <string name="ai_save">Save</string>
+    <string name="ai_save_action">Save AI ranking settings</string>
+    <string name="ai_testing_title">Testing connection…</string>
+    <string name="ai_testing_body">Checking the endpoint with the current draft.</string>
+    <string name="ai_verified">Verified</string>
+    <string name="ai_verified_body">This exact combination passed a connection test.</string>
+    <string name="ai_test_failed">Test failed</string>
+    <string name="ai_not_tested">Not tested</string>
+    <string name="ai_not_tested_body">Save works without a successful test. Run Test Connection to verify this combination.</string>
+    <string name="ai_not_checked">Not checked</string>
+    <string name="ai_not_checked_body">Edit the fields above, then run Test Connection to check your current draft.</string>
+    <string name="ai_testing_description">Testing</string>
+    <string name="ai_privacy_note">Requests contain candidate IDs and fixed metadata only - never URLs, page text, cookies or headers.</string>
+
+    <!-- AI ranking connection tester -->
+    <string name="ai_error_base_url_required">Enter a Base URL</string>
+    <string name="ai_error_model_required">Enter a Model ID</string>
+    <string name="ai_error_invalid_url">Base URL is not a valid URL</string>
+    <string name="ai_error_scheme">Base URL must use http or https</string>
+    <string name="ai_error_user_info">Base URL must not contain user info</string>
+    <string name="ai_error_cleartext_key">Cleartext HTTP is only allowed without an API key</string>
+    <string name="ai_error_cleartext_local">Cleartext HTTP is confined to local endpoints</string>
+    <string name="ai_error_http_code">Model endpoint returned HTTP %1$d</string>
+    <string name="ai_error_format">Ranking response format error</string>
+    <string name="ai_error_connection">Connection failed</string>
+</resources>

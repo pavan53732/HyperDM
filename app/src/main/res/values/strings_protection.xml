@@ -1,0 +1,113 @@
+<resources>
+    <!-- Protection banners -->
+    <string name="protection_popup_blocked_message">A popup from %1$s was blocked.</string>
+    <string name="protection_open_anyway">Open anyway</string>
+    <string name="protection_handoff_blocked_message">HyperDM blocked a redirect to %1$s.</string>
+    <string name="protection_open">Open</string>
+    <string name="protection_external_message">Open %1$s in another app?</string>
+    <string name="protection_open_app">Open app</string>
+    <string name="protection_ad_notice_message">Blocked by ad protection on %1$s.</string>
+    <string name="protection_proceed">Proceed</string>
+    <string name="protection_title_popup">Popup blocked</string>
+    <string name="protection_title_handoff">Redirect blocked</string>
+    <string name="protection_title_external">Open in another app?</string>
+    <string name="protection_title_ad">Ad protection</string>
+    <string name="protection_open_popup_from">Open popup from %1$s</string>
+    <string name="protection_proceed_to">Proceed to %1$s</string>
+    <string name="protection_open_host_in_app">Open %1$s in another app</string>
+    <string name="protection_dismiss_popup">Dismiss popup from %1$s</string>
+    <string name="protection_dismiss_redirect">Dismiss redirect notice for %1$s</string>
+    <string name="protection_dismiss_app_launch">Dismiss app launch for %1$s</string>
+    <string name="protection_dismiss_ad">Dismiss ad notice for %1$s</string>
+    <string name="protection_notice_for">Notice for %1$s</string>
+    <string name="protection_awaiting_approval">Awaiting your approval</string>
+
+    <!-- Protection panel -->
+    <string name="protection_level_standard">Standard protection</string>
+    <string name="protection_level_relaxed">Protection relaxed</string>
+    <string name="protection_until_leave">until you leave the site</string>
+    <string name="protection_expired">expired</string>
+    <string name="protection_expires_in">expires in %1$dm %2$ds</string>
+    <string name="protection_blocked_ad_on">Blocked ad on %1$s</string>
+    <string name="protection_blocked_navigation_on">Blocked navigation on %1$s</string>
+    <string name="protection_popup_blocked_on">Popup blocked on %1$s</string>
+    <string name="protection_app_launch_blocked_on">App launch blocked on %1$s</string>
+    <string name="protection_download_blocked_on">Download blocked on %1$s</string>
+    <string name="protection_unknown_site">unknown site</string>
+    <string name="protection_event_ad">Blocked ad</string>
+    <string name="protection_event_navigation">Blocked navigation</string>
+    <string name="protection_event_popup">Popup blocked</string>
+    <string name="protection_event_app_launch">App launch blocked</string>
+    <string name="protection_event_download">Download blocked</string>
+    <string name="protection_just_now">just now</string>
+    <string name="protection_seconds_ago">%1$ds ago</string>
+    <string name="protection_minutes_ago">%1$dm ago</string>
+    <string name="protection_hours_ago">%1$dh ago</string>
+    <string name="protection_title">Protection</string>
+    <string name="protection_close_panel">Close protection panel</string>
+    <string name="protection_blocked_awaiting">%1$d blocked · %2$d awaiting</string>
+    <string name="protection_relaxed_for">Relaxed for %1$s</string>
+    <string name="protection_undo_relaxation">Undo relaxation for %1$s</string>
+    <string name="protection_undo">Undo</string>
+    <string name="protection_recently_blocked">Recently blocked</string>
+    <string name="protection_no_blocks">No blocks yet.</string>
+    <string name="protection_standard_state">Protection is currently standard</string>
+    <string name="protection_relaxed_state">Protection is currently relaxed</string>
+    <string name="protection_relax">Relax</string>
+    <string name="protection_standard">Standard</string>
+    <string name="protection_relaxed_for_site">Protection relaxed for %1$s</string>
+    <string name="protection_relaxed">Protection relaxed</string>
+
+    <!-- Permission prompts -->
+    <string name="permission_this_site">this site</string>
+    <string name="permission_prompt_autoplay_audio">Allow %1$s to play audio automatically?</string>
+    <string name="permission_prompt_autoplay_media">Allow %1$s to play media automatically?</string>
+    <string name="permission_prompt_location">Allow %1$s to use your location?</string>
+    <string name="permission_prompt_notifications">Allow %1$s to send you notifications?</string>
+    <string name="permission_prompt_storage">Allow %1$s to store data on this device?</string>
+    <string name="permission_prompt_protected_media">Allow %1$s to use protected media playback?</string>
+    <string name="permission_prompt_tracking">Allow %1$s to track your activity across sites?</string>
+    <string name="permission_prompt_storage_access">Allow %1$s to access storage in this browser?</string>
+    <string name="permission_prompt_xr">Allow %1$s to use virtual or augmented reality?</string>
+    <string name="permission_prompt_camera">Allow %1$s to use your camera?</string>
+    <string name="permission_prompt_microphone">Allow %1$s to use your microphone?</string>
+    <string name="permission_prompt_screen_capture">Allow %1$s to capture your screen?</string>
+    <string name="permission_prompt_audio_capture">Allow %1$s to capture audio from this tab?</string>
+    <string name="permission_prompt_media_capture">Allow %1$s to use your camera or microphone?</string>
+    <string name="permission_prompt_unknown">Allow %1$s to use a browser feature?</string>
+    <string name="permission_name_autoplay">autoplay</string>
+    <string name="permission_name_location">location</string>
+    <string name="permission_name_notifications">notifications</string>
+    <string name="permission_name_persistent_storage">persistent storage</string>
+    <string name="permission_name_protected_media">protected media playback</string>
+    <string name="permission_name_tracking">cross-site tracking</string>
+    <string name="permission_name_storage_access">storage access</string>
+    <string name="permission_name_xr">virtual and augmented reality</string>
+    <string name="permission_name_camera">camera</string>
+    <string name="permission_name_microphone">microphone</string>
+    <string name="permission_name_screen_capture">screen capture</string>
+    <string name="permission_name_audio_capture">audio capture</string>
+    <string name="permission_name_media_capture">camera and microphone</string>
+    <string name="permission_name_unknown">browser feature</string>
+    <string name="permission_allow_for">Allow %1$s for %2$s</string>
+    <string name="permission_deny_for">Don\'t allow %1$s for %2$s</string>
+    <string name="permission_deny">Don\'t allow</string>
+    <string name="permission_allow">Allow</string>
+
+    <!-- Protection UI (approval chip, quiet notice, legacy panel) -->
+    <string name="protection_open_anyway_title">Open anyway?</string>
+    <string name="protection_not_now">Not now</string>
+    <string name="protection_blocked_by_ad">Blocked by ad protection</string>
+    <string name="protection_dismiss">Dismiss</string>
+    <string name="protection_page_broken">Page broken?</string>
+    <string name="protection_temporarily_off">Temporarily turn off ad filtering for this site.</string>
+
+    <!-- Protection labels -->
+    <string name="protection_reason_ad_rule">Ad rule</string>
+    <string name="protection_reason_unwanted_navigation">Unwanted navigation</string>
+    <string name="protection_reason_unsolicited_popup">Unsolicited popup</string>
+    <string name="protection_reason_external_launch">External app launch</string>
+    <string name="protection_reason_drive_by">Drive-by download</string>
+    <string name="protection_disposition_new_tab">opens a new tab</string>
+    <string name="protection_disposition_same_tab">navigates this tab</string>
+</resources>

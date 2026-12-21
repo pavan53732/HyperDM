@@ -1,6 +1,6 @@
 package com.hyperdm.app.manage
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,29 +21,30 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ClearAll
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,10 +52,13 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,15 +70,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.browser.manage.BatchSelection
 import com.hyperdm.browser.manage.Bookmark
 import com.hyperdm.browser.manage.ConfirmedBatch
@@ -84,28 +92,31 @@ import com.hyperdm.browser.manage.SiteControlState
 import java.text.DateFormat
 import java.util.Date
 
-private enum class ManageSection(val label: String) {
-    Bookmarks("Bookmarks"),
-    History("History"),
-    Private("Private"),
-    Import("Import & Share"),
-    Batch("Batch"),
-    Sites("Sites"),
+private enum class ManageSection(
+    val labelRes: Int,
+    val subtitleRes: Int,
+    val icon: ImageVector,
+) {
+    Bookmarks(R.string.manage_section_bookmarks, R.string.manage_bookmarks_subtitle, Icons.Filled.Bookmark),
+    History(R.string.manage_section_history, R.string.manage_history_subtitle, Icons.Filled.History),
+    Private(R.string.manage_section_private, R.string.manage_private_subtitle, Icons.Filled.VisibilityOff),
+    Import(R.string.manage_section_import_share, R.string.manage_import_subtitle, Icons.Filled.FileUpload),
+    Batch(R.string.manage_section_batch, R.string.manage_batch_subtitle_short, Icons.Filled.Checklist),
+    Sites(R.string.manage_section_sites, R.string.manage_sites_subtitle, Icons.Filled.Shield),
 }
 
 /**
- * Manage screen: bookmarks, history, private browsing, import/share, bounded batch selection,
- * and per-site controls. All actions flow through [ManageViewModel]; nothing here downloads or
- * probes automatically.
- *
- * Layout: a horizontally scrollable chip row (with per-section counts) selects one section at a
- * time; each section groups its content into Material cards with a heading, and list rows are
- * grouped into a single rounded surface so long lists stay lazy.
+ * Manage hub: a titled list of sections, each opening its own sub-page with a back arrow in
+ * the purple toolbar (the 1DM hub/drawer pattern). All actions flow through [ManageViewModel];
+ * nothing here downloads or probes automatically.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ManageScreen(viewModel: ManageViewModel) {
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
+    val bookmarkQuery by viewModel.bookmarkQuery.collectAsStateWithLifecycle()
+    val historyQuery by viewModel.historyQuery.collectAsStateWithLifecycle()
     val privateActive by viewModel.privateActive.collectAsStateWithLifecycle()
     val consentGranted by viewModel.consentGranted.collectAsStateWithLifecycle()
     val importResult by viewModel.importResult.collectAsStateWithLifecycle()
@@ -114,15 +125,8 @@ fun ManageScreen(viewModel: ManageViewModel) {
     val batchConfirmed by viewModel.batchConfirmed.collectAsStateWithLifecycle()
     val siteControls by viewModel.siteControls.collectAsStateWithLifecycle()
 
-    var section by rememberSaveable { mutableStateOf(ManageSection.Bookmarks) }
-    // The search text survives rotation and process death. It is handed to the view model, which
-    // applies it in the bookmark and history stores, so the bookmark, history, and batch lists all
-    // share one case-insensitive filter over title and host.
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(searchQuery) { viewModel.onQueryChange(searchQuery) }
-    val searchable = section == ManageSection.Bookmarks ||
-        section == ManageSection.History ||
-        section == ManageSection.Batch
+    var openSectionName by rememberSaveable { mutableStateOf<String?>(null) }
+    val openSection = ManageSection.entries.firstOrNull { it.name == openSectionName }
 
     val counts = mapOf(
         ManageSection.Bookmarks to bookmarks.size,
@@ -131,92 +135,187 @@ fun ManageScreen(viewModel: ManageViewModel) {
         ManageSection.Sites to siteControls.size,
     )
 
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            "Manage",
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.semantics { heading() },
-        )
-        SectionSelector(selected = section, counts = counts, onSelect = { section = it })
-        if (searchable) {
-            ManageSearchField(query = searchQuery, onQueryChange = { searchQuery = it })
-        }
-        Box(Modifier.fillMaxWidth().weight(1f)) {
-            when (section) {
-                ManageSection.Bookmarks -> BookmarksSection(viewModel, bookmarks, searchQuery)
-                ManageSection.History -> HistorySection(viewModel, history, searchQuery)
-                ManageSection.Private -> PrivateSection(viewModel, privateActive, consentGranted)
-                ManageSection.Import -> ImportSection(viewModel, importResult)
-                ManageSection.Batch ->
-                    BatchSection(
-                        viewModel,
-                        bookmarks,
-                        history,
-                        searchQuery,
-                        selectedCount,
-                        selectedIds,
-                        batchConfirmed,
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        if (openSection == null) {
+                            stringResource(R.string.manage_title)
+                        } else {
+                            stringResource(openSection.labelRes)
+                        },
                     )
-                ManageSection.Sites -> SitesSection(viewModel, siteControls)
+                },
+                navigationIcon = {
+                    if (openSection != null) {
+                        IconButton(onClick = { openSectionName = null }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.manage_back),
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = HyperDMSemanticColors.toolbar,
+                    titleContentColor = HyperDMSemanticColors.onToolbar,
+                    navigationIconContentColor = HyperDMSemanticColors.onToolbar,
+                    actionIconContentColor = HyperDMSemanticColors.onToolbar,
+                ),
+            )
+        },
+    ) { padding ->
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            val section = openSection
+            if (section == null) {
+                ManageHub(
+                    counts = counts,
+                    onOpen = { openSectionName = it.name },
+                )
+            } else {
+                Column(
+                    Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    when (section) {
+                        ManageSection.Bookmarks -> {
+                            ManageSearchField(
+                                query = bookmarkQuery,
+                                onQueryChange = viewModel::onBookmarkQueryChange,
+                                hint = stringResource(R.string.manage_search_bookmarks_hint),
+                            )
+                            BookmarksSection(viewModel, bookmarks, bookmarkQuery)
+                        }
+                        ManageSection.History -> {
+                            ManageSearchField(
+                                query = historyQuery,
+                                onQueryChange = viewModel::onHistoryQueryChange,
+                                hint = stringResource(R.string.manage_search_history_hint),
+                            )
+                            HistorySection(viewModel, history, historyQuery)
+                        }
+                        ManageSection.Private -> PrivateSection(viewModel, privateActive, consentGranted)
+                        ManageSection.Import -> ImportSection(viewModel, importResult)
+                        ManageSection.Batch -> BatchSection(
+                            viewModel = viewModel,
+                            bookmarks = bookmarks,
+                            history = history,
+                            selectedCount = selectedCount,
+                            selectedIds = selectedIds,
+                            confirmed = batchConfirmed,
+                        )
+                        ManageSection.Sites -> SitesSection(viewModel, siteControls)
+                    }
+                }
             }
         }
     }
 }
 
-/** Horizontally scrollable section chips. Counts are shown where the section has a tally. */
+/** Titled list hub: one card per section with icon, label, subtitle and optional count. */
 @Composable
-private fun SectionSelector(
-    selected: ManageSection,
+private fun ManageHub(
     counts: Map<ManageSection, Int>,
-    onSelect: (ManageSection) -> Unit,
+    onOpen: (ManageSection) -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        ManageSection.entries.forEach { entry ->
-            val count = counts[entry]
-            FilterChip(
-                selected = selected == entry,
-                onClick = { onSelect(entry) },
-                label = {
-                    Text(
-                        if (count != null) "${entry.label} ($count)" else entry.label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+        itemsIndexed(ManageSection.entries, key = { _, section -> section.name }) { _, section ->
+            val title = stringResource(section.labelRes)
+            val count = counts[section]
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = stringResource(R.string.manage_section_open, title),
+                            onClick = { onOpen(section) },
+                        )
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        section.icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp),
                     )
-                },
-                modifier = Modifier.heightIn(min = 48.dp),
-            )
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            stringResource(section.subtitleRes),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (count != null) {
+                        Text(
+                            text = count.toString(),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }
 
-/**
- * Search field shared by the bookmark, history, and batch lists.
- *
- * The content description is the field's accessible name. The trailing clear button only exists
- * while there is text and is a full 48 dp touch target. Everything is full-width, so it fits a
- * 360 dp screen.
- */
+/** Full-width search field with a 48 dp clear target. */
 @Composable
-private fun ManageSearchField(query: String, onQueryChange: (String) -> Unit) {
+private fun ManageSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    hint: String,
+) {
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
         modifier = Modifier
             .fillMaxWidth()
-            .semantics { contentDescription = "Search bookmarks and history" },
+            .heightIn(min = 48.dp)
+            .semantics { contentDescription = hint },
+        label = { Text(hint) },
         singleLine = true,
-        placeholder = { Text("Search bookmarks and history") },
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
         trailingIcon = {
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Filled.Clear, contentDescription = "Clear search")
+                    Icon(
+                        Icons.Filled.Clear,
+                        contentDescription = stringResource(R.string.manage_clear_search),
+                    )
                 }
             }
         },
@@ -237,7 +336,7 @@ private fun SectionCard(
     ) {
         Column(
             Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SectionHeader(title, subtitle)
             content()
@@ -320,8 +419,8 @@ private fun GroupedSurface(index: Int, count: Int, content: @Composable () -> Un
 }
 
 /**
- * Bookmark/history row: leading icon, title, redacted host label, and a 48 dp overflow menu with
- * remove (and, for history, clear-all).
+ * Bookmark/history row: leading icon, title, host label, and a 48 dp overflow menu with remove.
+ * Removing asks for confirmation first; history also offers clear-all (which confirms too).
  */
 @Composable
 private fun LinkRow(
@@ -336,6 +435,7 @@ private fun LinkRow(
     onClearAll: (() -> Unit)? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var confirmRemove by remember { mutableStateOf(false) }
     Column {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp),
@@ -372,21 +472,35 @@ private fun LinkRow(
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(
-                        text = { Text(removeLabel) },
+                        text = { Text(removeLabel, color = HyperDMSemanticColors.error) },
                         onClick = {
                             menuOpen = false
-                            onRemove()
+                            confirmRemove = true
                         },
-                        leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        leadingIcon = {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = null,
+                                tint = HyperDMSemanticColors.error,
+                            )
+                        },
                     )
                     if (onClearAll != null && clearAllLabel != null) {
                         DropdownMenuItem(
-                            text = { Text(clearAllLabel) },
+                            text = { Text(clearAllLabel, color = HyperDMSemanticColors.error) },
                             onClick = {
                                 menuOpen = false
                                 onClearAll()
                             },
-                            leadingIcon = { Icon(Icons.Filled.ClearAll, contentDescription = null) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.ClearAll,
+                                    contentDescription = null,
+                                    tint = HyperDMSemanticColors.error,
+                                )
+                            },
                         )
                     }
                 }
@@ -399,6 +513,30 @@ private fun LinkRow(
             )
         }
     }
+
+    if (confirmRemove) {
+        AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            title = { Text(stringResource(R.string.manage_remove_confirm_title)) },
+            text = { Text(stringResource(R.string.manage_remove_confirm_body, title)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRemove = false
+                        onRemove()
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = HyperDMSemanticColors.error,
+                    ),
+                ) { Text(stringResource(R.string.manage_remove)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemove = false }) {
+                    Text(stringResource(R.string.manage_cancel))
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -409,20 +547,24 @@ private fun BookmarksSection(viewModel: ManageViewModel, bookmarks: List<Bookmar
     ) {
         item {
             SectionCard(
-                title = "Bookmarks",
-                subtitle = "Pages you saved from the browser.",
-                modifier = Modifier.padding(bottom = 12.dp),
+                title = stringResource(R.string.manage_bookmarks_title),
+                subtitle = stringResource(R.string.manage_bookmarks_subtitle),
+                modifier = Modifier.padding(bottom = 10.dp),
             )
         }
         if (bookmarks.isEmpty()) {
             item {
                 EmptyState(
                     icon = Icons.Filled.Bookmark,
-                    title = if (query.isBlank()) "No bookmarks yet" else "No matches",
-                    body = if (query.isBlank()) {
-                        "Save a page from the browser and it will appear here."
+                    title = if (query.isBlank()) {
+                        stringResource(R.string.manage_bookmarks_empty_title)
                     } else {
-                        "Nothing matches \"$query\"."
+                        stringResource(R.string.manage_no_matches_title)
+                    },
+                    body = if (query.isBlank()) {
+                        stringResource(R.string.manage_bookmarks_empty_body)
+                    } else {
+                        stringResource(R.string.manage_no_matches_body, query)
                     },
                 )
             }
@@ -434,8 +576,8 @@ private fun BookmarksSection(viewModel: ManageViewModel, bookmarks: List<Bookmar
                         icon = Icons.Filled.Bookmark,
                         title = title,
                         host = bookmark.urlLabel,
-                        menuDescription = "More options for $title",
-                        removeLabel = "Remove bookmark",
+                        menuDescription = stringResource(R.string.manage_more_options, title),
+                        removeLabel = stringResource(R.string.manage_remove_bookmark),
                         onRemove = { viewModel.deleteBookmark(bookmark.id) },
                         showDivider = index < bookmarks.lastIndex,
                     )
@@ -448,65 +590,74 @@ private fun BookmarksSection(viewModel: ManageViewModel, bookmarks: List<Bookmar
 @Composable
 private fun HistorySection(viewModel: ManageViewModel, history: List<HistoryEntry>, query: String) {
     var confirmClear by remember { mutableStateOf(false) }
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 16.dp),
-    ) {
-        item {
-            SectionCard(
-                title = "History",
-                subtitle = "Recent pages from ordinary tabs. Private tabs are never recorded.",
-                modifier = Modifier.padding(bottom = 12.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 16.dp),
+        ) {
+            item {
+                SectionCard(
+                    title = stringResource(R.string.manage_history_title),
+                    subtitle = stringResource(R.string.manage_history_subtitle),
+                    modifier = Modifier.padding(bottom = 10.dp),
                 ) {
-                    Text(
-                        "Recent history (${history.size})",
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        onClick = { confirmClear = true },
-                        enabled = history.isNotEmpty(),
-                        modifier = Modifier.heightIn(min = 48.dp),
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Clear all")
+                        Text(
+                            stringResource(R.string.manage_history_recent, history.size),
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { confirmClear = true },
+                            enabled = history.isNotEmpty(),
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = HyperDMSemanticColors.error,
+                            ),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.manage_history_clear_all))
+                        }
                     }
                 }
             }
-        }
-        if (history.isEmpty()) {
-            item {
-                EmptyState(
-                    icon = Icons.Filled.History,
-                    title = if (query.isBlank()) "No history yet" else "No matches",
-                    body = if (query.isBlank()) {
-                        "Pages you visit in ordinary tabs are listed here."
-                    } else {
-                        "Nothing matches \"$query\"."
-                    },
-                )
-            }
-        } else {
-            itemsIndexed(history, key = { _, entry -> entry.id }) { index, entry ->
-                val title = entry.title.ifBlank { entry.urlLabel }
-                GroupedSurface(index = index, count = history.size) {
-                    LinkRow(
+            if (history.isEmpty()) {
+                item {
+                    EmptyState(
                         icon = Icons.Filled.History,
-                        title = title,
-                        host = entry.urlLabel,
-                        menuDescription = "More options for $title",
-                        removeLabel = "Remove history entry",
-                        onRemove = { viewModel.deleteHistory(entry.id) },
-                        showDivider = index < history.lastIndex,
-                        clearAllLabel = "Clear all history",
-                        onClearAll = { confirmClear = true },
+                        title = if (query.isBlank()) {
+                            stringResource(R.string.manage_history_empty_title)
+                        } else {
+                            stringResource(R.string.manage_no_matches_title)
+                        },
+                        body = if (query.isBlank()) {
+                            stringResource(R.string.manage_history_empty_body)
+                        } else {
+                            stringResource(R.string.manage_no_matches_body, query)
+                        },
                     )
+                }
+            } else {
+                itemsIndexed(history, key = { _, entry -> entry.id }) { index, entry ->
+                    val title = entry.title.ifBlank { entry.urlLabel }
+                    GroupedSurface(index = index, count = history.size) {
+                        LinkRow(
+                            icon = Icons.Filled.History,
+                            title = title,
+                            host = entry.urlLabel,
+                            menuDescription = stringResource(R.string.manage_more_options, title),
+                            removeLabel = stringResource(R.string.manage_remove_history_entry),
+                            onRemove = { viewModel.deleteHistory(entry.id) },
+                            showDivider = index < history.lastIndex,
+                            clearAllLabel = stringResource(R.string.manage_clear_all_history),
+                            onClearAll = { confirmClear = true },
+                        )
+                    }
                 }
             }
         }
@@ -515,16 +666,23 @@ private fun HistorySection(viewModel: ManageViewModel, history: List<HistoryEntr
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            title = { Text("Clear history?") },
-            text = { Text("This removes every recent page from this device. It cannot be undone.") },
+            title = { Text(stringResource(R.string.manage_clear_history_title)) },
+            text = { Text(stringResource(R.string.manage_clear_history_body)) },
             confirmButton = {
-                TextButton(onClick = {
-                    viewModel.clearHistory()
-                    confirmClear = false
-                }) { Text("Clear") }
+                TextButton(
+                    onClick = {
+                        viewModel.clearHistory()
+                        confirmClear = false
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = HyperDMSemanticColors.error,
+                    ),
+                ) { Text(stringResource(R.string.manage_clear)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+                TextButton(onClick = { confirmClear = false }) {
+                    Text(stringResource(R.string.manage_cancel))
+                }
             },
         )
     }
@@ -534,12 +692,12 @@ private fun HistorySection(viewModel: ManageViewModel, history: List<HistoryEntr
 private fun PrivateSection(viewModel: ManageViewModel, active: Boolean, consentGranted: Boolean) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         SectionCard(
-            title = "Private browsing",
-            subtitle = "Private tabs keep history and cookies in memory only. Nothing is saved when you close them.",
-            modifier = Modifier.padding(bottom = 12.dp),
+            title = stringResource(R.string.manage_private_title),
+            subtitle = stringResource(R.string.manage_private_subtitle),
+            modifier = Modifier.padding(bottom = 10.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -551,7 +709,10 @@ private fun PrivateSection(viewModel: ManageViewModel, active: Boolean, consentG
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    if (active) "A private session is active." else "No private session is active.",
+                    stringResource(
+                        if (active) R.string.manage_private_active
+                        else R.string.manage_private_inactive,
+                    ),
                     style = MaterialTheme.typography.bodyLarge,
                 )
             }
@@ -561,30 +722,34 @@ private fun PrivateSection(viewModel: ManageViewModel, active: Boolean, consentG
                 },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
-                Text(if (active) "Close private session" else "Open a private tab")
+                Text(
+                    stringResource(
+                        if (active) R.string.manage_private_close else R.string.manage_private_open,
+                    ),
+                )
             }
         }
         SectionCard(
-            title = "Downloads from a private tab",
-            subtitle = "A download started in a private tab needs your permission first.",
+            title = stringResource(R.string.manage_private_downloads_title),
+            subtitle = stringResource(R.string.manage_private_downloads_subtitle),
         ) {
             Button(
                 onClick = { viewModel.requestDownloadConsent() },
                 enabled = active,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
-                Text("Allow one private download")
+                Text(stringResource(R.string.manage_private_allow))
             }
             if (!active) {
                 Text(
-                    "Open a private tab to allow a download.",
+                    stringResource(R.string.manage_private_open_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (consentGranted) {
                 Text(
-                    "Allowed for the next download. The permission is used once.",
+                    stringResource(R.string.manage_private_allowed),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -610,17 +775,17 @@ private fun ImportSection(viewModel: ManageViewModel, result: ImportedLink?) {
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         SectionCard(
-            title = "Import a link",
-            subtitle = "Paste a web link or use one shared from another app.",
-            modifier = Modifier.padding(bottom = 12.dp),
+            title = stringResource(R.string.manage_import_title),
+            subtitle = stringResource(R.string.manage_import_subtitle),
+            modifier = Modifier.padding(bottom = 10.dp),
         ) {
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
-                label = { Text("Web link") },
+                label = { Text(stringResource(R.string.manage_import_field)) },
                 minLines = 2,
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth(),
@@ -629,7 +794,7 @@ private fun ImportSection(viewModel: ManageViewModel, result: ImportedLink?) {
                 onClick = { viewModel.handleImport(text) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
-                Text("Import link")
+                Text(stringResource(R.string.manage_import_action))
             }
             if (pendingShare != null) {
                 FlowRow(
@@ -640,7 +805,7 @@ private fun ImportSection(viewModel: ManageViewModel, result: ImportedLink?) {
                         onClick = { PendingShare.consume()?.let { text = it } },
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
-                        Text("Use shared link")
+                        Text(stringResource(R.string.manage_import_shared))
                     }
                 }
             }
@@ -648,8 +813,8 @@ private fun ImportSection(viewModel: ManageViewModel, result: ImportedLink?) {
 
         result?.let { link ->
             SectionCard(
-                title = "Imported link",
-                subtitle = "Checked and cleaned; credentials and fragments are removed.",
+                title = stringResource(R.string.manage_imported_title),
+                subtitle = stringResource(R.string.manage_imported_subtitle),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -670,34 +835,13 @@ private fun ImportSection(viewModel: ManageViewModel, result: ImportedLink?) {
                 }
                 if (link.likelyDirectFile) {
                     Text(
-                        "This link looks like a direct media file.",
+                        stringResource(R.string.manage_imported_direct_file),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = UnavailableAction,
-                        enabled = false,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Icon(Icons.Filled.OpenInBrowser, contentDescription = null)
-                        Text("Open in browser", modifier = Modifier.padding(start = 8.dp))
-                    }
-                    OutlinedButton(
-                        onClick = UnavailableAction,
-                        enabled = false,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Icon(Icons.Filled.Download, contentDescription = null)
-                        Text("Download file", modifier = Modifier.padding(start = 8.dp))
-                    }
-                }
                 Text(
-                    "Opening and downloading from this screen isn't available yet. Open the link in the Browser tab to continue.",
+                    stringResource(R.string.manage_import_where_to_continue),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -705,15 +849,18 @@ private fun ImportSection(viewModel: ManageViewModel, result: ImportedLink?) {
         }
 
         SectionCard(
-            title = "Bookmarks",
-            subtitle = "Exports contain labels and titles, never full URLs.",
+            title = stringResource(R.string.manage_bookmarks_export_title),
+            subtitle = stringResource(R.string.manage_bookmarks_export_subtitle),
         ) {
             Button(
                 onClick = { viewModel.exportBookmarks() },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
                 Icon(Icons.Filled.FileUpload, contentDescription = null)
-                Text("Export bookmarks", modifier = Modifier.padding(start = 8.dp))
+                Text(
+                    stringResource(R.string.manage_export_bookmarks),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -724,30 +871,39 @@ private fun ImportSection(viewModel: ManageViewModel, result: ImportedLink?) {
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Icon(Icons.Filled.FileDownload, contentDescription = null)
-                    Text("Import bookmarks", modifier = Modifier.padding(start = 8.dp))
+                    Text(
+                        stringResource(R.string.manage_import_bookmarks),
+                        modifier = Modifier.padding(start = 8.dp),
+                    )
                 }
             }
             lastExport?.let { exported ->
                 Text(
-                    "Exported ${exported.lines().count { it.isNotBlank() }} bookmarks. Exports contain labels and titles, never full URLs.",
+                    stringResource(
+                        R.string.manage_exported_count,
+                        exported.lines().count { it.isNotBlank() },
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
             if (importedBookmarks.isNotEmpty()) {
                 Text(
-                    "Imported ${importedBookmarks.size} bookmark records.",
+                    stringResource(R.string.manage_imported_count, importedBookmarks.size),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 importedBookmarks.take(5).forEach { imported ->
                     Text(
-                        "- ${imported.title.ifBlank { imported.urlLabel }}",
+                        stringResource(
+                            R.string.manage_imported_bullet,
+                            imported.title.ifBlank { imported.urlLabel },
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Text(
-                    "Exports don't include URLs, so imported records are for reference only.",
+                    stringResource(R.string.manage_import_reference_only),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -758,17 +914,17 @@ private fun ImportSection(viewModel: ManageViewModel, result: ImportedLink?) {
     if (importBookmarksOpen) {
         AlertDialog(
             onDismissRequest = { importBookmarksOpen = false },
-            title = { Text("Import bookmarks") },
+            title = { Text(stringResource(R.string.manage_import_bookmarks)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Paste an exported bookmark list.",
+                        stringResource(R.string.manage_import_dialog_hint),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     OutlinedTextField(
                         value = bookmarkText,
                         onValueChange = { bookmarkText = it },
-                        label = { Text("Export text") },
+                        label = { Text(stringResource(R.string.manage_import_export_text)) },
                         minLines = 3,
                         maxLines = 6,
                         modifier = Modifier.fillMaxWidth(),
@@ -779,10 +935,12 @@ private fun ImportSection(viewModel: ManageViewModel, result: ImportedLink?) {
                 TextButton(onClick = {
                     viewModel.importBookmarks(bookmarkText)
                     importBookmarksOpen = false
-                }) { Text("Import") }
+                }) { Text(stringResource(R.string.manage_import_dialog_action)) }
             },
             dismissButton = {
-                TextButton(onClick = { importBookmarksOpen = false }) { Text("Cancel") }
+                TextButton(onClick = { importBookmarksOpen = false }) {
+                    Text(stringResource(R.string.manage_cancel))
+                }
             },
         )
     }
@@ -794,120 +952,147 @@ private fun BatchSection(
     viewModel: ManageViewModel,
     bookmarks: List<Bookmark>,
     history: List<HistoryEntry>,
-    query: String,
     selectedCount: Int,
     selectedIds: Set<String>,
     confirmed: ConfirmedBatch?,
 ) {
-    val candidates = remember(bookmarks, history) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val allCandidates = remember(bookmarks, history) {
         (
             bookmarks.map { bookmark -> bookmark.id to bookmark.title.ifBlank { bookmark.urlLabel } } +
                 history.map { entry -> entry.id to entry.title.ifBlank { entry.urlLabel } }
             ).distinctBy { it.first }
     }
+    val needle = query.trim()
+    val candidates = if (needle.isEmpty()) {
+        allCandidates
+    } else {
+        allCandidates.filter { (_, label) -> label.contains(needle, ignoreCase = true) }
+    }
     val cap = BatchSelection.DEFAULT_BATCH_CAP
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 16.dp),
-    ) {
-        item {
-            SectionCard(
-                title = "Batch",
-                subtitle = "Choose up to $cap links to review together. This doesn't start any downloads.",
-                modifier = Modifier.padding(bottom = 12.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ManageSearchField(
+            query = query,
+            onQueryChange = { query = it },
+            hint = stringResource(R.string.manage_search_batch_hint),
+        )
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 16.dp),
+        ) {
+            item {
+                SectionCard(
+                    title = stringResource(R.string.manage_batch_title),
+                    subtitle = stringResource(R.string.manage_batch_subtitle, cap),
+                    modifier = Modifier.padding(bottom = 10.dp),
                 ) {
-                    Text(
-                        "$selectedCount of $cap selected",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Text(
-                        "${candidates.size} available",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                LinearProgressIndicator(
-                    progress = { selectedCount.toFloat() / cap },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = { viewModel.confirmBatch() },
-                    enabled = selectedCount > 0,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Text("Confirm selection")
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = { viewModel.clearSelection() },
-                        enabled = selectedCount > 0,
-                        modifier = Modifier.heightIn(min = 48.dp),
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Clear")
+                        Text(
+                            stringResource(R.string.manage_batch_selected, selectedCount, cap),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            stringResource(R.string.manage_batch_available, candidates.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { selectedCount.toFloat() / cap },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics {
+                                stateDescription = "$selectedCount / $cap"
+                            },
+                    )
+                    Button(
+                        onClick = { viewModel.confirmBatch() },
+                        enabled = selectedCount > 0,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text(stringResource(R.string.manage_batch_confirm))
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { viewModel.clearSelection() },
+                            enabled = selectedCount > 0,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.manage_batch_clear))
+                        }
+                    }
+                    confirmed?.let {
+                        Text(
+                            stringResource(
+                                R.string.manage_batch_confirmed,
+                                it.ids.size,
+                                formatTime(it.confirmedAtEpochMs),
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                 }
-                confirmed?.let {
-                    Text(
-                        "Confirmed ${it.ids.size} links on ${formatTime(it.confirmedAtEpochMs)}.",
-                        style = MaterialTheme.typography.bodySmall,
+            }
+            if (candidates.isEmpty()) {
+                item {
+                    EmptyState(
+                        icon = Icons.Filled.Checklist,
+                        title = if (needle.isBlank()) {
+                            stringResource(R.string.manage_batch_empty_title)
+                        } else {
+                            stringResource(R.string.manage_no_matches_title)
+                        },
+                        body = if (needle.isBlank()) {
+                            stringResource(R.string.manage_batch_empty_body)
+                        } else {
+                            stringResource(R.string.manage_no_matches_body, needle)
+                        },
                     )
                 }
-            }
-        }
-        if (candidates.isEmpty()) {
-            item {
-                EmptyState(
-                    icon = Icons.Filled.Checklist,
-                    title = if (query.isBlank()) "No links to select yet" else "No matches",
-                    body = if (query.isBlank()) {
-                        "Bookmark or visit a page first."
-                    } else {
-                        "Nothing matches \"$query\"."
-                    },
-                )
-            }
-        } else {
-            itemsIndexed(candidates, key = { _, candidate -> candidate.first }) { index, candidate ->
-                val id = candidate.first
-                val label = candidate.second
-                GroupedSurface(index = index, count = candidates.size) {
-                    Column {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 56.dp)
-                                .toggleable(
-                                    value = id in selectedIds,
-                                    role = Role.Checkbox,
-                                    onValueChange = { viewModel.toggleSelect(id) },
+            } else {
+                itemsIndexed(candidates, key = { _, candidate -> candidate.first }) { index, candidate ->
+                    val id = candidate.first
+                    val label = candidate.second
+                    val isSelected = id in selectedIds
+                    GroupedSurface(index = index, count = candidates.size) {
+                        Column {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .toggleable(
+                                        value = isSelected,
+                                        role = Role.Checkbox,
+                                        onValueChange = { viewModel.toggleSelect(id) },
+                                    )
+                                    .semantics { selected = isSelected }
+                                    .padding(start = 16.dp, end = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Checkbox(checked = isSelected, onCheckedChange = null)
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
-                                .padding(start = 16.dp, end = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Checkbox(checked = id in selectedIds, onCheckedChange = null)
-                            Text(
-                                label,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        if (index < candidates.lastIndex) {
-                            HorizontalDivider(
-                                Modifier.padding(start = 56.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                            )
+                            }
+                            if (index < candidates.lastIndex) {
+                                HorizontalDivider(
+                                    Modifier.padding(start = 56.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -924,23 +1109,27 @@ private fun SitesSection(viewModel: ManageViewModel, controls: List<SiteControlS
     ) {
         item {
             SectionCard(
-                title = "Sites",
-                subtitle = "Protection settings for sites you have opened.",
-                modifier = Modifier.padding(bottom = 12.dp),
+                title = stringResource(R.string.manage_sites_title),
+                subtitle = stringResource(R.string.manage_sites_subtitle),
+                modifier = Modifier.padding(bottom = 10.dp),
             )
         }
         if (controls.isEmpty()) {
             item {
                 EmptyState(
                     icon = Icons.Filled.Shield,
-                    title = "No sites yet",
-                    body = "Open a site in the browser and its settings will appear here.",
+                    title = stringResource(R.string.manage_sites_empty_title),
+                    body = stringResource(R.string.manage_sites_empty_body),
                 )
             }
         } else {
             itemsIndexed(controls, key = { _, control -> control.site.value }) { index, control ->
                 GroupedSurface(index = index, count = controls.size) {
                     Column {
+                        val levelLabel = stringResource(
+                            if (control.relaxed) R.string.protection_level_relaxed
+                            else R.string.protection_level_standard,
+                        )
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -950,10 +1139,7 @@ private fun SitesSection(viewModel: ManageViewModel, controls: List<SiteControlS
                                     role = Role.Switch,
                                     onValueChange = { viewModel.toggleSiteProtection(control.site) },
                                 )
-                                .semantics {
-                                    stateDescription =
-                                        if (control.relaxed) "Protection relaxed" else "Standard protection"
-                                }
+                                .semantics { stateDescription = levelLabel }
                                 .padding(start = 16.dp, end = 16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -972,7 +1158,7 @@ private fun SitesSection(viewModel: ManageViewModel, controls: List<SiteControlS
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    if (control.relaxed) "Protection relaxed" else "Standard protection",
+                                    levelLabel,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -994,6 +1180,3 @@ private fun SitesSection(viewModel: ManageViewModel, controls: List<SiteControlS
 
 private fun formatTime(epochMs: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(epochMs))
-
-/** Target for controls that stay disabled until their flow is connected to this screen. */
-private val UnavailableAction: () -> Unit = {}

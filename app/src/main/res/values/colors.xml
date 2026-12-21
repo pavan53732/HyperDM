@@ -1,16 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="primary">#6200EE</color>
-    <color name="primary_container">#EADDFF</color>
-    <color name="secondary">#03DAC6</color>
+    <!-- Window and splash colors; the Compose scheme in HyperDMTheme.kt is the source of truth. -->
+    <color name="primary">#5E35B1</color>
+    <color name="primary_container">#7E57C2</color>
+    <color name="secondary">#7E57C2</color>
     <color name="background">#FFFFFF</color>
     <color name="surface">#FFFFFF</color>
-    <color name="error">#B00020</color>
+    <color name="error">#D50000</color>
     <color name="on_primary">#FFFFFF</color>
     <color name="on_background">#000000</color>
     <color name="on_surface">#000000</color>
 
-    <!-- Launcher icon and Android 12+ splash screen brand color. -->
-    <color name="ic_launcher_background">#5B3FD9</color>
-    <color name="splash_background">#5B3FD9</color>
+    <!-- Launcher icon brand color (the same purple in light and dark). -->
+    <color name="ic_launcher_background">#5E35B1</color>
+    <!-- Brand purple behind the white splash glyph, on both light and dark devices. -->
+    <color name="splash_background">#5E35B1</color>
 </resources>

@@ -1,5 +1,7 @@
 package com.hyperdm.app.settings.ai
 
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.UiText
 import com.hyperdm.core.network.HttpClient
 import com.hyperdm.core.network.RequestContext
 import com.hyperdm.media.ranking.RankParser
@@ -11,7 +13,7 @@ import java.net.URI
 
 sealed interface AiRankingTestOutcome {
     data class Verified(val rankedIds: List<String>) : AiRankingTestOutcome
-    data class Failed(val message: String) : AiRankingTestOutcome
+    data class Failed(val message: UiText) : AiRankingTestOutcome
 }
 
 /** Boundary for the synthetic connection test; implemented by [AiRankingConnectionTester]. */
@@ -67,31 +69,36 @@ class AiRankingConnectionTester(
         return try {
             val response = caller.call(request)
             if (response.code != 200) {
-                AiRankingTestOutcome.Failed("Model endpoint returned HTTP ${response.code}")
+                AiRankingTestOutcome.Failed(UiText.of(R.string.ai_error_http_code, response.code))
             } else {
                 try {
                     AiRankingTestOutcome.Verified(parser(response.body, candidateIds))
                 } catch (e: RankingFormatException) {
-                    AiRankingTestOutcome.Failed(e.message ?: "Ranking response format error")
+                    // The parser's message is developer-facing and may name IDs; show a stable,
+                    // localized explanation instead.
+                    AiRankingTestOutcome.Failed(UiText.of(R.string.ai_error_format))
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            AiRankingTestOutcome.Failed(e.message ?: "Connection failed")
+            // Never surface an exception message: it can carry the endpoint URL or credentials.
+            AiRankingTestOutcome.Failed(UiText.of(R.string.ai_error_connection))
         }
     }
 
-    private fun validate(baseUrl: String, modelId: String, credential: String): String? {
-        if (baseUrl.isEmpty()) return "Enter a Base URL"
-        if (modelId.isEmpty()) return "Enter a Model ID"
+    private fun validate(baseUrl: String, modelId: String, credential: String): UiText? {
+        if (baseUrl.isEmpty()) return UiText.of(R.string.ai_error_base_url_required)
+        if (modelId.isEmpty()) return UiText.of(R.string.ai_error_model_required)
         val url = runCatching { URI(baseUrl) }.getOrNull()
-            ?: return "Base URL is not a valid URL"
-        if (url.scheme != "https" && url.scheme != "http") return "Base URL must use http or https"
-        if (!url.userInfo.isNullOrEmpty()) return "Base URL must not contain user info"
+            ?: return UiText.of(R.string.ai_error_invalid_url)
+        if (url.scheme != "https" && url.scheme != "http") {
+            return UiText.of(R.string.ai_error_scheme)
+        }
+        if (!url.userInfo.isNullOrEmpty()) return UiText.of(R.string.ai_error_user_info)
         if (url.scheme == "http") {
-            if (credential.isNotEmpty()) return "Cleartext HTTP is only allowed without an API key"
-            if (!isLocalHost(url.host)) return "Cleartext HTTP is confined to local endpoints"
+            if (credential.isNotEmpty()) return UiText.of(R.string.ai_error_cleartext_key)
+            if (!isLocalHost(url.host)) return UiText.of(R.string.ai_error_cleartext_local)
         }
         return null
     }

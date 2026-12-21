@@ -3,6 +3,7 @@ package com.hyperdm.app.di
 import android.content.Context
 import com.hyperdm.app.settings.ai.AiRankingConnectionTester
 import com.hyperdm.app.settings.ai.AiRankingTester
+import com.hyperdm.app.downloads.AndroidNetworkStatus
 import com.hyperdm.app.settings.ai.DefaultAiEndpointCaller
 import com.hyperdm.browser.GeckoRuntimeProvider
 import com.hyperdm.browser.HyperDMBrowser
@@ -20,13 +21,16 @@ import com.hyperdm.core.preferences.CredentialFingerprinter
 import com.hyperdm.downloads.DirectTransfer
 import com.hyperdm.downloads.DownloadJobRepository
 import com.hyperdm.downloads.DownloadQueue
+import com.hyperdm.downloads.NetworkStatus
 import com.hyperdm.downloads.OutputPublisher
+import com.hyperdm.downloads.TransferPreferencesEditor
 import com.hyperdm.downloads.TransferPreferencesProvider
 import com.hyperdm.media.MediaCatalogRegistry
 import com.hyperdm.storage.database.HyperDatabase
 import com.hyperdm.storage.database.RoomBookmarkRepository
 import com.hyperdm.storage.database.RoomDownloadJobRepository
 import com.hyperdm.storage.database.RoomHistoryRepository
+import com.hyperdm.storage.database.RoomSiteControlRepository
 import com.hyperdm.storage.files.RoutingOutputPublisher
 import com.hyperdm.storage.tabs.FileTabStore
 import com.hyperdm.storage.preferences.DataStoreAiRankingPreferences
@@ -101,7 +105,8 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun siteControlStore(): SiteControlStore = SiteControlStore()
+    fun siteControlStore(db: HyperDatabase): SiteControlStore =
+        SiteControlStore(RoomSiteControlRepository(db.siteControlDao()))
 
     @Provides
     @Singleton
@@ -125,8 +130,24 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun transferPreferences(@ApplicationContext context: Context): TransferPreferencesProvider =
-        DataStoreTransferPreferences(context)
+    fun transferPreferencesStore(
+        @ApplicationContext context: Context,
+    ): DataStoreTransferPreferences = DataStoreTransferPreferences(context)
+
+    @Provides
+    @Singleton
+    fun transferPreferences(store: DataStoreTransferPreferences): TransferPreferencesProvider =
+        store
+
+    @Provides
+    @Singleton
+    fun transferPreferencesEditor(store: DataStoreTransferPreferences): TransferPreferencesEditor =
+        store
+
+    @Provides
+    @Singleton
+    fun networkStatus(@ApplicationContext context: Context): NetworkStatus =
+        AndroidNetworkStatus(context)
 
     @Provides
     @Singleton
@@ -158,10 +179,11 @@ object AppModule {
         publisher: OutputPublisher,
         transfer: DirectTransfer,
         prefs: TransferPreferencesProvider,
+        networkStatus: NetworkStatus,
         @ApplicationContext context: Context,
     ): DownloadQueue {
         val tempDir = File(context.filesDir, "downloads_tmp").apply { mkdirs() }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        return DownloadQueue(repo, publisher, transfer, prefs, tempDir, scope)
+        return DownloadQueue(repo, publisher, transfer, prefs, tempDir, scope, networkStatus = networkStatus)
     }
 }

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Transfer settings: connections per download -->
+    <string name="xfer_segments_title">Connections per download</string>
+    <string name="xfer_segments_description">How many parts of one download are fetched at the same time when the server supports it.</string>
+    <string name="xfer_segments_value">%1$d</string>
+    <string name="xfer_segments_decrease">Fewer connections per download</string>
+    <string name="xfer_segments_increase">More connections per download</string>
+</resources>

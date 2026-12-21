@@ -14,10 +14,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Pending
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -37,6 +40,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -62,6 +67,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.resolve
+import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 
 /** Minimum touch target for interactive controls. */
 private val TouchTarget = 48.dp
@@ -74,7 +82,14 @@ fun AiRankingScreen(viewModel: AiRankingViewModel = hiltViewModel()) {
 
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("AI ranking") })
+            TopAppBar(
+                title = { Text(stringResource(R.string.ai_title)) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = HyperDMSemanticColors.toolbar,
+                    titleContentColor = HyperDMSemanticColors.onToolbar,
+                    actionIconContentColor = HyperDMSemanticColors.onToolbar,
+                ),
+            )
         },
     ) { padding ->
         Column(
@@ -82,20 +97,26 @@ fun AiRankingScreen(viewModel: AiRankingViewModel = hiltViewModel()) {
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            SettingsSection(title = "Ranking") {
+            SettingsSection(
+                title = stringResource(R.string.ai_section_ranking),
+                icon = Icons.Filled.AutoAwesome,
+            ) {
                 EnableRow(enabled = state.enabled, onEnabledChange = viewModel::onEnabledChange)
             }
 
-            SettingsSection(title = "Endpoint") {
+            SettingsSection(
+                title = stringResource(R.string.ai_section_endpoint),
+                icon = Icons.Filled.Cloud,
+            ) {
                 OutlinedTextField(
                     value = state.baseUrl,
                     onValueChange = viewModel::onBaseUrlChange,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Base URL") },
-                    placeholder = { Text("https://api.example.com/v1") },
+                    label = { Text(stringResource(R.string.ai_base_url)) },
+                    placeholder = { Text(stringResource(R.string.ai_base_url_placeholder)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 )
@@ -104,8 +125,8 @@ fun AiRankingScreen(viewModel: AiRankingViewModel = hiltViewModel()) {
                     value = state.modelId,
                     onValueChange = viewModel::onModelIdChange,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Model ID") },
-                    placeholder = { Text("e.g. gpt-4o-mini") },
+                    label = { Text(stringResource(R.string.ai_model_id)) },
+                    placeholder = { Text(stringResource(R.string.ai_model_placeholder)) },
                     singleLine = true,
                 )
 
@@ -117,7 +138,10 @@ fun AiRankingScreen(viewModel: AiRankingViewModel = hiltViewModel()) {
                 )
             }
 
-            SettingsSection(title = "Connection") {
+            SettingsSection(
+                title = stringResource(R.string.ai_section_connection),
+                icon = Icons.Filled.NetworkCheck,
+            ) {
                 TestStatusCard(status = state.testStatus, isTesting = state.isTesting)
 
                 TestAndSaveActions(
@@ -139,25 +163,37 @@ fun AiRankingScreen(viewModel: AiRankingViewModel = hiltViewModel()) {
 @Composable
 private fun SettingsSection(
     title: String,
+    icon: ImageVector,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
+        shape = MaterialTheme.shapes.small,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { heading() },
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp),
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
+            }
             content()
         }
     }
@@ -165,15 +201,19 @@ private fun SettingsSection(
 
 @Composable
 private fun EnableRow(enabled: Boolean, onEnabledChange: (Boolean) -> Unit) {
+    val enableLabel = stringResource(R.string.ai_enable)
+    val stateLabel = stringResource(
+        if (enabled) R.string.ai_enabled_state else R.string.ai_disabled_state,
+    )
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f)) {
-            Text("Enable AI ranking", style = MaterialTheme.typography.bodyLarge)
+            Text(enableLabel, style = MaterialTheme.typography.bodyLarge)
             Text(
-                "Ranking runs locally until this is enabled with a saved configuration.",
+                stringResource(R.string.ai_enable_description),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -184,8 +224,8 @@ private fun EnableRow(enabled: Boolean, onEnabledChange: (Boolean) -> Unit) {
             modifier = Modifier
                 .heightIn(min = TouchTarget)
                 .semantics {
-                    contentDescription = "Enable AI ranking"
-                    stateDescription = if (enabled) "Enabled" else "Disabled"
+                    contentDescription = enableLabel
+                    stateDescription = stateLabel
                 },
         )
     }
@@ -198,12 +238,15 @@ private fun ApiKeySection(
     onRemove: () -> Unit,
     onReplace: () -> Unit,
 ) {
+    val savedKeyDescription = stringResource(R.string.ai_saved_key_hidden)
+    val replaceAction = stringResource(R.string.ai_replace_action)
+    val removeAction = stringResource(R.string.ai_remove_action)
     when (credentialDraft) {
         ApiKeyDraft.Saved -> Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text("API key", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.ai_api_key), style = MaterialTheme.typography.bodyLarge)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -214,7 +257,9 @@ private fun ApiKeySection(
                     // Decorative bullets: announce that a key is stored without reading punctuation.
                     modifier = Modifier
                         .weight(1f)
-                        .clearAndSetSemantics { contentDescription = "Saved API key, hidden" },
+                        .clearAndSetSemantics {
+                            contentDescription = savedKeyDescription
+                        },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodyMedium,
@@ -224,14 +269,14 @@ private fun ApiKeySection(
                     onClick = onReplace,
                     modifier = Modifier
                         .heightIn(min = TouchTarget)
-                        .semantics { onClick(label = "Replace saved API key", action = null) },
-                ) { Text("Replace") }
+                        .semantics { onClick(label = replaceAction, action = null) },
+                ) { Text(stringResource(R.string.ai_replace)) }
                 TextButton(
                     onClick = onRemove,
                     modifier = Modifier
                         .heightIn(min = TouchTarget)
-                        .semantics { onClick(label = "Remove saved API key", action = null) },
-                ) { Text("Remove") }
+                        .semantics { onClick(label = removeAction, action = null) },
+                ) { Text(stringResource(R.string.ai_remove)) }
             }
         }
 
@@ -239,9 +284,9 @@ private fun ApiKeySection(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text("API key", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.ai_api_key), style = MaterialTheme.typography.bodyLarge)
             Text(
-                "No API key — endpoint requests will be unauthenticated.",
+                stringResource(R.string.ai_no_key),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -253,7 +298,7 @@ private fun ApiKeySection(
                 value = credentialDraft.value,
                 onValueChange = onTyped,
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("API key") },
+                label = { Text(stringResource(R.string.ai_api_key)) },
                 singleLine = true,
                 // PasswordVisualTransformation also marks the field as a password for
                 // TalkBack; switching to Visible removes that semantics while revealed.
@@ -267,7 +312,9 @@ private fun ApiKeySection(
                     IconButton(onClick = { showKey = !showKey }) {
                         Icon(
                             imageVector = if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                            contentDescription = if (showKey) "Hide API key" else "Show API key",
+                            contentDescription = stringResource(
+                                if (showKey) R.string.ai_hide_key else R.string.ai_show_key,
+                            ),
                         )
                     }
                 },
@@ -313,6 +360,7 @@ private fun TestConnectionButton(
     onTest: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val actionLabel = stringResource(R.string.ai_test_action)
     OutlinedButton(
         onClick = onTest,
         enabled = enabled,
@@ -321,10 +369,10 @@ private fun TestConnectionButton(
             .semantics {
                 // Only label the action when it can actually run, so disabled buttons are not
                 // announced as clickable.
-                if (enabled) onClick(label = "Test the AI ranking connection", action = null)
+                if (enabled) onClick(label = actionLabel, action = null)
             },
     ) {
-        Text("Test Connection")
+        Text(stringResource(R.string.ai_test_connection))
     }
 }
 
@@ -334,16 +382,17 @@ private fun SaveButton(
     onSave: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val actionLabel = stringResource(R.string.ai_save_action)
     Button(
         onClick = onSave,
         enabled = enabled,
         modifier = modifier
             .heightIn(min = TouchTarget)
             .semantics {
-                if (enabled) onClick(label = "Save AI ranking settings", action = null)
+                if (enabled) onClick(label = actionLabel, action = null)
             },
     ) {
-        Text("Save")
+        Text(stringResource(R.string.ai_save))
     }
 }
 
@@ -358,38 +407,39 @@ private data class StatusVisual(
 
 @Composable
 private fun TestStatusCard(status: TestStatus, isTesting: Boolean) {
+    val testingDescription = stringResource(R.string.ai_testing_description)
     val visual = when {
         isTesting -> StatusVisual(
-            title = "Testing connection…",
-            body = "Checking the endpoint with the current draft.",
+            title = stringResource(R.string.ai_testing_title),
+            body = stringResource(R.string.ai_testing_body),
             container = MaterialTheme.colorScheme.surfaceVariant,
             content = MaterialTheme.colorScheme.onSurfaceVariant,
             icon = null,
         )
         status is TestStatus.Verified -> StatusVisual(
-            title = "Verified",
-            body = "This exact combination passed a connection test.",
+            title = stringResource(R.string.ai_verified),
+            body = stringResource(R.string.ai_verified_body),
             container = MaterialTheme.colorScheme.secondaryContainer,
             content = MaterialTheme.colorScheme.onSecondaryContainer,
             icon = Icons.Filled.CheckCircle,
         )
         status is TestStatus.Failed -> StatusVisual(
-            title = "Test failed",
-            body = status.message,
+            title = stringResource(R.string.ai_test_failed),
+            body = status.message.resolve(),
             container = MaterialTheme.colorScheme.errorContainer,
             content = MaterialTheme.colorScheme.onErrorContainer,
             icon = Icons.Filled.Error,
         )
         status is TestStatus.NotTested -> StatusVisual(
-            title = "Not tested",
-            body = "Save works without a successful test. Run Test Connection to verify this combination.",
+            title = stringResource(R.string.ai_not_tested),
+            body = stringResource(R.string.ai_not_tested_body),
             container = MaterialTheme.colorScheme.surfaceVariant,
             content = MaterialTheme.colorScheme.onSurfaceVariant,
             icon = Icons.Filled.Pending,
         )
         else -> StatusVisual(
-            title = "Not checked",
-            body = "Edit the fields above, then run Test Connection to check your current draft.",
+            title = stringResource(R.string.ai_not_checked),
+            body = stringResource(R.string.ai_not_checked_body),
             container = MaterialTheme.colorScheme.surfaceVariant,
             content = MaterialTheme.colorScheme.onSurfaceVariant,
             icon = Icons.Filled.Info,
@@ -416,7 +466,7 @@ private fun TestStatusCard(status: TestStatus, isTesting: Boolean) {
                 CircularProgressIndicator(
                     modifier = Modifier
                         .size(20.dp)
-                        .semantics { contentDescription = "Testing" },
+                        .semantics { contentDescription = testingDescription },
                     strokeWidth = 2.dp,
                     color = visual.content,
                 )
@@ -460,8 +510,7 @@ private fun PrivacyNote() {
             modifier = Modifier.size(18.dp),
         )
         Text(
-            text = "Requests contain candidate IDs and fixed metadata only - never URLs, " +
-                "page text, cookies or headers.",
+            text = stringResource(R.string.ai_privacy_note),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

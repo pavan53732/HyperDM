@@ -1,0 +1,38 @@
+<resources>
+    <!-- Bookmarks and history browser-data screens. Only redacted host labels and titles are
+         ever rendered; the normalized source URL is never displayed or read aloud. -->
+
+    <string name="browserdata_bookmarks_title">Bookmarks</string>
+    <string name="browserdata_history_title">History</string>
+    <string name="browserdata_back">Back</string>
+
+    <string name="browserdata_search_bookmarks">Search bookmarks</string>
+    <string name="browserdata_search_history">Search history</string>
+    <string name="browserdata_search_content_desc">Search browser data</string>
+    <string name="browserdata_clear_search">Clear search</string>
+    <plurals name="browserdata_results">
+        <item quantity="one">%1$d result</item>
+        <item quantity="other">%1$d results</item>
+    </plurals>
+
+    <string name="browserdata_no_bookmarks">No bookmarks yet</string>
+    <string name="browserdata_no_history">No history yet</string>
+    <string name="browserdata_no_bookmark_matches">No bookmarks match \"%1$s\"</string>
+    <string name="browserdata_no_history_matches">No history entries match \"%1$s\"</string>
+
+    <string name="browserdata_untitled">Untitled page</string>
+    <string name="browserdata_open_label">Open %1$s</string>
+    <string name="browserdata_remove_label">Remove %1$s</string>
+    <string name="browserdata_saved_at">Saved %1$s</string>
+    <string name="browserdata_visited_at">Visited %1$s</string>
+
+    <string name="browserdata_clear_all">Clear all</string>
+    <string name="browserdata_clear_all_content_desc">Clear all history</string>
+    <plurals name="browserdata_clear_all_state">
+        <item quantity="one">%1$d entry</item>
+        <item quantity="other">%1$d entries</item>
+    </plurals>
+    <string name="browserdata_clear_all_title">Clear all history?</string>
+    <string name="browserdata_clear_all_message">This removes all %1$d history entries. This cannot be undone.</string>
+    <string name="browserdata_cancel">Cancel</string>
+</resources>

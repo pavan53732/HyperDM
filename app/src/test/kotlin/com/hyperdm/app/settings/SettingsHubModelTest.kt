@@ -1,6 +1,8 @@
 package com.hyperdm.app.settings
 
 import com.google.common.truth.Truth.assertThat
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.UiText
 import org.junit.Test
 
 /**
@@ -17,6 +19,7 @@ class SettingsHubModelTest {
             SettingsGroups.BROWSING,
             SettingsGroups.BROWSING,
             SettingsGroups.DOWNLOADS,
+            SettingsGroups.DOWNLOADS,
             SettingsGroups.ABOUT,
             SettingsGroups.ABOUT,
         ).inOrder()
@@ -27,14 +30,14 @@ class SettingsHubModelTest {
         val ids = settingsItems().map { it.id }
 
         assertThat(ids).containsNoDuplicates()
-        assertThat(ids).hasSize(5)
+        assertThat(ids).hasSize(6)
     }
 
     @Test
-    fun `every row has a title and a non-empty subtitle`() {
+    fun `every row has title and subtitle resources`() {
         for (item in settingsItems()) {
-            assertThat(item.title).isNotEmpty()
-            assertThat(item.subtitle.trim()).isNotEmpty()
+            assertThat(item.title.res).isNotEqualTo(0)
+            assertThat(item.subtitle.res).isNotEqualTo(0)
         }
     }
 
@@ -43,7 +46,8 @@ class SettingsHubModelTest {
         val version = settingsItems(versionLabel = "HyperDM 1.2.3")
             .first { it.id == SettingsItemIds.VERSION }
 
-        assertThat(version.subtitle).isEqualTo("HyperDM 1.2.3")
+        assertThat(version.subtitle)
+            .isEqualTo(UiText.of(R.string.settings_version_subtitle, "HyperDM 1.2.3"))
         assertThat(version.group).isEqualTo(SettingsGroups.ABOUT)
     }
 
@@ -51,7 +55,8 @@ class SettingsHubModelTest {
     fun `default version label is HyperDM`() {
         val version = settingsItems().first { it.id == SettingsItemIds.VERSION }
 
-        assertThat(version.subtitle).isEqualTo("HyperDM")
+        assertThat(version.subtitle)
+            .isEqualTo(UiText.of(R.string.settings_version_subtitle, "HyperDM"))
     }
 
     @Test
@@ -71,16 +76,18 @@ class SettingsHubModelTest {
 
     @Test
     fun `groupItems merges non-adjacent rows of the same group`() {
+        val g1 = UiText.of(R.string.settings_group_browsing)
+        val g2 = UiText.of(R.string.settings_group_downloads)
         val items = listOf(
-            SettingsItem(id = "a", title = "A", subtitle = "a", group = "G1"),
-            SettingsItem(id = "b", title = "B", subtitle = "b", group = "G2"),
-            SettingsItem(id = "c", title = "C", subtitle = "c", group = "G1"),
+            SettingsItem(id = "a", title = UiText.of(R.string.app_name), subtitle = g1, group = g1),
+            SettingsItem(id = "b", title = UiText.of(R.string.app_name), subtitle = g2, group = g2),
+            SettingsItem(id = "c", title = UiText.of(R.string.app_name), subtitle = g1, group = g1),
         )
 
         val grouped = groupItems(items)
 
-        assertThat(grouped.keys).containsExactly("G1", "G2").inOrder()
-        assertThat(grouped.getValue("G1").map { it.id }).containsExactly("a", "c").inOrder()
+        assertThat(grouped.keys).containsExactly(g1, g2).inOrder()
+        assertThat(grouped.getValue(g1).map { it.id }).containsExactly("a", "c").inOrder()
     }
 
     @Test

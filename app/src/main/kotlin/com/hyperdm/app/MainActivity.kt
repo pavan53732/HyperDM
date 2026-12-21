@@ -30,8 +30,12 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -39,7 +43,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.compose.NavHost
@@ -48,8 +54,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.hyperdm.app.browser.BrowserScreen
 import com.hyperdm.app.browser.BrowserViewModel
+import com.hyperdm.app.browser.PendingOpenUrl
+import com.hyperdm.app.browser.PendingPlayerUrl
 import com.hyperdm.app.downloads.DownloadsScreen
 import com.hyperdm.app.downloads.DownloadsViewModel
+import com.hyperdm.app.features.browserdata.ClearBrowsingDataScreen
+import com.hyperdm.app.features.mediaplayer.OverlayVideoPlayer
+import com.hyperdm.app.features.mediaplayer.VideoPlaybackController
 import com.hyperdm.app.manage.ManageScreen
 import com.hyperdm.app.manage.ManageViewModel
 import com.hyperdm.app.manage.PendingShare
@@ -57,6 +68,7 @@ import com.hyperdm.app.settings.SettingsHubScreen
 import com.hyperdm.app.settings.ai.AiRankingScreen
 import com.hyperdm.app.settings.site.SiteControlsScreen
 import com.hyperdm.app.settings.site.SiteControlsViewModel
+import com.hyperdm.app.settings.transfers.TransferSettingsScreen
 import com.hyperdm.app.tabs.TabSwitcherScreen
 import com.hyperdm.app.tabs.TabsViewModel
 import com.hyperdm.app.ui.theme.HyperDMTheme
@@ -75,6 +87,7 @@ class MainActivity : ComponentActivity() {
         requestNotificationPermission()
         handleSendIntent(intent)
         handleViewIntent(intent)
+        handleOpenDestinationIntent(intent)
         maybeRunTabStress(intent)
         setContent {
             HyperDMTheme {
@@ -89,6 +102,23 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         handleSendIntent(intent)
         handleViewIntent(intent)
+        handleOpenDestinationIntent(intent)
+    }
+
+    /**
+     * The download progress notification's tap opens the Downloads destination via
+     * [com.hyperdm.app.downloads.DownloadForegroundService.ACTION_OPEN_DOWNLOADS].
+     */
+    private fun handleOpenDestinationIntent(intent: Intent?) {
+        if (intent?.action != com.hyperdm.app.downloads.DownloadForegroundService.ACTION_OPEN_DOWNLOADS) {
+            return
+        }
+        val destination = intent.getStringExtra(
+            com.hyperdm.app.downloads.DownloadForegroundService.EXTRA_OPEN_DESTINATION,
+        )
+        if (destination == com.hyperdm.app.downloads.DownloadForegroundService.DESTINATION_DOWNLOADS) {
+            PendingDestination.set(ROUTE_DOWNLOADS)
+        }
     }
 
     /** A VIEW http(s) link opens in the browser, not silently ignored. */
@@ -175,25 +205,25 @@ private fun AppNav(siteControlStore: SiteControlStore) {
                         selected = currentRoute == ROUTE_BROWSER,
                         onClick = { go(ROUTE_BROWSER) },
                         icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                        label = { Text("Browser") },
+                        label = { Text(stringResource(R.string.browser)) },
                     )
                     NavigationBarItem(
                         selected = currentRoute == ROUTE_DOWNLOADS,
                         onClick = { go(ROUTE_DOWNLOADS) },
                         icon = { Icon(Icons.Filled.Download, contentDescription = null) },
-                        label = { Text("Downloads") },
+                        label = { Text(stringResource(R.string.downloads)) },
                     )
                     NavigationBarItem(
                         selected = currentRoute?.startsWith(ROUTE_SETTINGS) == true,
                         onClick = { go(ROUTE_SETTINGS) },
                         icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                        label = { Text("Settings") },
+                        label = { Text(stringResource(R.string.settings)) },
                     )
                     NavigationBarItem(
                         selected = currentRoute == ROUTE_MANAGE,
                         onClick = { go(ROUTE_MANAGE) },
                         icon = { Icon(Icons.Filled.Star, contentDescription = null) },
-                        label = { Text("Manage") },
+                        label = { Text(stringResource(R.string.manage_title)) },
                     )
                 }
             }
@@ -212,11 +242,27 @@ private fun AppNav(siteControlStore: SiteControlStore) {
         ) {
             composable(ROUTE_BROWSER) {
                 val vm: BrowserViewModel = hiltViewModel()
+                val context = LocalContext.current
                 BrowserScreen(
                     vm,
                     onOpenTabs = { openTabs() },
                     onFullscreenChange = { browserFullscreen = it },
                     onOpenDownloads = { go(ROUTE_DOWNLOADS) },
+                    onOpenBookmarks = { navController.navigate(ROUTE_BOOKMARKS) },
+                    onOpenHistory = { navController.navigate(ROUTE_HISTORY) },
+                    onOpenScheduler = { navController.navigate(ROUTE_SCHEDULER) },
+                    onOpenClipboardLinks = { navController.navigate(ROUTE_CLIPBOARD) },
+                    onOpenPageResources = { navController.navigate(ROUTE_PAGE_RESOURCES) },
+                    onOpenQr = { navController.navigate(ROUTE_QR) },
+                    onOpenClearData = { navController.navigate(ROUTE_CLEAR_DATA) },
+                    onOpenPlayer = { url ->
+                        PendingPlayerUrl.set(url)
+                        navController.navigate(ROUTE_PLAYER)
+                    },
+                    onTranslatePage = { pageUrl ->
+                        com.hyperdm.app.features.browseractions.Translate.buildIntent(context, pageUrl)
+                            ?.let { context.startActivity(it) }
+                    },
                 )
             }
             composable(ROUTE_TABS) {
@@ -225,22 +271,64 @@ private fun AppNav(siteControlStore: SiteControlStore) {
             }
             composable(ROUTE_DOWNLOADS) {
                 val vm: DownloadsViewModel = hiltViewModel()
-                DownloadsScreen(vm)
+                var drawerSelection by rememberSaveable {
+                    mutableStateOf(
+                        com.hyperdm.app.features.drawer.DownloadCategory.EVERYTHING.name,
+                    )
+                }
+                val category = com.hyperdm.app.features.drawer.DownloadCategory.entries
+                    .firstOrNull { it.name == drawerSelection }
+                    ?: com.hyperdm.app.features.drawer.DownloadCategory.EVERYTHING
+                val drawerState = rememberDrawerState(androidx.compose.material3.DrawerValue.Closed)
+                val scope = rememberCoroutineScope()
+                com.hyperdm.app.features.drawer.DownloadsDrawer(
+                    current = category,
+                    onSelect = { selected ->
+                        drawerSelection = selected.name
+                        if (selected != com.hyperdm.app.features.drawer.DownloadCategory.EVERYTHING) {
+                            navController.navigate("feature/drawer/category/${selected.name}")
+                        }
+                    },
+                    onDownloads = { go(ROUTE_DOWNLOADS) },
+                    onSettings = { go(ROUTE_SETTINGS) },
+                    onManage = { go(ROUTE_MANAGE) },
+                    drawerState = drawerState,
+                ) {
+                    DownloadsScreen(
+                        vm,
+                        onOpenBrowser = { go(ROUTE_BROWSER) },
+                        onOpenDrawer = { scope.launch { drawerState.open() } },
+                    )
+                }
+            }
+            composable("feature/drawer/category/{category}") { backStackEntry ->
+                val name = backStackEntry.arguments?.getString("category").orEmpty()
+                val category = com.hyperdm.app.features.drawer.DownloadCategory.entries
+                    .firstOrNull { it.name == name }
+                    ?: com.hyperdm.app.features.drawer.DownloadCategory.EVERYTHING
+                com.hyperdm.app.features.drawer.CategoryDownloadsScreen(
+                    category = category,
+                    onBack = { navController.popBackStack() },
+                )
             }
             composable(ROUTE_SETTINGS) {
                 SettingsHubScreen(
                     onOpenAiRanking = { openDetail(ROUTE_AI_RANKING) },
                     onOpenDownloads = { go(ROUTE_DOWNLOADS) },
                     onOpenSiteProtection = { openDetail(ROUTE_SITE_CONTROLS) },
-                    versionLabel = "HyperDM ${BuildConfig.VERSION_NAME}",
+                    onOpenTransfers = { openDetail(ROUTE_TRANSFERS) },
+                    onOpenAbout = { openDetail(ROUTE_ABOUT) },
+                    versionLabel = "${stringResource(R.string.app_name)} ${BuildConfig.VERSION_NAME}",
                 )
             }
             composable(ROUTE_ABOUT) {
                 com.hyperdm.app.settings.AboutScreen(
-                    onOpenLicenses = {},
                     onBack = { navController.popBackStack() },
-                    versionLabel = "HyperDM ${BuildConfig.VERSION_NAME}",
-                    buildTypeLabel = if (BuildConfig.DEBUG) "Debug" else "Release",
+                    versionLabel = "${stringResource(R.string.app_name)} ${BuildConfig.VERSION_NAME}",
+                    buildTypeLabel = stringResource(
+                        if (BuildConfig.DEBUG) R.string.about_build_debug
+                        else R.string.about_build_release,
+                    ),
                 )
             }
             composable(ROUTE_SITE_CONTROLS) {
@@ -249,12 +337,87 @@ private fun AppNav(siteControlStore: SiteControlStore) {
                 )
                 SiteControlsScreen(vm, onBack = { navController.popBackStack() })
             }
+            composable(ROUTE_TRANSFERS) {
+                TransferSettingsScreen(onBack = { navController.popBackStack() })
+            }
             composable(ROUTE_AI_RANKING) {
                 AiRankingScreen()
             }
             composable(ROUTE_MANAGE) {
                 val vm: ManageViewModel = hiltViewModel()
                 ManageScreen(vm)
+            }
+            composable(ROUTE_BOOKMARKS) {
+                com.hyperdm.app.features.bookmarks.BookmarksScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenUrl = { url -> PendingOpenUrl.set(url); go(ROUTE_BROWSER) },
+                )
+            }
+            composable(ROUTE_HISTORY) {
+                com.hyperdm.app.features.history.HistoryScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenUrl = { url -> PendingOpenUrl.set(url); go(ROUTE_BROWSER) },
+                )
+            }
+            composable(ROUTE_SCHEDULER) {
+                com.hyperdm.app.features.scheduler.SchedulerScreen(
+                    onBack = { navController.popBackStack() },
+                    onRunNow = { url -> PendingOpenUrl.set(url); go(ROUTE_BROWSER) },
+                )
+            }
+            composable(ROUTE_CLIPBOARD) {
+                com.hyperdm.app.features.browseractions.ClipboardLinksScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenLinks = { urls ->
+                        com.hyperdm.app.browser.PendingUrlBurst.set(urls)
+                        go(ROUTE_BROWSER)
+                    },
+                    onOpenUrl = { url -> PendingOpenUrl.set(url); go(ROUTE_BROWSER) },
+                )
+            }
+            composable(ROUTE_QR) {
+                com.hyperdm.app.features.pageresources.QrFallbackScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenUrl = { url -> PendingOpenUrl.set(url); go(ROUTE_BROWSER) },
+                )
+            }
+            composable(ROUTE_PAGE_RESOURCES) {
+                val rows by com.hyperdm.app.browser.PendingPageResources.rows
+                    .collectAsStateWithLifecycle()
+                com.hyperdm.app.features.pageresources.PageResourcesScreen(
+                    title = stringResource(R.string.browser_page_resources),
+                    rows = rows,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(ROUTE_PLAYER) {
+                val url by PendingPlayerUrl.url.collectAsStateWithLifecycle()
+                val playerUrl = url
+                if (playerUrl == null) {
+                    LaunchedEffect(Unit) { navController.popBackStack() }
+                } else {
+                    val context = LocalContext.current
+                    val controller = remember(playerUrl) { VideoPlaybackController(context) }
+                    OverlayVideoPlayer(
+                        uri = playerUrl,
+                        controller = controller,
+                        onClose = {
+                            PendingPlayerUrl.set(null)
+                            navController.popBackStack()
+                        },
+                    )
+                }
+            }
+            composable(ROUTE_CLEAR_DATA) {
+                ClearBrowsingDataScreen(onBack = { navController.popBackStack() })
+            }
+        }
+        LaunchedEffect(Unit) {
+            PendingDestination.route.collect { route ->
+                if (route != null) {
+                    go(route)
+                    PendingDestination.set(null)
+                }
             }
         }
     }
@@ -270,7 +433,8 @@ private fun AppNav(siteControlStore: SiteControlStore) {
 // ---------------------------------------------------------------------------------------------
 
 /** Routes that are pushed on top of the Settings hub. */
-private val DETAIL_ROUTES = setOf(ROUTE_AI_RANKING, ROUTE_SITE_CONTROLS)
+private val DETAIL_ROUTES =
+    setOf(ROUTE_AI_RANKING, ROUTE_SITE_CONTROLS, ROUTE_TRANSFERS, ROUTE_ABOUT)
 
 private fun String?.isDetailRoute(): Boolean = this != null && this in DETAIL_ROUTES
 
@@ -359,8 +523,17 @@ private const val ROUTE_DOWNLOADS = "downloads"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_AI_RANKING = "settings/ai-ranking"
 private const val ROUTE_SITE_CONTROLS = "settings/site-controls"
+private const val ROUTE_TRANSFERS = "settings/transfers"
 private const val ROUTE_ABOUT = "settings/about"
 private const val ROUTE_MANAGE = "manage"
+private const val ROUTE_BOOKMARKS = "feature/bookmarks"
+private const val ROUTE_HISTORY = "feature/history"
+private const val ROUTE_SCHEDULER = "feature/scheduler"
+private const val ROUTE_CLIPBOARD = "feature/clipboard-links"
+private const val ROUTE_PAGE_RESOURCES = "feature/page-resources"
+private const val ROUTE_QR = "feature/qr"
+private const val ROUTE_PLAYER = "feature/player"
+private const val ROUTE_CLEAR_DATA = "feature/clear-data"
 
 // Material motion timings, in milliseconds.
 private const val MOTION_QUICK_MS = 90

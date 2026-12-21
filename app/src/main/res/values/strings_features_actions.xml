@@ -1,0 +1,12 @@
+<resources>
+    <string name="actions_back">Back</string>
+    <string name="actions_title">Links in clipboard</string>
+    <string name="actions_read_clipboard">Read clipboard</string>
+    <string name="actions_select_all">Select all</string>
+    <string name="actions_selected_count">%1$d selected</string>
+    <string name="actions_open_selected">Open selected (%1$d)</string>
+    <string name="actions_empty">No links found in the clipboard.</string>
+    <string name="actions_host_fallback">Link</string>
+    <string name="actions_open_link">Open %1$s</string>
+    <string name="actions_select_link">Select %1$s</string>
+</resources>

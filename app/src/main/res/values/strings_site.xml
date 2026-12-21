@@ -1,0 +1,37 @@
+<resources>
+    <!-- Site protection screen -->
+    <string name="site_title">Site protection</string>
+    <string name="site_back">Back</string>
+    <string name="site_relaxation_header">Temporary relaxation</string>
+    <string name="site_relaxation_subtitle">Applies to this tab only, until it expires or you leave the site.</string>
+    <string name="site_no_relaxation">No active relaxation. Protection is at its normal level for this site.</string>
+    <string name="site_overrides_header">Site overrides</string>
+    <string name="site_overrides_header_count">Site overrides (%1$d)</string>
+    <string name="site_overrides_subtitle">Protection settings saved for individual sites.</string>
+    <string name="site_no_overrides">No site overrides yet. Change a site\'s protection settings and it will appear here.</string>
+    <string name="site_exceptions_header">Popup exceptions</string>
+    <string name="site_exceptions_header_count">Popup exceptions (%1$d)</string>
+    <string name="site_exceptions_subtitle">Saved exceptions apply until revoked. One-time approvals from the protection panel are not saved.</string>
+    <string name="site_no_exceptions">No saved popup exceptions. Popup approvals you choose to remember appear here.</string>
+    <string name="site_relaxed_for">Relaxed for %1$s</string>
+    <string name="site_undo_relaxation">Undo relaxation for %1$s</string>
+    <string name="site_undo">Undo</string>
+    <string name="site_toggle_network_filtering">Network filtering</string>
+    <string name="site_toggle_network_filtering_description">Blocks ad and tracker requests on this site.</string>
+    <string name="site_toggle_cosmetic_rules">Cosmetic rules</string>
+    <string name="site_toggle_cosmetic_rules_description">Hides leftover ad banners and placeholders.</string>
+    <string name="site_toggle_overlay_neutralization">Overlay neutralization</string>
+    <string name="site_toggle_overlay_neutralization_description">Defuses deceptive overlays and click traps.</string>
+    <string name="site_popups_allowed">Popups allowed</string>
+    <string name="site_from_source">From %1$s</string>
+    <string name="site_revoke_exception">Revoke popup exception for %1$s from %2$s</string>
+    <string name="site_revoke">Revoke</string>
+
+    <!-- Site-controls model -->
+    <string name="site_toggle_all_on">All protections on</string>
+    <string name="site_toggle_all_off">All protections off</string>
+    <string name="site_toggle_on_one">On: %1$s</string>
+    <string name="site_toggle_on_two">On: %1$s, %2$s</string>
+    <string name="site_popup_exception_label">Allow popups to %1$s from %2$s</string>
+    <string name="site_unknown_site">unknown site</string>
+</resources>

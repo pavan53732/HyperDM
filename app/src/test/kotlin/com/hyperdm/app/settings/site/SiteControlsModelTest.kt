@@ -1,6 +1,8 @@
 package com.hyperdm.app.settings.site
 
 import com.google.common.truth.Truth.assertThat
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.UiText
 import com.hyperdm.browser.manage.SavedPopupException
 import com.hyperdm.browser.manage.SiteControlState
 import com.hyperdm.browser.manage.SiteControlStore
@@ -60,12 +62,19 @@ class SiteControlsModelTest {
 
     @Test
     fun `toggle summary describes each combination`() {
-        assertThat(toggleSummary(true, true, true)).isEqualTo("All protections on")
-        assertThat(toggleSummary(false, false, false)).isEqualTo("All protections off")
+        val network = UiText.of(R.string.site_toggle_network_filtering)
+        val cosmetic = UiText.of(R.string.site_toggle_cosmetic_rules)
+        val overlay = UiText.of(R.string.site_toggle_overlay_neutralization)
+
+        assertThat(toggleSummary(true, true, true)).isEqualTo(UiText.of(R.string.site_toggle_all_on))
+        assertThat(toggleSummary(false, false, false))
+            .isEqualTo(UiText.of(R.string.site_toggle_all_off))
         assertThat(toggleSummary(true, true, false))
-            .isEqualTo("On: network filtering, cosmetic rules")
-        assertThat(toggleSummary(false, true, false)).isEqualTo("On: cosmetic rules")
-        assertThat(toggleSummary(false, false, true)).isEqualTo("On: overlay neutralization")
+            .isEqualTo(UiText.of(R.string.site_toggle_on_two, network, cosmetic))
+        assertThat(toggleSummary(false, true, false))
+            .isEqualTo(UiText.of(R.string.site_toggle_on_one, cosmetic))
+        assertThat(toggleSummary(false, false, true))
+            .isEqualTo(UiText.of(R.string.site_toggle_on_one, overlay))
     }
 
     @Test
@@ -81,8 +90,14 @@ class SiteControlsModelTest {
         val row = siteControlsModel(listOf(state), emptyList(), null, nowMs = 0L).overrides.single()
 
         assertThat(row.siteLabel).isEqualTo("example.com")
-        assertThat(row.levelLabel).isEqualTo("Protection relaxed")
-        assertThat(row.toggleSummary).isEqualTo("On: network filtering, overlay neutralization")
+        assertThat(row.levelLabel).isEqualTo(UiText.of(R.string.protection_level_relaxed))
+        assertThat(row.toggleSummary).isEqualTo(
+            UiText.of(
+                R.string.site_toggle_on_two,
+                UiText.of(R.string.site_toggle_network_filtering),
+                UiText.of(R.string.site_toggle_overlay_neutralization),
+            ),
+        )
         assertThat(row.siteLabel).doesNotContain("secret")
         assertThat(row.siteLabel).doesNotContain("/")
     }
@@ -96,9 +111,9 @@ class SiteControlsModelTest {
             nowMs = 0L,
         ).overrides.single()
 
-        assertThat(row.levelLabel).isEqualTo("Standard protection")
+        assertThat(row.levelLabel).isEqualTo(UiText.of(R.string.protection_level_standard))
         assertThat(row.relaxed).isFalse()
-        assertThat(row.toggleSummary).isEqualTo("All protections on")
+        assertThat(row.toggleSummary).isEqualTo(UiText.of(R.string.site_toggle_all_on))
     }
 
     // ------------------------------------------------------------- exception labels
@@ -110,10 +125,14 @@ class SiteControlsModelTest {
             destinationOrigin = "https://user:secret@ads.example.com:8443/pixel?x=1",
         )
 
-        assertThat(label).isEqualTo("Allow popups to ads.example.com from shop.example.com")
-        assertThat(label).doesNotContain("secret")
-        assertThat(label).doesNotContain("?")
-        assertThat(label).doesNotContain("/")
+        assertThat(label).isEqualTo(
+            UiText.of(R.string.site_popup_exception_label, "ads.example.com", "shop.example.com"),
+        )
+        for (arg in label.args) {
+            assertThat(arg.toString()).doesNotContain("secret")
+            assertThat(arg.toString()).doesNotContain("?")
+            assertThat(arg.toString()).doesNotContain("/")
+        }
     }
 
     @Test
@@ -129,7 +148,9 @@ class SiteControlsModelTest {
         assertThat(row.destinationOrigin).isEqualTo("https://login.example.com")
         assertThat(row.sourceLabel).isEqualTo("shop.example.com")
         assertThat(row.destinationLabel).isEqualTo("login.example.com")
-        assertThat(row.label).isEqualTo("Allow popups to login.example.com from shop.example.com")
+        assertThat(row.label).isEqualTo(
+            UiText.of(R.string.site_popup_exception_label, "login.example.com", "shop.example.com"),
+        )
     }
 
     // ----------------------------------------------------------- relaxation labels
@@ -137,16 +158,16 @@ class SiteControlsModelTest {
     @Test
     fun `relaxation label counts down, expires, and handles non-expiring records`() {
         assertThat(relaxationRemainingLabel(expiresAtEpochMs = 600_000L, nowMs = 0L))
-            .isEqualTo("expires in 10m 0s")
+            .isEqualTo(UiText.of(R.string.protection_expires_in, 10L, 0L))
         assertThat(relaxationRemainingLabel(expiresAtEpochMs = 600_000L, nowMs = 65_000L))
-            .isEqualTo("expires in 8m 55s")
+            .isEqualTo(UiText.of(R.string.protection_expires_in, 8L, 55L))
         // A sub-second remainder rounds up instead of showing "0m 0s" while active.
         assertThat(relaxationRemainingLabel(expiresAtEpochMs = 600_000L, nowMs = 599_500L))
-            .isEqualTo("expires in 0m 1s")
+            .isEqualTo(UiText.of(R.string.protection_expires_in, 0L, 1L))
         assertThat(relaxationRemainingLabel(expiresAtEpochMs = 600_000L, nowMs = 600_000L))
-            .isEqualTo("expired")
+            .isEqualTo(UiText.of(R.string.protection_expired))
         assertThat(relaxationRemainingLabel(expiresAtEpochMs = 0L, nowMs = 123_456L))
-            .isEqualTo("until you leave the site")
+            .isEqualTo(UiText.of(R.string.protection_until_leave))
     }
 
     @Test
@@ -162,7 +183,8 @@ class SiteControlsModelTest {
 
         assertThat(model.isEmpty).isFalse()
         assertThat(model.relaxation!!.siteLabel).isEqualTo("example.com")
-        assertThat(model.relaxation!!.remainingLabel).isEqualTo("expires in 9m 0s")
+        assertThat(model.relaxation!!.remainingLabel)
+            .isEqualTo(UiText.of(R.string.protection_expires_in, 9L, 0L))
     }
 
     // ------------------------------------------------------------ origin + store

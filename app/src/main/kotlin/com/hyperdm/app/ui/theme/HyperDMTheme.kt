@@ -19,126 +19,190 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 
 /**
- * HyperDM's Material 3 theme.
+ * HyperDM's Material 3 theme, realised from [docs/UI_BRAND_1DM.md].
  *
- * The palette is a download/browser identity (violet primary, teal secondary, amber status)
- * rather than a copy of any reference app; the 1DM captures in `captures/1dm` only informed
- * density and hierarchy choices.
+ * The identity is 1DM's visual language: a solid brand-purple toolbar in both light and dark,
+ * white content surfaces, a quiet grey ladder for everything raised, and an amber underline as
+ * the one warm accent. Language sits in the platform sans; machine facts - sizes, percentages,
+ * speeds, ETAs, counts - in the platform monospace through [data] and [dataLabel], whose digits
+ * are tabular so columns line up.
  *
- * On Android 12+ Material You dynamic color is used by default, derived from the user's
- * wallpaper. The hand-tuned violet/teal/amber scheme remains the fallback on older releases,
- * and can be forced on any release with `dynamicColor = false`.
+ * Dynamic color stays available as an explicit opt-in (`dynamicColor = true`) but is off by
+ * default: the app keeps its own purple identity instead of taking the wallpaper's tint.
  */
 private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF5B3FD9),
+    primary = Color(0xFF5E35B1),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE7DEFF),
-    onPrimaryContainer = Color(0xFF1B0A5C),
-    inversePrimary = Color(0xFFC9B8FF),
-    secondary = Color(0xFF006A67),
+    primaryContainer = Color(0xFF7E57C2),
+    onPrimaryContainer = Color(0xFFFFFFFF),
+    inversePrimary = Color(0xFFB39DDB),
+    secondary = Color(0xFF7E57C2),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFCCEEEA),
-    onSecondaryContainer = Color(0xFF00201F),
-    tertiary = Color(0xFF7A5900),
-    onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFFFE08A),
-    onTertiaryContainer = Color(0xFF261A00),
-    error = Color(0xFFB3261E),
+    secondaryContainer = Color(0xFFEADDFF),
+    onSecondaryContainer = Color(0xFF21005D),
+    tertiary = Color(0xFFFFD54F),
+    onTertiary = Color(0xFF3A2500),
+    tertiaryContainer = Color(0xFFFFECC7),
+    onTertiaryContainer = Color(0xFF2A1B00),
+    error = Color(0xFFD50000),
     onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFFF9DEDC),
-    onErrorContainer = Color(0xFF410E0B),
-    background = Color(0xFFFDFBFF),
-    onBackground = Color(0xFF1C1B20),
-    surface = Color(0xFFFDFBFF),
-    onSurface = Color(0xFF1C1B20),
-    surfaceVariant = Color(0xFFE6E1EC),
-    onSurfaceVariant = Color(0xFF48454E),
-    surfaceTint = Color(0xFF5B3FD9),
-    inverseSurface = Color(0xFF313036),
-    inverseOnSurface = Color(0xFFF4EFF4),
-    outline = Color(0xFF777680),
-    outlineVariant = Color(0xFFC9C5D0),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF410002),
+    background = Color(0xFFFFFFFF),
+    onBackground = Color(0xFF000000),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF000000),
+    surfaceVariant = Color(0xFFF8F8F8),
+    onSurfaceVariant = Color(0xFF575757),
+    surfaceTint = Color(0xFF5E35B1),
+    inverseSurface = Color(0xFF303030),
+    inverseOnSurface = Color(0xFFFFFFFF),
+    outline = Color(0xFFCCCCCC),
+    outlineVariant = Color(0xFFE0E0E0),
     scrim = Color(0xFF000000),
-    surfaceDim = Color(0xFFDED8E4),
-    surfaceBright = Color(0xFFFDFBFF),
+    surfaceDim = Color(0xFFE0E0E0),
+    surfaceBright = Color(0xFFFFFFFF),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF7F2FA),
-    surfaceContainer = Color(0xFFF1ECF4),
-    surfaceContainerHigh = Color(0xFFECE6F0),
-    surfaceContainerHighest = Color(0xFFE6E1EC),
+    surfaceContainerLow = Color(0xFFFAFAFA),
+    surfaceContainer = Color(0xFFF2F2F2),
+    surfaceContainerHigh = Color(0xFFEFEFEF),
+    surfaceContainerHighest = Color(0xFFE8E8E8),
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFFC9B8FF),
-    onPrimary = Color(0xFF2E1A87),
-    primaryContainer = Color(0xFF45309B),
-    onPrimaryContainer = Color(0xFFE7DEFF),
-    inversePrimary = Color(0xFF5B3FD9),
-    secondary = Color(0xFF7FD9D2),
-    onSecondary = Color(0xFF003735),
-    secondaryContainer = Color(0xFF00504D),
-    onSecondaryContainer = Color(0xFFCCEEEA),
-    tertiary = Color(0xFFE5C364),
-    onTertiary = Color(0xFF3F2E00),
-    tertiaryContainer = Color(0xFF5C4300),
-    onTertiaryContainer = Color(0xFFFFE08A),
-    error = Color(0xFFF2B8B5),
-    onError = Color(0xFF601410),
-    errorContainer = Color(0xFF8C1D18),
-    onErrorContainer = Color(0xFFF9DEDC),
-    background = Color(0xFF121016),
-    onBackground = Color(0xFFE6E1E9),
-    surface = Color(0xFF121016),
-    onSurface = Color(0xFFE6E1E9),
-    surfaceVariant = Color(0xFF48454E),
-    onSurfaceVariant = Color(0xFFC9C5D0),
-    surfaceTint = Color(0xFFC9B8FF),
-    inverseSurface = Color(0xFFE6E1E9),
-    inverseOnSurface = Color(0xFF313036),
-    outline = Color(0xFF928F99),
-    outlineVariant = Color(0xFF48454E),
+    primary = Color(0xFFB39DDB),
+    onPrimary = Color(0xFF3A1D6E),
+    primaryContainer = Color(0xFF4A2D7F),
+    onPrimaryContainer = Color(0xFFEADDFF),
+    inversePrimary = Color(0xFF5E35B1),
+    secondary = Color(0xFFCDB4DB),
+    onSecondary = Color(0xFF2E1540),
+    secondaryContainer = Color(0xFF4A2D7F),
+    onSecondaryContainer = Color(0xFFEADDFF),
+    tertiary = Color(0xFFFFD54F),
+    onTertiary = Color(0xFF3A2500),
+    tertiaryContainer = Color(0xFF5A4200),
+    onTertiaryContainer = Color(0xFFFFECC7),
+    error = Color(0xFFFF8A80),
+    onError = Color(0xFF410002),
+    errorContainer = Color(0xFF93000A),
+    onErrorContainer = Color(0xFFFFDAD6),
+    background = Color(0xFF303030),
+    onBackground = Color(0xFFFFFFFF),
+    surface = Color(0xFF303030),
+    onSurface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFF2E2E2E),
+    onSurfaceVariant = Color(0xFFAAAAAA),
+    surfaceTint = Color(0xFFB39DDB),
+    inverseSurface = Color(0xFFFFFFFF),
+    inverseOnSurface = Color(0xFF303030),
+    outline = Color(0xFF575757),
+    outlineVariant = Color(0xFF424242),
     scrim = Color(0xFF000000),
-    surfaceDim = Color(0xFF121016),
-    surfaceBright = Color(0xFF38353E),
-    surfaceContainerLowest = Color(0xFF0C0A10),
-    surfaceContainerLow = Color(0xFF1A181F),
-    surfaceContainer = Color(0xFF1E1C24),
-    surfaceContainerHigh = Color(0xFF29262E),
-    surfaceContainerHighest = Color(0xFF34313A),
+    surfaceDim = Color(0xFF1E1E1E),
+    surfaceBright = Color(0xFF4A4A4A),
+    surfaceContainerLowest = Color(0xFF262626),
+    surfaceContainerLow = Color(0xFF2B2B2B),
+    surfaceContainer = Color(0xFF383838),
+    surfaceContainerHigh = Color(0xFF424242),
+    surfaceContainerHighest = Color(0xFF4A4A4A),
 )
 
+/**
+ * 1DM's shape rhythm: near-square controls and cards, a slightly softer large surface, and the
+ * Material 3 sheet at 28dp.
+ */
 private val HyperShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
+    extraSmall = RoundedCornerShape(2.dp),
+    small = RoundedCornerShape(4.dp),
+    medium = RoundedCornerShape(4.dp),
+    large = RoundedCornerShape(8.dp),
     extraLarge = RoundedCornerShape(28.dp),
 )
 
 private val BaseTypography = Typography()
 
+/**
+ * One sans voice whose hierarchy comes from size and colour, not weight - 1DM's rule. The
+ * scale is anchored on the sizes the reference actually uses: 18sp dialog titles, 16sp screen
+ * and toolbar titles, 14sp rows and body, 11sp row meta, 12sp section headers.
+ */
 private val HyperTypography = Typography(
-    titleLarge = BaseTypography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-    titleMedium = BaseTypography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-    titleSmall = BaseTypography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-    labelLarge = BaseTypography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-    bodySmall = TextStyle(
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
+    headlineSmall = BaseTypography.headlineSmall.copy(
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+        fontWeight = FontWeight.Normal,
+    ),
+    titleLarge = BaseTypography.titleLarge.copy(
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
+        fontWeight = FontWeight.Normal,
+    ),
+    titleMedium = BaseTypography.titleMedium.copy(
+        fontSize = 16.sp,
+        lineHeight = 21.sp,
+        fontWeight = FontWeight.Normal,
+    ),
+    titleSmall = BaseTypography.titleSmall.copy(
+        fontSize = 14.sp,
+        lineHeight = 19.sp,
+        fontWeight = FontWeight.Normal,
+    ),
+    bodyLarge = BaseTypography.bodyLarge.copy(fontSize = 14.sp, lineHeight = 20.sp),
+    bodyMedium = BaseTypography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 19.sp),
+    bodySmall = BaseTypography.bodySmall.copy(
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+        letterSpacing = 0.sp,
+    ),
+    labelLarge = BaseTypography.labelLarge.copy(
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Normal,
+        letterSpacing = 0.sp,
+    ),
+    labelMedium = BaseTypography.labelMedium.copy(
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 0.2.sp,
+    ),
+    labelSmall = BaseTypography.labelSmall.copy(
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Normal,
         letterSpacing = 0.2.sp,
     ),
 )
 
+/**
+ * Machine-readable data: sizes, percentages, speeds, ETAs, counts. The platform monospace keeps
+ * digits tabular so values align down a column; language stays in the sans.
+ */
+val Typography.data: TextStyle
+    get() = bodySmall.copy(
+        fontFamily = FontFamily.Monospace,
+        letterSpacing = 0.sp,
+        fontFeatureSettings = "tnum",
+    )
+
+/** Smaller machine tag for badges, counters and section metadata. */
+val Typography.dataLabel: TextStyle
+    get() = labelSmall.copy(
+        fontFamily = FontFamily.Monospace,
+        letterSpacing = 0.2.sp,
+        fontWeight = FontWeight.Normal,
+        fontFeatureSettings = "tnum",
+    )
+
 @Composable
 fun HyperDMTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -174,7 +238,7 @@ fun HyperDMTheme(
     )
 }
 
-/** Unwraps the hosting [Activity] from a Compose view context, or null outside one (e.g. tests). */
+/** Unwraps the hosting [Activity] from a Compose view context, or null outside one (e.g., tests). */
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()

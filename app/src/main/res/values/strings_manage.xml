@@ -1,0 +1,90 @@
+<resources>
+    <string name="manage_title">Manage</string>
+    <string name="manage_section_bookmarks">Bookmarks</string>
+    <string name="manage_section_history">History</string>
+    <string name="manage_section_private">Private</string>
+    <string name="manage_section_import_share">Import &amp; Share</string>
+    <string name="manage_section_batch">Batch</string>
+    <string name="manage_section_sites">Sites</string>
+    <string name="manage_section_with_count">%1$s (%2$d)</string>
+    <string name="manage_search_hint">Search bookmarks and history</string>
+    <string name="manage_clear_search">Clear search</string>
+    <string name="manage_more_options">More options for %1$s</string>
+    <string name="manage_no_matches_title">No matches</string>
+    <string name="manage_no_matches_body">Nothing matches \"%1$s\".</string>
+
+    <!-- Bookmarks -->
+    <string name="manage_bookmarks_title">Bookmarks</string>
+    <string name="manage_bookmarks_subtitle">Pages you saved from the browser.</string>
+    <string name="manage_bookmarks_empty_title">No bookmarks yet</string>
+    <string name="manage_bookmarks_empty_body">Save a page from the browser and it will appear here.</string>
+    <string name="manage_remove_bookmark">Remove bookmark</string>
+
+    <!-- History -->
+    <string name="manage_history_title">History</string>
+    <string name="manage_history_subtitle">Recent pages from ordinary tabs. Private tabs are never recorded.</string>
+    <string name="manage_history_recent">Recent history (%1$d)</string>
+    <string name="manage_history_clear_all">Clear all</string>
+    <string name="manage_history_empty_title">No history yet</string>
+    <string name="manage_history_empty_body">Pages you visit in ordinary tabs are listed here.</string>
+    <string name="manage_remove_history_entry">Remove history entry</string>
+    <string name="manage_clear_all_history">Clear all history</string>
+    <string name="manage_clear_history_title">Clear history?</string>
+    <string name="manage_clear_history_body">This removes every recent page from this device. It cannot be undone.</string>
+    <string name="manage_clear">Clear</string>
+    <string name="manage_cancel">Cancel</string>
+
+    <!-- Private browsing -->
+    <string name="manage_private_title">Private browsing</string>
+    <string name="manage_private_subtitle">Private tabs keep history and cookies in memory only. Nothing is saved when you close them.</string>
+    <string name="manage_private_active">A private session is active.</string>
+    <string name="manage_private_inactive">No private session is active.</string>
+    <string name="manage_private_close">Close private session</string>
+    <string name="manage_private_open">Open a private tab</string>
+    <string name="manage_private_downloads_title">Downloads from a private tab</string>
+    <string name="manage_private_downloads_subtitle">A download started in a private tab needs your permission first.</string>
+    <string name="manage_private_allow">Allow one private download</string>
+    <string name="manage_private_open_hint">Open a private tab to allow a download.</string>
+    <string name="manage_private_allowed">Allowed for the next download. The permission is used once.</string>
+
+    <!-- Import and share -->
+    <string name="manage_import_title">Import a link</string>
+    <string name="manage_import_subtitle">Paste a web link or use one shared from another app.</string>
+    <string name="manage_import_field">Web link</string>
+    <string name="manage_import_action">Import link</string>
+    <string name="manage_import_shared">Use shared link</string>
+    <string name="manage_imported_title">Imported link</string>
+    <string name="manage_imported_subtitle">Checked and cleaned; credentials and fragments are removed.</string>
+    <string name="manage_imported_direct_file">This link looks like a direct media file.</string>
+    <string name="manage_open_in_browser">Open in browser</string>
+    <string name="manage_download_file">Download file</string>
+    <string name="manage_import_not_available">Opening and downloading from this screen isn\'t available yet. Open the link in the Browser tab to continue.</string>
+    <string name="manage_bookmarks_export_title">Bookmarks</string>
+    <string name="manage_bookmarks_export_subtitle">Exports contain labels and titles, never full URLs.</string>
+    <string name="manage_export_bookmarks">Export bookmarks</string>
+    <string name="manage_import_bookmarks">Import bookmarks</string>
+    <string name="manage_exported_count">Exported %1$d bookmarks. Exports contain labels and titles, never full URLs.</string>
+    <string name="manage_imported_count">Imported %1$d bookmark records.</string>
+    <string name="manage_imported_bullet">- %1$s</string>
+    <string name="manage_import_reference_only">Exports don\'t include URLs, so imported records are for reference only.</string>
+    <string name="manage_import_dialog_hint">Paste an exported bookmark list.</string>
+    <string name="manage_import_export_text">Export text</string>
+    <string name="manage_import_dialog_action">Import</string>
+
+    <!-- Batch -->
+    <string name="manage_batch_title">Batch</string>
+    <string name="manage_batch_subtitle">Choose up to %1$d links to review together. This doesn\'t start any downloads.</string>
+    <string name="manage_batch_selected">%1$d of %2$d selected</string>
+    <string name="manage_batch_available">%1$d available</string>
+    <string name="manage_batch_confirm">Confirm selection</string>
+    <string name="manage_batch_clear">Clear</string>
+    <string name="manage_batch_confirmed">Confirmed %1$d links on %2$s.</string>
+    <string name="manage_batch_empty_title">No links to select yet</string>
+    <string name="manage_batch_empty_body">Bookmark or visit a page first.</string>
+
+    <!-- Sites -->
+    <string name="manage_sites_title">Sites</string>
+    <string name="manage_sites_subtitle">Protection settings for sites you have opened.</string>
+    <string name="manage_sites_empty_title">No sites yet</string>
+    <string name="manage_sites_empty_body">Open a site in the browser and its settings will appear here.</string>
+</resources>

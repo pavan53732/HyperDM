@@ -2,6 +2,7 @@ package com.hyperdm.app.settings.ai
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hyperdm.app.ui.UiText
 import com.hyperdm.core.preferences.AiRankingConfig
 import com.hyperdm.core.preferences.AiRankingPreferencesProvider
 import com.hyperdm.core.preferences.CredentialFingerprinter
@@ -40,7 +41,7 @@ sealed interface TestStatus {
     /** The saved combination has no matching successful test. */
     data object NotTested : TestStatus
 
-    data class Failed(val message: String) : TestStatus
+    data class Failed(val message: UiText) : TestStatus
 
     data class Verified(val revision: AiRankingRevision) : TestStatus
 }

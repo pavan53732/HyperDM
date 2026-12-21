@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    HTTPS everywhere except loopback, where the debug fixture server and local AI
+    endpoints (for example Ollama on the same device) speak plain HTTP.
+    OkHttp, used by :core for downloads, previews and AI requests, consults this policy;
+    GeckoView's own network stack does not.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+</network-security-config>

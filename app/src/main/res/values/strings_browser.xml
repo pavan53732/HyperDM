@@ -1,0 +1,57 @@
+<resources>
+    <!-- Browser toolbar -->
+    <string name="browser_back">Back</string>
+    <string name="browser_forward">Forward</string>
+    <string name="browser_reload">Reload</string>
+    <string name="browser_site_protection">Site protection</string>
+    <string name="browser_download_media">Download media (%1$d)</string>
+    <string name="browser_enter_fullscreen">Enter fullscreen</string>
+    <string name="browser_exit_fullscreen">Exit fullscreen</string>
+    <string name="browser_tabs_count">Tabs (%1$d)</string>
+    <string name="browser_tab_count_label">%1$d</string>
+    <string name="browser_more_options">More options</string>
+    <string name="browser_share_page">Share page</string>
+    <string name="browser_share_page_chooser">Share page</string>
+    <string name="browser_fullscreen">Fullscreen</string>
+    <string name="browser_new_tab">New tab</string>
+    <string name="browser_new_incognito_tab">New incognito tab</string>
+    <string name="browser_open_downloads">Downloads</string>
+    <string name="browser_bookmarks">Bookmarks</string>
+    <string name="browser_history">History</string>
+    <string name="browser_scheduler">Scheduler</string>
+    <string name="browser_clipboard_links">Open links from clipboard</string>
+    <string name="browser_page_resources">View page resources</string>
+    <string name="browser_scan_qr">Scan QR code</string>
+    <string name="browser_clone_tab">Clone tab</string>
+    <string name="browser_address_label">Address</string>
+    <string name="browser_address_placeholder">Search or enter address</string>
+    <string name="browser_go_to_address">Go to address</string>
+
+    <!-- Browser state messages -->
+    <string name="browser_tab_limit_reached">Tab limit reached: %1$d tabs open.</string>
+    <string name="browser_renderer_crashed">A tab\'s renderer crashed. Open Tabs to retry it.</string>
+    <string name="browser_loading_page">Loading page: %1$d%%</string>
+    <string name="browser_tab_failed">This tab failed to load.</string>
+    <string name="browser_retry">Retry</string>
+    <string name="browser_preparing_tab">Preparing tab…</string>
+
+    <!-- Start page -->
+    <string name="start_tagline">Browse, download, keep.</string>
+    <string name="start_search_placeholder">Search or enter address</string>
+    <string name="start_go">Go</string>
+    <string name="start_quick_downloads">Downloads</string>
+    <string name="start_quick_downloads_subtitle">Transfers and saved media</string>
+    <string name="start_shortcuts">Shortcuts</string>
+    <string name="start_edit">Edit</string>
+    <string name="start_done">Done</string>
+    <string name="start_remove_hint">Tap a shortcut to remove it.</string>
+    <string name="start_add_shortcut">Add shortcut</string>
+    <string name="start_remove_shortcut">Remove %1$s</string>
+    <string name="start_open_shortcut">Open %1$s</string>
+    <string name="start_finish_editing">Finish editing shortcuts</string>
+    <string name="start_edit_shortcuts">Edit shortcuts</string>
+    <string name="start_shortcut_name">Name</string>
+    <string name="start_shortcut_address">Address</string>
+    <string name="start_add">Add</string>
+    <string name="start_cancel">Cancel</string>
+</resources>

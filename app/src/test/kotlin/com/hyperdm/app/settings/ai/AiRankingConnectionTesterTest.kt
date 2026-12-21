@@ -1,8 +1,10 @@
 package com.hyperdm.app.settings.ai
 
 import com.google.common.truth.Truth.assertThat
+import com.hyperdm.app.R
 import com.hyperdm.app.settings.ai.AiRankingConnectionTester.AiEndpointRequest
 import com.hyperdm.app.settings.ai.AiRankingConnectionTester.AiEndpointResponse
+import com.hyperdm.app.ui.UiText
 import com.hyperdm.media.ranking.RankingFormatException
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -64,7 +66,8 @@ class AiRankingConnectionTesterTest {
     fun `non-200 response fails`() = runTest {
         val caller = RecordingCaller { AiEndpointResponse(404, "not found") }
         val outcome = tester(caller).test("https://example.com/v1", "model-x", "")
-        assertThat(outcome).isEqualTo(AiRankingTestOutcome.Failed("Model endpoint returned HTTP 404"))
+        assertThat(outcome)
+            .isEqualTo(AiRankingTestOutcome.Failed(UiText.of(R.string.ai_error_http_code, 404)))
     }
 
     @Test
@@ -72,7 +75,8 @@ class AiRankingConnectionTesterTest {
         val outcome = tester(
             parser = { _, _ -> throw RankingFormatException("Duplicate ID") },
         ).test("https://example.com/v1", "model-x", "")
-        assertThat(outcome).isEqualTo(AiRankingTestOutcome.Failed("Duplicate ID"))
+        assertThat(outcome)
+            .isEqualTo(AiRankingTestOutcome.Failed(UiText.of(R.string.ai_error_format)))
     }
 
     @Test
@@ -80,9 +84,9 @@ class AiRankingConnectionTesterTest {
         val caller = RecordingCaller()
         val tester = tester(caller)
         assertThat(tester.test("", "model-x", ""))
-            .isEqualTo(AiRankingTestOutcome.Failed("Enter a Base URL"))
+            .isEqualTo(AiRankingTestOutcome.Failed(UiText.of(R.string.ai_error_base_url_required)))
         assertThat(tester.test("https://example.com/v1", "", ""))
-            .isEqualTo(AiRankingTestOutcome.Failed("Enter a Model ID"))
+            .isEqualTo(AiRankingTestOutcome.Failed(UiText.of(R.string.ai_error_model_required)))
         assertThat(caller.requests).isEmpty()
     }
 
@@ -91,7 +95,7 @@ class AiRankingConnectionTesterTest {
         val caller = RecordingCaller()
         val outcome = tester(caller).test("http://api.example.com/v1", "m", "sk-abc")
         assertThat(outcome)
-            .isEqualTo(AiRankingTestOutcome.Failed("Cleartext HTTP is only allowed without an API key"))
+            .isEqualTo(AiRankingTestOutcome.Failed(UiText.of(R.string.ai_error_cleartext_key)))
         assertThat(caller.requests).isEmpty()
     }
 
@@ -109,7 +113,7 @@ class AiRankingConnectionTesterTest {
         val caller = RecordingCaller()
         val outcome = tester(caller).test("http://public.example.com/v1", "m", "")
         assertThat(outcome)
-            .isEqualTo(AiRankingTestOutcome.Failed("Cleartext HTTP is confined to local endpoints"))
+            .isEqualTo(AiRankingTestOutcome.Failed(UiText.of(R.string.ai_error_cleartext_local)))
         assertThat(caller.requests).isEmpty()
     }
 
@@ -126,7 +130,7 @@ class AiRankingConnectionTesterTest {
         val caller = RecordingCaller()
         val outcome = tester(caller).test("https://user:pw@api.example.com/v1", "m", "")
         assertThat(outcome)
-            .isEqualTo(AiRankingTestOutcome.Failed("Base URL must not contain user info"))
+            .isEqualTo(AiRankingTestOutcome.Failed(UiText.of(R.string.ai_error_user_info)))
         assertThat(caller.requests).isEmpty()
     }
 
@@ -141,6 +145,7 @@ class AiRankingConnectionTesterTest {
     fun `network exception maps to failure`() = runTest {
         val caller = RecordingCaller { throw RuntimeException("refused") }
         val outcome = tester(caller).test("https://example.com/v1", "m", "")
-        assertThat(outcome).isEqualTo(AiRankingTestOutcome.Failed("refused"))
+        assertThat(outcome)
+            .isEqualTo(AiRankingTestOutcome.Failed(UiText.of(R.string.ai_error_connection)))
     }
 }

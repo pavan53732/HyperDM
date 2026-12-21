@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Scheduler feature strings. Every key uses the scheduler_ prefix. -->
+<resources>
+    <string name="scheduler_title">Scheduler</string>
+    <string name="scheduler_back">Back</string>
+    <string name="scheduler_clear_all_action">Clear all scheduled downloads</string>
+
+    <!-- New-job form: label above field, 5dp rhythm, 10dp gutter. -->
+    <string name="scheduler_section_new">New scheduled download</string>
+    <string name="scheduler_url_label">URL</string>
+    <string name="scheduler_url_placeholder" translatable="false">https://example.com/file.zip</string>
+    <string name="scheduler_file_name_label">File name (optional)</string>
+    <string name="scheduler_file_name_placeholder">Optional</string>
+    <string name="scheduler_delay_label">Delay (minutes)</string>
+    <string name="scheduler_delay_placeholder">e.g. 60</string>
+    <string name="scheduler_add">Add</string>
+    <string name="scheduler_error_delay">Enter a whole number of minutes, zero or more.</string>
+    <string name="scheduler_error_link">Enter a valid http(s) link.</string>
+
+    <!-- Job list -->
+    <string name="scheduler_scheduled_count">Scheduled (%1$d)</string>
+    <string name="scheduler_empty">No scheduled downloads yet.</string>
+    <string name="scheduler_run_at">Runs at %1$s</string>
+    <string name="scheduler_run_now_action">Run this download now</string>
+    <string name="scheduler_remove_action">Remove this scheduled download</string>
+</resources>

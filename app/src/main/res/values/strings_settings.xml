@@ -1,0 +1,60 @@
+<resources>
+    <!-- Settings hub -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_search">Search settings</string>
+    <string name="settings_clear_search">Clear search</string>
+    <string name="settings_no_match">No settings match</string>
+    <string name="settings_group_count">%1$s (%2$d)</string>
+    <string name="settings_open">Open %1$s</string>
+    <string name="settings_group_browsing">Browsing</string>
+    <string name="settings_group_downloads">Downloads</string>
+    <string name="settings_group_about">About</string>
+    <string name="settings_ai_title">AI ranking</string>
+    <string name="settings_ai_subtitle">Optional model ranking for detected media. Local ranking works without an account.</string>
+    <string name="settings_site_title">Site protection</string>
+    <string name="settings_site_subtitle">How HyperDM handles popups, redirects, and unsafe navigation.</string>
+    <string name="settings_save_location_title">Save location</string>
+    <string name="settings_save_location_subtitle">Choose the folder downloads are stored in.</string>
+    <string name="settings_transfers_title">Transfers</string>
+    <string name="settings_transfers_subtitle">Wi-Fi-only downloads and how many run at once.</string>
+    <string name="settings_version_title">Version</string>
+    <string name="settings_version_subtitle">%1$s</string>
+    <string name="settings_licenses_title">Open-source licenses</string>
+    <string name="settings_licenses_subtitle">Libraries and licenses used by HyperDM.</string>
+
+    <!-- About screen -->
+    <!-- Transfer settings screen -->
+    <string name="transfers_title">Transfers</string>
+    <string name="transfers_back">Back</string>
+    <string name="transfers_network_title">Network</string>
+    <string name="transfers_wifi_only">Download on Wi-Fi only</string>
+    <string name="transfers_wifi_only_description">New transfers wait while you are on mobile data and start when Wi-Fi is available.</string>
+    <string name="transfers_concurrency_title">Simultaneous downloads</string>
+    <string name="transfers_concurrency_description">How many transfers may run at the same time.</string>
+    <string name="transfers_concurrency_value">%1$d</string>
+    <string name="transfers_decrease">Fewer downloads at once</string>
+    <string name="transfers_increase">More downloads at once</string>
+    <string name="transfers_waiting_note">Queued downloads start automatically when Wi-Fi is available.</string>
+
+    <!-- About screen -->
+    <string name="about_title">About</string>
+    <string name="about_back">Back</string>
+    <string name="about_description">Private browser and download manager with on-device media detection.</string>
+    <string name="about_built_with">Built with Kotlin, Jetpack Compose, GeckoView, Media3, Room</string>
+    <string name="about_app_information">App information</string>
+    <string name="about_package">Package</string>
+    <string name="about_build_type">Build type</string>
+    <string name="about_build_debug">Debug</string>
+    <string name="about_build_release">Release</string>
+    <string name="about_browser_engine">Browser engine</string>
+    <string name="about_open_licenses_action">Open open-source licenses</string>
+    <string name="about_licenses_title">Open-source licenses</string>
+    <string name="about_licenses_subtitle">Libraries and licenses used by HyperDM.</string>
+    <string name="about_privacy_summary">Privacy summary</string>
+    <string name="about_privacy_bullet">• %1$s</string>
+    <string name="about_privacy_line_1">Ordinary tab metadata (address and title) is saved so tabs can be restored. Private-tab metadata stays in memory.</string>
+    <string name="about_privacy_line_2">Download jobs and their source addresses are kept in the downloads database so transfers can resume.</string>
+    <string name="about_privacy_line_3">Bookmarks and the history of ordinary visits are kept in the local database. Private browsing records no history.</string>
+    <string name="about_privacy_line_4">AI ranking settings (Base URL, Model ID, enable flag) are stored in app preferences. The API key is encrypted with an Android Keystore key and kept in no-backup storage.</string>
+    <string name="about_privacy_ranking_note">When AI ranking is enabled, requests contain candidate IDs and fixed media metadata only - never addresses, page text, cookies or headers.</string>
+</resources>

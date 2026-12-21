@@ -1,0 +1,41 @@
+<resources>
+    <string name="tabs_exit_selection">Exit selection</string>
+    <string name="tabs_back">Back</string>
+    <string name="tabs_select_tabs_title">Select tabs (%1$d)</string>
+    <string name="tabs_title">Tabs (%1$d)</string>
+    <string name="tabs_cancel">Cancel</string>
+    <string name="tabs_more_actions">More actions</string>
+    <string name="tabs_select_tabs">Select tabs</string>
+    <string name="tabs_free_memory">Free memory</string>
+    <string name="tabs_close_all">Close all</string>
+    <string name="tabs_new_tab">New tab</string>
+    <string name="tabs_search_placeholder">Search tabs</string>
+    <string name="tabs_clear_search">Clear search</string>
+    <string name="tabs_no_tabs">No tabs open</string>
+    <string name="tabs_no_matches">No tabs match \"%1$s\"</string>
+    <string name="tabs_close_all_title">Close all tabs?</string>
+    <string name="tabs_close_all_message">This closes all %1$d tabs and releases their renderers.</string>
+    <string name="tabs_summary">%1$s · %2$d active · %3$d failed</string>
+    <plurals name="tabs_count">
+        <item quantity="one">%1$d tab</item>
+        <item quantity="other">%1$d tabs</item>
+    </plurals>
+    <string name="tabs_selected_count">%1$d selected</string>
+    <string name="tabs_close_selected">Close selected</string>
+    <string name="tabs_url">URL</string>
+    <string name="tabs_url_placeholder" translatable="false">https://example.com</string>
+    <string name="tabs_private_tab">Private tab</string>
+    <string name="tabs_open">Open</string>
+    <string name="tabs_select_label">Select %1$s</string>
+    <string name="tabs_untitled">Untitled tab</string>
+    <string name="tabs_load_failed">Load failed</string>
+    <string name="tabs_retry_label">Retry %1$s</string>
+    <string name="tabs_close_label">Close %1$s</string>
+    <string name="tabs_state_queued">Queued</string>
+    <string name="tabs_state_loading">Loading</string>
+    <string name="tabs_state_loading_percent">Loading %1$d%%</string>
+    <string name="tabs_state_loaded">Loaded</string>
+    <string name="tabs_state_suspended">Suspended</string>
+    <string name="tabs_state_failed">Failed</string>
+    <string name="tabs_new_tab_host">New tab</string>
+</resources>

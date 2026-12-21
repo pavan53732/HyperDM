@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -14,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -25,23 +27,19 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-
-/** Short product description shown under the app name. */
-private const val AboutDescription =
-    "Private browser and download manager with on-device media detection."
-
-/** Attribution line for the main libraries the app is assembled from. */
-private const val BuiltWith =
-    "Built with Kotlin, Jetpack Compose, GeckoView, Media3, Room"
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 
 /**
  * Local-storage summary. Each line mirrors the durable-record table in
@@ -51,19 +49,11 @@ private const val BuiltWith =
  * Room database, and the AI key is Keystore-encrypted under noBackupFilesDir.
  */
 private val PrivacyLines = listOf(
-    "Ordinary tab metadata (address and title) is saved so tabs can be restored. " +
-        "Private-tab metadata stays in memory.",
-    "Download jobs and their source addresses are kept in the downloads database so " +
-        "transfers can resume.",
-    "Bookmarks and the history of ordinary visits are kept in the local database. " +
-        "Private browsing records no history.",
-    "AI ranking settings (Base URL, Model ID, enable flag) are stored in app preferences. " +
-        "The API key is encrypted with an Android Keystore key and kept in no-backup storage.",
+    R.string.about_privacy_line_1,
+    R.string.about_privacy_line_2,
+    R.string.about_privacy_line_3,
+    R.string.about_privacy_line_4,
 )
-
-private const val PrivacyRankingNote =
-    "When AI ranking is enabled, requests contain candidate IDs and fixed media metadata " +
-        "only - never addresses, page text, cookies or headers."
 
 /**
  * About screen: app identity, build facts, licenses entry and a factual local-storage
@@ -71,31 +61,44 @@ private const val PrivacyRankingNote =
  *
  * @param onOpenLicenses opens the open-source license list.
  * @param onBack when non-null, shows a back arrow in the top app bar.
- * @param versionLabel full version label supplied by the caller (BuildConfig is not read here).
+ * @param versionLabel full version label; blank falls back to the app name.
  * @param packageName application package shown in the facts card.
- * @param buildTypeLabel build type placeholder supplied by the caller, e.g. "Debug".
+ * @param buildTypeLabel build type label; blank falls back to `BuildConfig.DEBUG`.
  * @param engineLabel browser engine label; defaults to [GeckoViewEngineLabel].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen(
-    onOpenLicenses: () -> Unit = {},
+    onOpenLicenses: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
-    versionLabel: String = "HyperDM",
+    versionLabel: String = "",
     packageName: String = "com.hyperdm.app",
-    buildTypeLabel: String = "Debug",
+    buildTypeLabel: String = "",
     engineLabel: String = GeckoViewEngineLabel,
 ) {
+    val resolvedVersion = versionLabel.ifBlank { stringResource(R.string.app_name) }
+    val resolvedBuildType = buildTypeLabel.ifBlank {
+        stringResource(
+            if (com.hyperdm.app.BuildConfig.DEBUG) R.string.about_build_debug
+            else R.string.about_build_release,
+        )
+    }
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("About") },
+                title = { Text(stringResource(R.string.about_title)) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = HyperDMSemanticColors.toolbar,
+                    titleContentColor = HyperDMSemanticColors.onToolbar,
+                    navigationIconContentColor = HyperDMSemanticColors.onToolbar,
+                    actionIconContentColor = HyperDMSemanticColors.onToolbar,
+                ),
                 navigationIcon = {
                     if (onBack != null) {
-                        IconButton(onClick = onBack) {
+                        IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
+                                contentDescription = stringResource(R.string.about_back),
                             )
                         }
                     }
@@ -108,22 +111,22 @@ fun AboutScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            AppHeader(versionLabel = versionLabel)
+            AppHeader(versionLabel = resolvedVersion)
 
             FactsCard(
                 packageName = packageName,
-                buildTypeLabel = buildTypeLabel,
+                buildTypeLabel = resolvedBuildType,
                 engineLabel = engineLabel,
             )
 
             LinksCard(onOpenLicenses = onOpenLicenses)
 
             Text(
-                text = BuiltWith,
+                text = stringResource(R.string.about_built_with),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -165,7 +168,7 @@ private fun AppHeader(versionLabel: String) {
             }
         }
         Text(
-            text = "HyperDM",
+            text = stringResource(R.string.app_name),
             style = MaterialTheme.typography.headlineSmall,
         )
         Text(
@@ -175,7 +178,7 @@ private fun AppHeader(versionLabel: String) {
             textAlign = TextAlign.Center,
         )
         Text(
-            text = AboutDescription,
+            text = stringResource(R.string.about_description),
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 8.dp),
@@ -200,15 +203,15 @@ private fun FactsCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = "App information",
+                text = stringResource(R.string.about_app_information),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.semantics { heading() },
             )
-            FactRow(label = "Package", value = packageName)
+            FactRow(label = stringResource(R.string.about_package), value = packageName)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            FactRow(label = "Build type", value = buildTypeLabel)
+            FactRow(label = stringResource(R.string.about_build_type), value = buildTypeLabel)
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            FactRow(label = "Browser engine", value = engineLabel)
+            FactRow(label = stringResource(R.string.about_browser_engine), value = engineLabel)
         }
     }
 }
@@ -243,7 +246,7 @@ private fun FactRow(label: String, value: String) {
 }
 
 @Composable
-private fun LinksCard(onOpenLicenses: () -> Unit) {
+private fun LinksCard(onOpenLicenses: (() -> Unit)?) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -254,31 +257,46 @@ private fun LinksCard(onOpenLicenses: () -> Unit) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = "Open open-source licenses",
-                        onClick = onOpenLicenses,
+                    .then(
+                        // No handler yet: show no button role or chevron rather than a dead tap.
+                        if (onOpenLicenses != null) {
+                            Modifier.clickable(
+                                role = Role.Button,
+                                onClickLabel = stringResource(R.string.about_open_licenses_action),
+                                onClick = onOpenLicenses,
+                            )
+                        } else {
+                            Modifier
+                        },
                     )
-                    .padding(16.dp),
+                    .heightIn(min = 56.dp)
+                    .padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Icon(
+                    imageVector = Icons.Filled.Code,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "Open-source licenses",
-                        style = MaterialTheme.typography.bodyLarge,
+                        text = stringResource(R.string.about_licenses_title),
+                        style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        text = "Libraries and licenses used by HyperDM.",
+                        text = stringResource(R.string.about_licenses_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Icon(
-                    imageVector = Icons.Filled.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (onOpenLicenses != null) {
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -288,19 +306,19 @@ private fun LinksCard(onOpenLicenses: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Privacy summary",
+                    text = stringResource(R.string.about_privacy_summary),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.semantics { heading() },
                 )
                 PrivacyLines.forEach { line ->
                     Text(
-                        text = "• $line",
+                        text = stringResource(R.string.about_privacy_bullet, stringResource(line)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Text(
-                    text = PrivacyRankingNote,
+                    text = stringResource(R.string.about_privacy_ranking_note),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),

@@ -1,6 +1,8 @@
 package com.hyperdm.app.settings.ai
 
 import com.google.common.truth.Truth.assertThat
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.UiText
 import com.hyperdm.core.preferences.AiRankingConfig
 import com.hyperdm.core.preferences.AiRankingPreferencesProvider
 import com.hyperdm.core.preferences.CredentialUpdate
@@ -156,14 +158,15 @@ class AiRankingViewModelTest {
     fun `test failure surfaces its message`() = runTest {
         withMain {
             val tester = FakeTester()
-            tester.handler = { _, _, _ -> AiRankingTestOutcome.Failed("HTTP 500") }
+            val failure = UiText.of(R.string.ai_error_http_code, 500)
+            tester.handler = { _, _, _ -> AiRankingTestOutcome.Failed(failure) }
             val vm = viewModel(tester = tester)
             advanceUntilIdle()
             vm.onBaseUrlChange("https://a.example/v1")
             vm.onModelIdChange("m")
             vm.testConnection()
             advanceUntilIdle()
-            assertThat(vm.ui.value.testStatus).isEqualTo(TestStatus.Failed("HTTP 500"))
+            assertThat(vm.ui.value.testStatus).isEqualTo(TestStatus.Failed(failure))
         }
     }
 

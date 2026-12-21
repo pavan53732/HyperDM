@@ -22,6 +22,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -62,8 +64,11 @@ class ManageViewModel @Inject constructor(
     private val _history = MutableStateFlow<List<HistoryEntry>>(emptyList())
     val history: StateFlow<List<HistoryEntry>> = _history.asStateFlow()
 
-    private val _query = MutableStateFlow("")
-    val query: StateFlow<String> = _query.asStateFlow()
+    private val _bookmarkQuery = MutableStateFlow("")
+    val bookmarkQuery: StateFlow<String> = _bookmarkQuery.asStateFlow()
+
+    private val _historyQuery = MutableStateFlow("")
+    val historyQuery: StateFlow<String> = _historyQuery.asStateFlow()
 
     private val _privateActive = MutableStateFlow(false)
     val privateActive: StateFlow<Boolean> = _privateActive.asStateFlow()
@@ -104,8 +109,8 @@ class ManageViewModel @Inject constructor(
     }
 
     fun refresh() {
-        _bookmarks.value = coordinator.bookmarks(_query.value)
-        _history.value = coordinator.recentHistory(_query.value)
+        _bookmarks.value = coordinator.bookmarks(_bookmarkQuery.value)
+        _history.value = coordinator.recentHistory(_historyQuery.value)
         _privateActive.value =
             coordinator.privateSessionActive || tabManager.entries.value.any { it.isPrivate }
         _siteControls.value = coordinator.siteControls().snapshotAll()
@@ -113,8 +118,20 @@ class ManageViewModel @Inject constructor(
         _selectedIds.value = coordinator.batchSelection().selectedIds
     }
 
+    fun onBookmarkQueryChange(value: String) {
+        _bookmarkQuery.value = value
+        refresh()
+    }
+
+    fun onHistoryQueryChange(value: String) {
+        _historyQuery.value = value
+        refresh()
+    }
+
+    /** Applies one query to both lists; kept for callers that still share a search box. */
     fun onQueryChange(value: String) {
-        _query.value = value
+        _bookmarkQuery.value = value
+        _historyQuery.value = value
         refresh()
     }
 
@@ -218,8 +235,11 @@ class ManageViewModel @Inject constructor(
     // --------------------------------------------------------------- site controls
 
     fun toggleSiteProtection(site: SiteKey) {
-        coordinator.toggleSiteProtection(site)
-        refresh()
+        // The store write may hit Room; keep it off the main thread.
+        viewModelScope.launch(Dispatchers.IO) {
+            coordinator.toggleSiteProtection(site)
+            withContext(Dispatchers.Main) { refresh() }
+        }
     }
 
     private companion object {

@@ -5,14 +5,18 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.UiText
 import com.hyperdm.browser.manage.SavedPopupException
 import com.hyperdm.browser.manage.SiteControlState
 import com.hyperdm.browser.manage.SiteControlStore
 import com.hyperdm.browser.protection.RelaxationRecord
 import com.hyperdm.browser.protection.SiteKey
 import com.hyperdm.browser.protection.TabProtectionController
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,8 +28,6 @@ import kotlinx.coroutines.launch
 // Everything in this section is plain Kotlin (no Compose or Android types), so the JVM
 // unit tests exercise it directly. The composables consume the model.
 
-private const val UNKNOWN_SITE = "unknown site"
-
 /** One site with saved overrides, formatted for display. */
 data class SiteOverrideRow(
     /** Raw site key used for callbacks; never rendered. */
@@ -35,15 +37,15 @@ data class SiteOverrideRow(
     val cosmeticRulesEnabled: Boolean,
     val overlayNeutralizationEnabled: Boolean,
     val relaxed: Boolean,
-    val levelLabel: String,
-    val toggleSummary: String,
+    val levelLabel: UiText,
+    val toggleSummary: UiText,
 )
 
 /** Active temporary relaxation for the current tab. */
 data class RelaxationRow(
     val siteKey: String,
     val siteLabel: String,
-    val remainingLabel: String,
+    val remainingLabel: UiText,
 )
 
 /** One saved popup exception, formatted for display. */
@@ -54,7 +56,7 @@ data class ExceptionRow(
     val destinationOrigin: String,
     val sourceLabel: String,
     val destinationLabel: String,
-    val label: String,
+    val label: UiText,
 )
 
 /** Display-ready state of the site controls screen. */
@@ -75,7 +77,7 @@ data class SiteControlsModel(
  */
 fun redactedHost(raw: String): String {
     var value = raw.trim()
-    if (value.isEmpty()) return UNKNOWN_SITE
+    if (value.isEmpty()) return ""
     val scheme = value.indexOf("://")
     if (scheme >= 0) value = value.substring(scheme + 3)
     value = value.substringBefore('/').substringBefore('?').substringBefore('#')
@@ -86,20 +88,21 @@ fun redactedHost(raw: String): String {
     } else {
         value.substringBefore(':')
     }
-    return value.ifBlank { UNKNOWN_SITE }
+    return value.ifBlank { "" }
 }
 
 /** Short summary of the three per-site protection toggles. */
-fun toggleSummary(network: Boolean, cosmetic: Boolean, overlay: Boolean): String {
+fun toggleSummary(network: Boolean, cosmetic: Boolean, overlay: Boolean): UiText {
     val on = buildList {
-        if (network) add("network filtering")
-        if (cosmetic) add("cosmetic rules")
-        if (overlay) add("overlay neutralization")
+        if (network) add(UiText.of(R.string.site_toggle_network_filtering))
+        if (cosmetic) add(UiText.of(R.string.site_toggle_cosmetic_rules))
+        if (overlay) add(UiText.of(R.string.site_toggle_overlay_neutralization))
     }
     return when (on.size) {
-        3 -> "All protections on"
-        0 -> "All protections off"
-        else -> "On: " + on.joinToString(", ")
+        3 -> UiText.of(R.string.site_toggle_all_on)
+        0 -> UiText.of(R.string.site_toggle_all_off)
+        1 -> UiText.of(R.string.site_toggle_on_one, on[0])
+        else -> UiText.of(R.string.site_toggle_on_two, on[0], on[1])
     }
 }
 
@@ -108,17 +111,29 @@ fun toggleSummary(network: Boolean, cosmetic: Boolean, overlay: Boolean): String
  * "until you leave the site"; a sub-second remainder rounds up so an active record never shows
  * "0m 0s".
  */
-fun relaxationRemainingLabel(expiresAtEpochMs: Long, nowMs: Long): String {
-    if (expiresAtEpochMs <= 0L) return "until you leave the site"
+fun relaxationRemainingLabel(expiresAtEpochMs: Long, nowMs: Long): UiText {
+    if (expiresAtEpochMs <= 0L) return UiText.of(R.string.protection_until_leave)
     val remainingMs = expiresAtEpochMs - nowMs
-    if (remainingMs <= 0L) return "expired"
+    if (remainingMs <= 0L) return UiText.of(R.string.protection_expired)
     val totalSeconds = (remainingMs + 999L) / 1000L
-    return "expires in ${totalSeconds / 60}m ${totalSeconds % 60}s"
+    return UiText.of(
+        R.string.protection_expires_in,
+        totalSeconds / 60,
+        totalSeconds % 60,
+    )
 }
 
+/** A displayable host, or the localized "unknown site" placeholder. */
+private fun hostText(raw: String): Any =
+    redactedHost(raw).ifBlank { UiText.of(R.string.site_unknown_site) }
+
 /** The architecture's saved-exception wording, with hosts only. */
-fun popupExceptionLabel(sourceSite: String, destinationOrigin: String): String =
-    "Allow popups to ${redactedHost(destinationOrigin)} from ${redactedHost(sourceSite)}"
+fun popupExceptionLabel(sourceSite: String, destinationOrigin: String): UiText =
+    UiText.of(
+        R.string.site_popup_exception_label,
+        hostText(destinationOrigin),
+        hostText(sourceSite),
+    )
 
 /** Builds the screen model from store snapshots, the active relaxation, and [nowMs]. */
 fun siteControlsModel(
@@ -135,7 +150,10 @@ fun siteControlsModel(
             cosmeticRulesEnabled = state.cosmeticRulesEnabled,
             overlayNeutralizationEnabled = state.overlayNeutralizationEnabled,
             relaxed = state.relaxed,
-            levelLabel = if (state.relaxed) "Protection relaxed" else "Standard protection",
+            levelLabel = UiText.of(
+                if (state.relaxed) R.string.protection_level_relaxed
+                else R.string.protection_level_standard,
+            ),
             toggleSummary = toggleSummary(
                 network = state.networkFilteringEnabled,
                 cosmetic = state.cosmeticRulesEnabled,
@@ -167,8 +185,8 @@ fun siteControlsModel(
  * State adapter for the site controls screen over the shared [SiteControlStore].
  *
  * [protection] is the active tab's controller; when wired, its temporary relaxation is shown
- * with a live countdown and Undo. The store is memory-only today, so overrides and saved
- * exceptions do not survive process death until a durable adapter is wired.
+ * with a live countdown and Undo. The store is Room-backed, so overrides and saved exceptions
+ * survive process death.
  */
 class SiteControlsViewModel(
     private val store: SiteControlStore,
@@ -193,19 +211,24 @@ class SiteControlsViewModel(
         syncTicker()
     }
 
-    fun setNetworkFiltering(site: String, enabled: Boolean) {
-        store.setNetworkFiltering(SiteKey(site), enabled)
-        refresh()
-    }
+    fun setNetworkFiltering(site: String, enabled: Boolean) =
+        mutate { store.setNetworkFiltering(SiteKey(site), enabled) }
 
-    fun setCosmeticRules(site: String, enabled: Boolean) {
-        store.setCosmeticRules(SiteKey(site), enabled)
-        refresh()
-    }
+    fun setCosmeticRules(site: String, enabled: Boolean) =
+        mutate { store.setCosmeticRules(SiteKey(site), enabled) }
 
-    fun setOverlayNeutralization(site: String, enabled: Boolean) {
-        store.setOverlayNeutralization(SiteKey(site), enabled)
-        refresh()
+    fun setOverlayNeutralization(site: String, enabled: Boolean) =
+        mutate { store.setOverlayNeutralization(SiteKey(site), enabled) }
+
+    /**
+     * Runs a store mutation (which may write to Room) off the main thread, then refreshes the
+     * screen state on it.
+     */
+    private fun mutate(block: () -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            block()
+            withContext(Dispatchers.Main) { refresh() }
+        }
     }
 
     fun undoRelaxation() {
@@ -213,10 +236,8 @@ class SiteControlsViewModel(
         refresh()
     }
 
-    fun revokeException(sourceSite: String, destinationOrigin: String) {
-        store.revokePopupException(SiteKey(sourceSite), destinationOrigin)
-        refresh()
-    }
+    fun revokeException(sourceSite: String, destinationOrigin: String) =
+        mutate { store.revokePopupException(SiteKey(sourceSite), destinationOrigin) }
 
     private fun updateModel() {
         val now = clock()

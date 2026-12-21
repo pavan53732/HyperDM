@@ -10,6 +10,18 @@
     <string name="download_manager">Download Manager</string>
     <string name="media_browser">Media Browser</string>
 
+    <!-- Download foreground service -->
+    <string name="notification_channel_downloads">Downloads</string>
+    <string name="notification_title">HyperDM download</string>
+    <string name="notification_starting">Starting download…</string>
+    <plurals name="notification_active_downloads">
+        <item quantity="one">%1$d download</item>
+        <item quantity="other">%1$d downloads</item>
+    </plurals>
+    <string name="notification_with_percent">%1$s · %2$d%%</string>
+    <string name="notification_pause">Pause</string>
+    <string name="notification_cancel">Cancel</string>
+
     <!-- Downloads screen -->
     <string name="downloads_title">Downloads</string>
     <string name="downloads_default_folder">Default folder</string>
@@ -19,6 +31,56 @@
     <string name="downloads_change">Change</string>
     <string name="downloads_folder_access_failed">Could not keep access to that folder</string>
     <string name="downloads_add_failed">Could not add that download</string>
+
+    <!-- Download home toolbar — mirrors 1DM's five compact actions. -->
+    <string name="downloads_action_search">Search downloads</string>
+    <string name="downloads_action_sort">Sort downloads</string>
+    <string name="downloads_action_open_browser">Open browser</string>
+    <string name="downloads_action_add_torrent">Add torrent link</string>
+    <string name="downloads_action_more">More options</string>
+    <string name="downloads_search_placeholder">Search by name or site</string>
+    <string name="downloads_search_clear">Clear search</string>
+    <string name="downloads_search_empty">No downloads match that search</string>
+    <string name="downloads_sort_title">Sort downloads</string>
+    <string name="downloads_sort_newest">Newest first</string>
+    <string name="downloads_sort_oldest">Oldest first</string>
+    <string name="downloads_sort_name">Name (A–Z)</string>
+    <string name="downloads_sort_size">Largest first</string>
+    <string name="downloads_sort_state">State</string>
+    <string name="downloads_torrent_unsupported_title">Torrent links aren’t supported</string>
+    <string name="downloads_torrent_unsupported_body">HyperDM downloads direct http(s) links. You can add one of those instead.</string>
+    <string name="downloads_torrent_add_link">Add a link</string>
+    <string name="downloads_overflow_add_link">Add link</string>
+    <string name="downloads_overflow_check_location">Check download location</string>
+    <string name="downloads_overflow_default_folder">Use default folder</string>
+
+    <!-- Multi-select (1DM long-press on a download row) -->
+    <string name="downloads_selection_count">%1$d selected</string>
+    <string name="downloads_selection_cancel">Exit selection</string>
+    <string name="downloads_selection_select_all">Select all</string>
+    <string name="downloads_selection_pause">Pause</string>
+    <string name="downloads_selection_resume">Resume</string>
+    <string name="downloads_selection_cancel_jobs">Cancel downloads</string>
+    <string name="downloads_selection_copy_link">Copy link</string>
+    <string name="downloads_selection_copied">Link copied</string>
+    <string name="downloads_selection_hint">Tap rows to select or deselect</string>
+
+    <!-- Manage hub and sub-pages -->
+    <string name="manage_back">Back</string>
+    <string name="manage_section_open">Open %1$s</string>
+    <string name="manage_search_bookmarks_hint">Search bookmarks</string>
+    <string name="manage_search_history_hint">Search history</string>
+    <string name="manage_search_batch_hint">Search links</string>
+    <string name="manage_batch_subtitle_short">Pick up to 20 links to review together.</string>
+    <string name="manage_import_where_to_continue">Open the link in the Browser tab to open or download it.</string>
+    <string name="manage_remove_confirm_title">Remove item?</string>
+    <string name="manage_remove_confirm_body">Remove “%1$s” from this list?</string>
+    <string name="manage_remove">Remove</string>
+
+    <!-- Settings search sheet -->
+    <string name="settings_search_title">Search settings</string>
+    <string name="settings_search_results">%1$d results</string>
+    <string name="settings_search_open">Open %1$s</string>
 
     <!-- Filters -->
     <string name="downloads_filter_all">All</string>
@@ -64,6 +126,10 @@
 
     <!-- Job actions -->
     <string name="downloads_action_open">Open file</string>
+    <string name="downloads_action_share">Share file</string>
+    <string name="downloads_share_file_chooser">Share file</string>
+    <string name="downloads_no_share_app">No app found to share this file</string>
+    <string name="downloads_no_player">No player found for this file</string>
     <string name="downloads_action_pause">Pause download</string>
     <string name="downloads_action_download_now">Download now</string>
     <string name="downloads_action_resume">Resume download</string>

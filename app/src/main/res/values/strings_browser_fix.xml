@@ -1,0 +1,4 @@
+<resources>
+    <!-- Protection panel pane semantics -->
+    <string name="browser_fix_protection_pane_title">Site protection panel</string>
+</resources>

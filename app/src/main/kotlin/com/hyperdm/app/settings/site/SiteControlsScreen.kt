@@ -26,16 +26,21 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.resolve
+import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 
 /** Minimum touch target for every interactive row and button. */
 private val TouchTarget = 48.dp
@@ -65,13 +70,19 @@ fun SiteControlsScreen(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text("Site protection") },
+                title = { Text(stringResource(R.string.site_title)) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = HyperDMSemanticColors.toolbar,
+                    titleContentColor = HyperDMSemanticColors.onToolbar,
+                    navigationIconContentColor = HyperDMSemanticColors.onToolbar,
+                    actionIconContentColor = HyperDMSemanticColors.onToolbar,
+                ),
                 navigationIcon = {
                     if (onBack != null) {
                         IconButton(onClick = onBack) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
+                                contentDescription = stringResource(R.string.site_back),
                             )
                         }
                     }
@@ -84,23 +95,23 @@ fun SiteControlsScreen(
                 .fillMaxSize()
                 .padding(padding),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 8.dp,
+                start = 10.dp,
+                end = 10.dp,
+                top = 5.dp,
                 bottom = 24.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             item(key = "relaxation-header") {
                 SectionHeader(
-                    title = "Temporary relaxation",
-                    subtitle = "Applies to this tab only, until it expires or you leave the site.",
+                    title = stringResource(R.string.site_relaxation_header),
+                    subtitle = stringResource(R.string.site_relaxation_subtitle),
                 )
             }
             item(key = "relaxation") {
                 val relaxation = model.relaxation
                 if (relaxation == null) {
-                    EmptyCard("No active relaxation. Protection is at its normal level for this site.")
+                    EmptyCard(stringResource(R.string.site_no_relaxation))
                 } else {
                     RelaxationCard(relaxation = relaxation, onUndo = onUndoRelaxation)
                 }
@@ -109,16 +120,16 @@ fun SiteControlsScreen(
             item(key = "overrides-header") {
                 SectionHeader(
                     title = if (model.overrides.isEmpty()) {
-                        "Site overrides"
+                        stringResource(R.string.site_overrides_header)
                     } else {
-                        "Site overrides (${model.overrideCount})"
+                        stringResource(R.string.site_overrides_header_count, model.overrideCount)
                     },
-                    subtitle = "Protection settings saved for individual sites.",
+                    subtitle = stringResource(R.string.site_overrides_subtitle),
                 )
             }
             if (model.overrides.isEmpty()) {
                 item(key = "overrides-empty") {
-                    EmptyCard("No site overrides yet. Change a site's protection settings and it will appear here.")
+                    EmptyCard(stringResource(R.string.site_no_overrides))
                 }
             } else {
                 items(model.overrides, key = { "site-${it.siteKey}" }) { row ->
@@ -134,16 +145,16 @@ fun SiteControlsScreen(
             item(key = "exceptions-header") {
                 SectionHeader(
                     title = if (model.exceptions.isEmpty()) {
-                        "Popup exceptions"
+                        stringResource(R.string.site_exceptions_header)
                     } else {
-                        "Popup exceptions (${model.exceptionCount})"
+                        stringResource(R.string.site_exceptions_header_count, model.exceptionCount)
                     },
-                    subtitle = "Saved exceptions apply until revoked. One-time approvals from the protection panel are not saved.",
+                    subtitle = stringResource(R.string.site_exceptions_subtitle),
                 )
             }
             if (model.exceptions.isEmpty()) {
                 item(key = "exceptions-empty") {
-                    EmptyCard("No saved popup exceptions. Popup approvals you choose to remember appear here.")
+                    EmptyCard(stringResource(R.string.site_no_exceptions))
                 }
             } else {
                 items(
@@ -180,6 +191,10 @@ fun SiteControlsScreen(
 /** Active relaxation banner: site, live countdown, and a 48 dp Undo target. */
 @Composable
 private fun RelaxationCard(relaxation: RelaxationRow, onUndo: () -> Unit) {
+    val siteLabel = relaxation.siteLabel.ifBlank {
+        stringResource(R.string.site_unknown_site)
+    }
+    val undoDescription = stringResource(R.string.site_undo_relaxation, siteLabel)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
@@ -198,14 +213,14 @@ private fun RelaxationCard(relaxation: RelaxationRow, onUndo: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = "Relaxed for ${relaxation.siteLabel}",
+                    text = stringResource(R.string.site_relaxed_for, siteLabel),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = relaxation.remainingLabel,
+                    text = relaxation.remainingLabel.resolve(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                     maxLines = 1,
@@ -216,11 +231,9 @@ private fun RelaxationCard(relaxation: RelaxationRow, onUndo: () -> Unit) {
                 onClick = onUndo,
                 modifier = Modifier
                     .heightIn(min = TouchTarget)
-                    .semantics {
-                        contentDescription = "Undo relaxation for ${relaxation.siteLabel}"
-                    },
+                    .semantics { contentDescription = undoDescription },
             ) {
-                Text("Undo")
+                Text(stringResource(R.string.site_undo))
             }
         }
     }
@@ -246,13 +259,13 @@ private fun SiteOverrideCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = row.siteLabel,
+                    text = row.siteLabel.ifBlank { stringResource(R.string.site_unknown_site) },
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${row.levelLabel} · ${row.toggleSummary}",
+                    text = "${row.levelLabel.resolve()} · ${row.toggleSummary.resolve()}",
                     style = MaterialTheme.typography.bodySmall,
                     color = if (row.relaxed) {
                         MaterialTheme.colorScheme.tertiary
@@ -265,20 +278,20 @@ private fun SiteOverrideCard(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             ToggleRow(
-                label = "Network filtering",
-                description = "Blocks ad and tracker requests on this site.",
+                label = stringResource(R.string.site_toggle_network_filtering),
+                description = stringResource(R.string.site_toggle_network_filtering_description),
                 checked = row.networkFilteringEnabled,
                 onCheckedChange = { onToggleNetworkFiltering(row.siteKey, it) },
             )
             ToggleRow(
-                label = "Cosmetic rules",
-                description = "Hides leftover ad banners and placeholders.",
+                label = stringResource(R.string.site_toggle_cosmetic_rules),
+                description = stringResource(R.string.site_toggle_cosmetic_rules_description),
                 checked = row.cosmeticRulesEnabled,
                 onCheckedChange = { onToggleCosmeticRules(row.siteKey, it) },
             )
             ToggleRow(
-                label = "Overlay neutralization",
-                description = "Defuses deceptive overlays and click traps.",
+                label = stringResource(R.string.site_toggle_overlay_neutralization),
+                description = stringResource(R.string.site_toggle_overlay_neutralization_description),
                 checked = row.overlayNeutralizationEnabled,
                 onCheckedChange = { onToggleOverlayNeutralization(row.siteKey, it) },
             )
@@ -335,6 +348,10 @@ private fun ToggleRow(
 /** One saved popup exception: destination origin, source site, and Revoke. */
 @Composable
 private fun ExceptionRowCard(row: ExceptionRow, onRevoke: (String, String) -> Unit) {
+    val sourceLabel = row.sourceLabel.ifBlank { stringResource(R.string.site_unknown_site) }
+    val destinationLabel = row.destinationLabel.ifBlank { stringResource(R.string.site_unknown_site) }
+    val revokeDescription =
+        stringResource(R.string.site_revoke_exception, destinationLabel, sourceLabel)
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -354,18 +371,18 @@ private fun ExceptionRowCard(row: ExceptionRow, onRevoke: (String, String) -> Un
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = "Popups allowed",
+                    text = stringResource(R.string.site_popups_allowed),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = row.destinationLabel,
+                    text = destinationLabel,
                     style = MaterialTheme.typography.bodyLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "From ${row.sourceLabel}",
+                    text = stringResource(R.string.site_from_source, sourceLabel),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -376,12 +393,9 @@ private fun ExceptionRowCard(row: ExceptionRow, onRevoke: (String, String) -> Un
                 onClick = { onRevoke(row.sourceSite, row.destinationOrigin) },
                 modifier = Modifier
                     .heightIn(min = TouchTarget)
-                    .semantics {
-                        contentDescription =
-                            "Revoke popup exception for ${row.destinationLabel} from ${row.sourceLabel}"
-                    },
+                    .semantics { contentDescription = revokeDescription },
             ) {
-                Text("Revoke")
+                Text(stringResource(R.string.site_revoke))
             }
         }
     }

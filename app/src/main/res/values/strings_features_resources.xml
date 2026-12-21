@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Page resources -->
+    <string name="resources_page_title">Page resources</string>
+    <string name="resources_page_empty">No page resources to show yet.</string>
+    <string name="resources_back">Back</string>
+
+    <!-- Open QR link (no camera in this build) -->
+    <string name="resources_qr_title">Open QR link</string>
+    <string name="resources_qr_no_camera">Camera scanning isn\'t available in this build.</string>
+    <string name="resources_qr_field_label">Link from QR code</string>
+    <string name="resources_qr_error_scheme">Use a full http or https link.</string>
+    <string name="resources_qr_error_host">That link has no host.</string>
+    <string name="resources_qr_error_invalid">That doesn\'t look like a valid link.</string>
+    <string name="resources_qr_open">Open link</string>
+</resources>
