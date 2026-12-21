@@ -250,6 +250,20 @@ class DownloadForegroundServiceRobolectricTest {
     }
 
     @Test
+    fun `onTimeout stops the service immediately`() {
+        val repo = FakeJobRepository()
+        val service = attachedService(newQueue(repo), repo)
+        val shadow = Shadow.extract<ShadowService>(service)
+
+        // The platform kills the process if the service lingers; stopping must not wait on
+        // repository or transfer work. Pausing the runners is covered in :downloads.
+        service.onTimeout(1)
+
+        assertThat(shadow.isForegroundStopped).isTrue()
+        assertThat(shadow.isStoppedBySelf).isTrue()
+    }
+
+    @Test
     fun `ACTION_PAUSE pauses pauseable jobs and leaves finalizing publication alone`() {
         val repo = FakeJobRepository().apply {
             seed(
@@ -339,7 +353,7 @@ class DownloadForegroundServiceRobolectricTest {
             stage: suspend (String) -> Unit,
         ): String = "content://hyperdm.test/${job.id}"
 
-        override suspend fun recover(uri: String): Boolean = true
+        override suspend fun recover(uri: String, expectedBytes: Long): Boolean = true
     }
 
     /** No transfer is started by these tests; fail loudly if that ever changes. */

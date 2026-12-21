@@ -14,10 +14,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * - 1: `download_jobs`
  * - 2: adds `bookmarks` and `history_entries`; `download_jobs` rows are preserved by
  *   [MIGRATION_1_2] (no destructive fallback is configured).
+ * - 3: adds `site_controls` and `popup_exceptions`; earlier tables are preserved by
+ *   [MIGRATION_2_3].
  */
 @Database(
-    entities = [DownloadJobEntity::class, BookmarkEntity::class, HistoryEntity::class],
-    version = 2,
+    entities = [
+        DownloadJobEntity::class,
+        BookmarkEntity::class,
+        HistoryEntity::class,
+        SiteControlEntity::class,
+        PopupExceptionEntity::class,
+    ],
+    version = 3,
     exportSchema = false,
 )
 abstract class HyperDatabase : RoomDatabase() {
@@ -26,6 +34,8 @@ abstract class HyperDatabase : RoomDatabase() {
     abstract fun bookmarkDao(): BookmarkDao
 
     abstract fun historyDao(): HistoryDao
+
+    abstract fun siteControlDao(): SiteControlDao
 
     companion object {
 
@@ -47,9 +57,29 @@ abstract class HyperDatabase : RoomDatabase() {
             }
         }
 
+        /** Adds the durable site-control and popup-exception tables. */
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `site_controls` (" +
+                        "`site` TEXT NOT NULL, `protectionLevel` TEXT NOT NULL, " +
+                        "`networkFilteringEnabled` INTEGER NOT NULL, " +
+                        "`cosmeticRulesEnabled` INTEGER NOT NULL, " +
+                        "`overlayNeutralizationEnabled` INTEGER NOT NULL, " +
+                        "`javascript` TEXT NOT NULL, `cookies` TEXT NOT NULL, " +
+                        "`notifications` TEXT NOT NULL, PRIMARY KEY(`site`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `popup_exceptions` (" +
+                        "`sourceSite` TEXT NOT NULL, `destinationOrigin` TEXT NOT NULL, " +
+                        "PRIMARY KEY(`sourceSite`, `destinationOrigin`))",
+                )
+            }
+        }
+
         fun create(context: Context): HyperDatabase =
             Room.databaseBuilder(context.applicationContext, HyperDatabase::class.java, "hyperdm.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

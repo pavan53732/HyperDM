@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
@@ -30,6 +31,7 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import com.hyperdm.app.R
 import com.hyperdm.core.network.HttpClient
 import com.hyperdm.core.network.RequestContext
 import com.hyperdm.downloads.sheet.SheetAvailability
@@ -245,9 +247,9 @@ class CoreHttpDataSource(
  *
  * The player exists only while this composable is in composition and is released on dispose, so
  * dismissing the sheet or changing the selected candidate stops the preview. Nothing is cached to
- * disk and no preview state is persisted. The [DataSource.Factory] can be supplied by the caller
- * (the :core-backed [previewDataSourceFactory]); otherwise a :core-backed factory is built from
- * [source].
+ * disk and no preview state is persisted. The caller supplies the [DataSource.Factory] (normally
+ * the :core-backed [previewDataSourceFactory]); without one there is nothing to play from, so the
+ * preview shows the unavailable state instead of creating its own HTTP client.
  */
 @Composable
 fun MediaPreview(
@@ -261,12 +263,15 @@ fun MediaPreview(
         return
     }
 
-    val context = LocalContext.current
-    val factory: DataSource.Factory = if (dataSourceFactory != null) {
-        dataSourceFactory
-    } else {
-        remember(source) { previewDataSourceFactory(HttpClient(), source) }
+    // :core owns the one shared HTTP client, so :app never builds a factory of its own here.
+    // A caller without a factory gets the unavailable state, with no preview request made.
+    if (dataSourceFactory == null) {
+        PreviewUnavailable(modifier = modifier, onClose = onClose)
+        return
     }
+
+    val context = LocalContext.current
+    val factory: DataSource.Factory = dataSourceFactory
     // Keyed on the source, not the factory: a factory built inline on each recomposition must
     // not restart the preview.
     val player = remember(source) {
@@ -304,7 +309,7 @@ fun MediaPreview(
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (unavailable) {
-            Text("Preview unavailable", style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.sheet_preview_unavailable), style = MaterialTheme.typography.bodyMedium)
         } else {
             AndroidView(
                 factory = { viewContext ->
@@ -317,7 +322,7 @@ fun MediaPreview(
                 onRelease = { view -> view.player = null },
             )
         }
-        TextButton(onClick = onClose) { Text("Close preview") }
+        TextButton(onClick = onClose) { Text(stringResource(R.string.sheet_close_preview)) }
     }
 }
 
@@ -327,12 +332,15 @@ private fun PreviewUnavailable(modifier: Modifier = Modifier, onClose: () -> Uni
         modifier.padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text("Preview unavailable", style = MaterialTheme.typography.bodyMedium)
         Text(
-            "This link can only be used once, or its reuse is unknown.",
+            stringResource(R.string.sheet_preview_unavailable),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            stringResource(R.string.sheet_preview_unavailable_body),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        TextButton(onClick = onClose) { Text("Close") }
+        TextButton(onClick = onClose) { Text(stringResource(R.string.sheet_close_action)) }
     }
 }

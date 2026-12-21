@@ -46,9 +46,11 @@ interface StorageDestination {
     suspend fun publish(source: File, request: PublicationRequest, stage: suspend (String) -> Unit): String
 
     /**
-     * Recovery for a job that stopped while finalizing. Returns true when [uri] refers to
-     * a visible, complete file. Otherwise the destination removes abandoned staging output
-     * and returns false; the caller may then retry publication from the source temp file.
+     * Recovery for a job that stopped while finalizing. Returns true only when [uri] refers to
+     * a visible, complete file; [expectedBytes] is the finished size when known (<= 0 otherwise)
+     * and an entry the destination cannot prove complete must not be reported as such.
+     * Otherwise the destination removes abandoned staging output and returns false; the caller
+     * may then retry publication from the source temp file.
      */
-    suspend fun recover(uri: String): Boolean
+    suspend fun recover(uri: String, expectedBytes: Long): Boolean
 }

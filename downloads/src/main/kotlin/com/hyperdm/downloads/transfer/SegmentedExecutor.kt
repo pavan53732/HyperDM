@@ -30,6 +30,7 @@ class SegmentedExecutor(
     ): TransferResult {
         val segmented = plan as? SegmentedTransferPlan ?: return TransferResult.Failed("Unsupported transfer plan")
         val checkpoint = SegmentCheckpoint(file)
+        reconcile(checkpoint, file)
         val estimate = segmented.estimatedTotalBytes ?: -1L
         var downloaded = file.length()
         onProgress(downloaded, estimate)
@@ -37,10 +38,16 @@ class SegmentedExecutor(
         // Init segment first, at most once.
         segmented.initSegment?.let { init ->
             if (!checkpoint.hasInit()) {
+                if (checkpoint.completedSegments().isNotEmpty()) {
+                    // Media bytes are already appended, so the init segment can no longer go in
+                    // front of them. Restart rather than produce a file with it at the end.
+                    checkpoint.discard()
+                    file.delete()
+                }
                 val attempt = fetchWithRetries(init.toRequest(), checkpoint.stagingFile(INIT_INDEX))
                 if (!attempt.success) return attempt.toResult("the init segment")
-                appendStaging(file, checkpoint.stagingFile(INIT_INDEX))
-                checkpoint.markInit()
+                val end = appendStaging(file, checkpoint.stagingFile(INIT_INDEX))
+                checkpoint.markInit(end)
                 downloaded = file.length()
                 onProgress(downloaded, estimate)
             }
@@ -51,8 +58,8 @@ class SegmentedExecutor(
             if (index in completed) return@forEachIndexed
             val attempt = fetchWithRetries(request, checkpoint.stagingFile(index))
             if (!attempt.success) return attempt.toResult("segment ${index + 1} of ${segmented.requests.size}")
-            appendStaging(file, checkpoint.stagingFile(index))
-            checkpoint.markSegment(index)
+            val end = appendStaging(file, checkpoint.stagingFile(index))
+            checkpoint.markSegment(index, end)
             downloaded = file.length()
             onProgress(downloaded, estimate)
         }
@@ -109,14 +116,52 @@ class SegmentedExecutor(
         }
     }
 
-    private fun appendStaging(file: File, staging: File) {
+    /**
+     * Trims the partial file back to the length the checkpoint recorded.
+     *
+     * Trailing bytes beyond it come from a partial append or a kill between appending a segment
+     * and recording it; a resumed transfer would append a fresh copy after them and shift every
+     * later segment. A file shorter than recorded is inconsistent, so its checkpoint and bytes
+     * are discarded and the transfer restarts cleanly.
+     */
+    private fun reconcile(checkpoint: SegmentCheckpoint, file: File) {
+        val recorded = checkpoint.recordedEnd() ?: return
+        when {
+            file.length() > recorded ->
+                java.io.RandomAccessFile(file, "rw").use { it.setLength(recorded) }
+
+            file.length() < recorded -> {
+                checkpoint.discard()
+                file.delete()
+            }
+        }
+    }
+
+    /** Appends [staging] to [file] and returns the new length; a failed append leaves no tail. */
+    private fun appendStaging(file: File, staging: File): Long {
         // Append, never truncate: the partial file already holds the init segment and any
         // earlier segments (or a resumed base), and each segment was fetched into its own
         // staging file first. Overwriting here would discard everything but the last segment.
-        staging.inputStream().use { input ->
-            java.io.FileOutputStream(file, true).use { output -> input.copyTo(output) }
+        val before = file.length()
+        try {
+            staging.inputStream().use { input ->
+                java.io.FileOutputStream(file, true).use { output ->
+                    input.copyTo(output)
+                    // The bytes must be durable before the checkpoint records them.
+                    output.fd.sync()
+                }
+            }
+        } catch (failure: Throwable) {
+            // A half-written segment is not in the checkpoint, so a retry would append the
+            // whole segment again after the partial bytes.
+            runCatching {
+                java.io.RandomAccessFile(file, "rw").use { it.setLength(before) }
+            }
+            throw failure
+        } finally {
+            staging.delete()
         }
-        staging.delete()
+        return file.length()
     }
 
     private companion object {
@@ -125,8 +170,14 @@ class SegmentedExecutor(
 }
 
 /**
- * Sidecar checkpoint for segmented transfers: records which segments completed and whether the
- * init segment was fetched. The file lives next to the partial file and survives process death.
+ * Sidecar checkpoint for segmented transfers: records which segments completed, the partial
+ * file length after each one, and whether the init segment was fetched. The file lives next to
+ * the partial file and survives process death.
+ *
+ * Entries after the optional `plan:` line are `init:<endOffset>` or `<index>:<endOffset>`. The
+ * recorded end offset lets a resumed attempt truncate a tail that was appended without being
+ * recorded (a kill between the two writes) or only partly appended. Legacy entries without an
+ * offset (`init`, `0`) are still read.
  */
 internal class SegmentCheckpoint(private val partial: File) {
 
@@ -134,12 +185,31 @@ internal class SegmentCheckpoint(private val partial: File) {
 
     fun stagingFile(index: Int): File = File(partial.parentFile ?: File("."), partial.name + ".staging." + index)
 
-    fun hasInit(): Boolean = read().contains(INIT_MARKER)
+    fun hasInit(): Boolean = read().any { it == INIT_MARKER || it.startsWith("$INIT_MARKER:") }
 
-    fun completedSegments(): Set<Int> = read().mapNotNull { line -> line.toIntOrNull() }.toSet()
+    fun completedSegments(): Set<Int> = read()
+        .filterNot { it.startsWith(PLAN_PREFIX) || it == INIT_MARKER || it.startsWith("$INIT_MARKER:") }
+        .mapNotNull { line -> line.substringBefore(':').toIntOrNull() }
+        .toSet()
 
     /** True when at least one part of the transfer was appended and recorded. */
     fun hasProgress(): Boolean = hasInit() || completedSegments().isNotEmpty()
+
+    /**
+     * Partial-file length after the last recorded part, or null when the final entry has no
+     * offset (an old checkpoint). Earlier legacy lines are harmless: offsets are absolute file
+     * lengths, so the last recorded one still bounds everything appended before it.
+     */
+    fun recordedEnd(): Long? = read()
+        .filterNot { it.startsWith(PLAN_PREFIX) }
+        .lastOrNull()
+        ?.substringAfter(':', "")
+        ?.toLongOrNull()
+
+    /** Drops the checkpoint, e.g. when it no longer matches the partial file. */
+    fun discard() {
+        file.delete()
+    }
 
     /**
      * Identity of the plan that produced this checkpoint (total size / requested parts). A
@@ -153,9 +223,9 @@ internal class SegmentCheckpoint(private val partial: File) {
         if (planSignature() == null) append(PLAN_PREFIX + signature)
     }
 
-    fun markInit() = append(INIT_MARKER)
+    fun markInit(endOffset: Long) = append("$INIT_MARKER:$endOffset")
 
-    fun markSegment(index: Int) = append(index.toString())
+    fun markSegment(index: Int, endOffset: Long) = append("$index:$endOffset")
 
     private fun read(): List<String> {
         if (!file.exists()) return emptyList()
@@ -166,7 +236,11 @@ internal class SegmentCheckpoint(private val partial: File) {
 
     private fun append(line: String) {
         file.parentFile?.mkdirs()
-        file.appendText(line + "\n")
+        // Synced so a recorded segment is durable before its bytes are considered transferred.
+        java.io.FileOutputStream(file, true).use { output ->
+            output.write((line + "\n").toByteArray(Charsets.UTF_8))
+            output.fd.sync()
+        }
     }
 
     companion object {

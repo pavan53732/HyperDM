@@ -77,23 +77,31 @@ class MediaStoreDestination(
         uri.toString()
     }
 
-    override suspend fun recover(uri: String): Boolean = withContext(Dispatchers.IO) {
-        requireApiOrThrow()
-        val resolver = context.contentResolver
-        val destination = Uri.parse(uri)
-        val pending = runCatching {
-            resolver.query(destination, arrayOf(MediaStore.MediaColumns.IS_PENDING), null, null, null)
-                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else null }
-        }.getOrNull()
-        when {
-            pending == null -> false // row gone; nothing to clean up
-            pending == 0 -> true // visible, complete
-            else -> {
-                resolver.delete(destination, null, null)
-                false
+    override suspend fun recover(uri: String, expectedBytes: Long): Boolean =
+        withContext(Dispatchers.IO) {
+            requireApiOrThrow()
+            val resolver = context.contentResolver
+            val destination = Uri.parse(uri)
+            val row = runCatching {
+                resolver.query(
+                    destination,
+                    arrayOf(MediaStore.MediaColumns.IS_PENDING, MediaStore.MediaColumns.SIZE),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getInt(0) to cursor.getLong(1) else null
+                }
+            }.getOrNull()
+            when {
+                row == null -> false // row gone; nothing to clean up
+                row.first == 0 -> expectedBytes <= 0 || row.second == expectedBytes // visible
+                else -> {
+                    resolver.delete(destination, null, null)
+                    false
+                }
             }
         }
-    }
 
     private suspend fun copyBytes(source: File, resolver: ContentResolver, uri: Uri) {
         val context = currentCoroutineContext()

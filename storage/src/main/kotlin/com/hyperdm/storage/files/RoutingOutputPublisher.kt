@@ -46,14 +46,13 @@ class RoutingOutputPublisher(
         return default.publish(tempFile, job, stage)
     }
 
-    override suspend fun recover(uri: String): Boolean {
+    override suspend fun recover(uri: String, expectedBytes: Long): Boolean {
         val parsed = runCatching { Uri.parse(uri) }.getOrNull() ?: return false
         val authority = parsed.authority
         return if (authority == MediaStore.AUTHORITY || authority == "${context.packageName}.fileprovider") {
-            default.recover(uri)
+            default.recover(uri, expectedBytes)
         } else {
-            // A SAF document from any provider: the document URI alone is enough to recover.
-            SafTreeDestination(context, parsed).recover(uri)
+            SafTreeDestination(context, parsed).recover(uri, expectedBytes)
         }
     }
 

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import com.hyperdm.downloads.DestinationUnavailableException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -62,7 +63,9 @@ class SafTreeDestination(
         stage: suspend (String) -> Unit,
     ): String = withContext(Dispatchers.IO) {
         if (!hasPermission()) {
-            throw IOException("Storage access was revoked; choose a new destination")
+            throw DestinationUnavailableException(
+                "Storage access was revoked; choose a new destination",
+            )
         }
         val displayName = FilenameSanitizer.sanitize(request.fileName)
         val mimeType = request.mimeType ?: MimeTypes.inferForName(displayName, null)
@@ -88,12 +91,21 @@ class SafTreeDestination(
         document.toString()
     }
 
-    override suspend fun recover(uri: String): Boolean = withContext(Dispatchers.IO) {
-        val document = Uri.parse(uri)
-        runCatching {
-            context.contentResolver.openFileDescriptor(document, "r")?.use { it.statSize >= 0 } ?: false
-        }.getOrDefault(false)
-    }
+    override suspend fun recover(uri: String, expectedBytes: Long): Boolean =
+        withContext(Dispatchers.IO) {
+            val document = Uri.parse(uri)
+            val size = runCatching {
+                context.contentResolver.openFileDescriptor(document, "r")?.use { it.statSize }
+            }.getOrNull() ?: return@withContext false
+            // SAF exposes no pending flag, so the expected size is the only proof that the
+            // copy finished. Without it, never claim completion.
+            if (expectedBytes <= 0) return@withContext false
+            if (size == expectedBytes) return@withContext true
+            // An interrupted publication left a truncated document: delete it so it never
+            // looks like a finished download, and let the job fail so the user can retry.
+            runCatching { DocumentsContract.deleteDocument(context.contentResolver, document) }
+            false
+        }
 
     private suspend fun copyBytes(source: File, document: Uri) {
         val coroutineContext = currentCoroutineContext()

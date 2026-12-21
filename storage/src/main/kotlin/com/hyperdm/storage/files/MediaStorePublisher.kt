@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.hyperdm.downloads.DownloadJob
 import com.hyperdm.downloads.OutputPublisher
+import com.hyperdm.storage.media.FilenameSanitizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -25,9 +26,7 @@ class MediaStorePublisher(private val context: Context) : OutputPublisher {
         job: DownloadJob,
         stage: suspend (String) -> Unit,
     ): String = withContext(Dispatchers.IO) {
-        val displayName = job.fileName.substringAfterLast('/').substringAfterLast('\\')
-            .filterNot { it.isISOControl() }
-            .takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "video.mp4"
+        val displayName = publishName(job.fileName)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             publishMediaStore(displayName, tempFile, stage)
         } else {
@@ -35,26 +34,44 @@ class MediaStorePublisher(private val context: Context) : OutputPublisher {
         }
     }
 
-    override suspend fun recover(uri: String): Boolean = withContext(Dispatchers.IO) {
-        val destination = Uri.parse(uri)
-        val resolver = context.contentResolver
-        if (destination.authority == providerAuthority) {
-            return@withContext try {
-                resolver.openFileDescriptor(destination, "r")?.use { it.statSize > 0 } ?: false
-            } catch (_: java.io.FileNotFoundException) {
-                false
+    override suspend fun recover(uri: String, expectedBytes: Long): Boolean =
+        withContext(Dispatchers.IO) {
+            val destination = Uri.parse(uri)
+            val resolver = context.contentResolver
+            if (destination.authority == providerAuthority) {
+                // The private path publishes with an atomic move, so an existing file is
+                // complete; still cross-check the size when the job knows it.
+                return@withContext try {
+                    resolver.openFileDescriptor(destination, "r")?.use { descriptor ->
+                        descriptor.statSize > 0 &&
+                            (expectedBytes <= 0 || descriptor.statSize == expectedBytes)
+                    } ?: false
+                } catch (_: java.io.FileNotFoundException) {
+                    false
+                }
             }
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+                destination.authority != MediaStore.AUTHORITY
+            ) {
+                return@withContext false
+            }
+            val row = resolver.query(
+                destination,
+                arrayOf(MediaStore.Downloads.IS_PENDING, MediaStore.Downloads.SIZE),
+                null,
+                null,
+                null,
+            )?.use {
+                if (it.moveToFirst()) it.getInt(0) to it.getLong(1) else null
+            } ?: return@withContext false
+            val (pending, size) = row
+            if (pending == 0) {
+                return@withContext expectedBytes <= 0 || size == expectedBytes
+            }
+            // An unpublished staging row is abandoned: remove it rather than expose it.
+            resolver.delete(destination, null, null)
+            false
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || destination.authority != MediaStore.AUTHORITY) {
-            return@withContext false
-        }
-        val pending = resolver.query(destination, arrayOf(MediaStore.Downloads.IS_PENDING), null, null, null)
-            ?.use { if (it.moveToFirst()) it.getInt(0) else null }
-            ?: return@withContext false
-        if (pending == 0) return@withContext true
-        resolver.delete(destination, null, null)
-        false
-    }
 
     private suspend fun publishMediaStore(
         name: String,
@@ -62,6 +79,7 @@ class MediaStorePublisher(private val context: Context) : OutputPublisher {
         stage: suspend (String) -> Unit,
     ): String {
         val resolver = context.contentResolver
+        reconcileStalePending(resolver, name)
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.MIME_TYPE, mimeType(name))
@@ -72,9 +90,15 @@ class MediaStorePublisher(private val context: Context) : OutputPublisher {
             ?: throw IOException("Could not create download")
         try {
             stage(uri.toString())
-            resolver.openOutputStream(uri)?.use { output ->
-                file.inputStream().use { it.copyTo(output) }
+            val written = resolver.openOutputStream(uri)?.use { output ->
+                file.inputStream().use { input -> input.copyTo(output) }
             } ?: throw IOException("Could not open download destination")
+            // A short write must never be published as a complete, visible download: throw so the
+            // catch block deletes the pending row and the job fails instead.
+            val expected = file.length()
+            if (written != expected) {
+                throw IOException("Incomplete download: wrote $written of $expected bytes")
+            }
             val visible = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
             if (resolver.update(uri, visible, null, null) != 1) throw IOException("Could not publish download")
         } catch (e: Exception) {
@@ -82,6 +106,38 @@ class MediaStorePublisher(private val context: Context) : OutputPublisher {
             throw e
         }
         return uri.toString()
+    }
+
+    /**
+     * Deletes pending rows for [name] left behind by an earlier process death.
+     *
+     * A pending row is invisible to the user and holds no useful bytes once its owner is gone,
+     * but its URI was never persisted, so it could never be reconciled by the job that created
+     * it. Only rows older than [STALE_PENDING_SECONDS] (a week) go, and rows with no usable
+     * timestamp are left alone, so a live publication of the same name is not mistaken for one.
+     */
+    private fun reconcileStalePending(resolver: android.content.ContentResolver, name: String) {
+        val cutoff = System.currentTimeMillis() / 1000 - STALE_PENDING_SECONDS
+        runCatching {
+            resolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DATE_ADDED),
+                "${MediaStore.Downloads.IS_PENDING}=1 AND ${MediaStore.Downloads.DISPLAY_NAME}=?",
+                arrayOf(name),
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(0)
+                    val addedAt = cursor.getLong(1)
+                    if (addedAt <= 0 || addedAt >= cutoff) continue
+                    val stale = android.content.ContentUris.withAppendedId(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        id,
+                    )
+                    resolver.delete(stale, null, null)
+                }
+            }
+        }
     }
 
     private suspend fun publishPrivate(
@@ -101,8 +157,31 @@ class MediaStorePublisher(private val context: Context) : OutputPublisher {
 
     private val providerAuthority: String get() = "${context.packageName}.fileprovider"
 
+    /**
+     * The display name for [raw], normalized by [FilenameSanitizer]: forbidden and control
+     * characters, collapsed whitespace, dot edges and the 255-byte UTF-8 limit are all handled
+     * there. Only the final path segment is used, and the fallback keeps the raw extension when
+     * it is a plausible one so the published row still gets a useful MIME type.
+     */
+    private fun publishName(raw: String): String {
+        val segment = raw.substringAfterLast('/').substringAfterLast('\\')
+        val extension = segment.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            .takeIf { it.isNotEmpty() && it.length <= 16 && it.all(Char::isLetterOrDigit) }
+        val fallback = if (extension == null) "download" else "download.$extension"
+        return FilenameSanitizer.sanitize(segment, fallback)
+    }
+
     private fun mimeType(name: String): String =
         android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(
             name.substringAfterLast('.', "").lowercase(Locale.ROOT),
         ) ?: "application/octet-stream"
+
+    private companion object {
+        /**
+         * A pending MediaStore row older than this belongs to a process that is gone. Far above
+         * any live publication (the platform budgets dataSync to six hours per day), because
+         * DATE_ADDED never moves while a row is being written.
+         */
+        const val STALE_PENDING_SECONDS = 7L * 24L * 60L * 60L
+    }
 }

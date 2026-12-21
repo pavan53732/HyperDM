@@ -24,9 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -59,12 +57,14 @@ class DownloadQueue(
     private val segmentedExecutorFactory: (SegmentFetcher) -> TransferExecutor = { fetcher ->
         SegmentedExecutor(fetcher, retryPolicy)
     },
+    /** Network state for the Wi-Fi-only preference; the default always allows transfers. */
+    private val networkStatus: NetworkStatus = NetworkStatus { true },
 ) {
     private val _activeCount = MutableStateFlow(0)
     val activeCount: StateFlow<Int> = _activeCount.asStateFlow()
 
     private val controls = Mutex()
-    private val slots = Semaphore(prefs.current().maxConcurrent.coerceAtLeast(1))
+    private val slots = ConcurrencyGate { prefs.current().maxConcurrent }
     private val running = mutableMapOf<String, Job>()
     private val retryScheduler = RetryScheduler(retryPolicy)
 
@@ -73,6 +73,30 @@ class DownloadQueue(
     private var recovered = false
 
     suspend fun recover() = controls.withLock { recoverLocked() }
+
+    /**
+     * Re-reads scheduling preferences after the settings screen changed them: wakes jobs that
+     * were parked for Wi-Fi-only and lets the concurrency gate apply a new limit.
+     */
+    suspend fun reloadPreferences() = controls.withLock {
+        slots.signal()
+        startWaitingLocked()
+    }
+
+    /** Called when connectivity changes, so Wi-Fi-only jobs start once an unmetered network is up. */
+    suspend fun onNetworkChanged() = controls.withLock { startWaitingLocked() }
+
+    /**
+     * Starts jobs parked by the Wi-Fi-only preference. They are persisted as HELD with
+     * [WAITING_FOR_WIFI] as their reason, so they survive process death and never count as
+     * active transfers while they wait.
+     */
+    private suspend fun startWaitingLocked() {
+        if (prefs.current().wifiOnly && !networkStatus.isUnmetered()) return
+        repo.getAll()
+            .filter { it.state == DownloadState.HELD && it.errorReason == WAITING_FOR_WIFI }
+            .forEach { startLocked(it) }
+    }
 
     /**
      * Enqueues a job for the next eligible slot. HELD jobs are persisted but never started;
@@ -147,6 +171,18 @@ class DownloadQueue(
         }
     }
 
+    /**
+     * Pauses every running job without blocking the caller. Used when the foreground service
+     * must stop immediately (the API 35+ dataSync timeout) but the transfers should still
+     * checkpoint; the work runs on the queue's own scope.
+     */
+    fun pauseActiveAsync() {
+        scope.launch {
+            val ids = controls.withLock { running.keys.toList() }
+            ids.forEach { pause(it) }
+        }
+    }
+
     suspend fun cancel(id: String) = controls.withLock {
         stopLocked(id)
         val job = repo.get(id) ?: return@withLock
@@ -172,7 +208,7 @@ class DownloadQueue(
                 val uri = job.publishedUri
                 when {
                     uri != null -> {
-                        if (publisher.recover(uri)) {
+                        if (publisher.recover(uri, job.totalBytes)) {
                             repo.upsert(job.transition(DownloadState.COMPLETED))
                             removePartial(job.id)
                         } else {
@@ -217,6 +253,15 @@ class DownloadQueue(
             downloadedBytes = partial(job.id).length(),
             errorReason = null,
         )
+        if (prefs.current().wifiOnly && !networkStatus.isUnmetered()) {
+            // HELD, not QUEUED: it holds no slot, is not counted as active, and the reason lets
+            // a later network change find it again after a restart.
+            repo.upsert(
+                queued.transition(DownloadState.HELD)
+                    .copy(downloadedBytes = partial(job.id).length(), errorReason = WAITING_FOR_WIFI),
+            )
+            return
+        }
         repo.upsert(queued)
         val runner = scope.launch(start = CoroutineStart.LAZY) {
             try {
@@ -280,7 +325,10 @@ class DownloadQueue(
                 }
                 is TransferResult.Failed -> {
                     val done = attempts[job.id] ?: 0
-                    if (result.retryable && retryScheduler.shouldRetry(done, FailureClass.TRANSIENT)) {
+                    if (result.retryable &&
+                        prefs.current().retryOnFailure &&
+                        retryScheduler.shouldRetry(done, FailureClass.TRANSIENT)
+                    ) {
                         attempts[job.id] = done + 1
                         repo.upsert(current.transition(DownloadState.RETRY_PENDING).copy(errorReason = result.reason))
                         val backoff = retryScheduler.delayMs(done + 1)
@@ -331,7 +379,9 @@ class DownloadQueue(
         // or reported size would make a resumed checkpoint append at the wrong offset.
         val signature = "${job.totalBytes}/${plan.requests.size}"
         val recorded = checkpoint.planSignature()
-        if (checkpoint.hasProgress() && recorded != null && recorded != signature) {
+        // A stale plan line must go even without progress: markPlan would otherwise keep it and
+        // the next resume would see progress under the wrong signature and discard good bytes.
+        if (recorded != null && recorded != signature) {
             removePartialFiles(file)
         }
         checkpoint.markPlan(signature)
@@ -379,6 +429,16 @@ class DownloadQueue(
                 fin = fin.copy(publishedUri = stagedUri)
                 repo.upsert(fin)
             }
+        } catch (_: DestinationUnavailableException) {
+            // The user must pick a new destination; the partial file is kept for a re-publish.
+            repo.upsert(
+                fin.transition(DownloadState.ACTION_REQUIRED).copy(
+                    errorReason = "The download folder is no longer accessible. " +
+                        "Choose a new destination and retry.",
+                    publishedUri = null,
+                ),
+            )
+            return@withContext
         } catch (_: Exception) {
             repo.upsert(
                 fin.transition(DownloadState.FAILED).copy(
@@ -413,6 +473,9 @@ class DownloadQueue(
     private companion object {
         const val MAX_RETRY_AFTER_MS = 5 * 60 * 1000L
 
+        /** Shown on a job parked by the Wi-Fi-only preference. */
+        const val WAITING_FOR_WIFI = "Waiting for Wi-Fi."
+
         val interruptedStates = setOf(
             DownloadState.QUEUED,
             DownloadState.RUNNING,
@@ -429,6 +492,9 @@ class DownloadQueue(
             DownloadState.HELD,
             DownloadState.FAILED,
             DownloadState.RETRY_PENDING,
+            // The UI offers Retry for ACTION_REQUIRED; after a new destination is chosen the
+            // kept partial is re-published from here.
+            DownloadState.ACTION_REQUIRED,
         )
     }
 }

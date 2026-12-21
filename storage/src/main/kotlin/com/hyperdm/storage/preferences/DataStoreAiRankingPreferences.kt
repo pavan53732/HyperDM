@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import com.hyperdm.core.preferences.AiRankingConfig
 import com.hyperdm.core.preferences.AiRankingPreferencesProvider
 import com.hyperdm.core.preferences.CredentialUpdate
@@ -17,8 +16,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.SecureRandom
 import java.util.Base64
-
-private val Context.dataStore by preferencesDataStore(name = "hyperdm_prefs")
 
 /**
  * DataStore-backed persistence for the AI ranking configuration. Non-secret fields live in

@@ -71,7 +71,7 @@ class SegmentedQueueWiringTest {
             return uri
         }
 
-        override suspend fun recover(uri: String): Boolean = true
+        override suspend fun recover(uri: String, expectedBytes: Long): Boolean = true
     }
 
     @Test
@@ -154,7 +154,7 @@ class SegmentedQueueWiringTest {
         val file = partial(ByteArray(10) { it.toByte() })
         SegmentCheckpoint(file).apply {
             markPlan("20/2")
-            markSegment(0)
+            markSegment(0, 10)
         }
 
         queue.enqueue(job(total = 20))
@@ -214,7 +214,7 @@ class SegmentedQueueWiringTest {
         val file = partial(ByteArray(10))
         SegmentCheckpoint(file).apply {
             markPlan("20/2")
-            markSegment(0)
+            markSegment(0, 10)
         }
 
         queue.enqueue(job(total = 20))

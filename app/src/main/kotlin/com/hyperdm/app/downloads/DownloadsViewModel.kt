@@ -7,17 +7,30 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.hyperdm.app.R
 import com.hyperdm.core.network.UrlRedaction
 import com.hyperdm.downloads.DownloadJob
 import com.hyperdm.downloads.DownloadJobRepository
 import com.hyperdm.downloads.DownloadQueue
 import com.hyperdm.downloads.DownloadState
+import com.hyperdm.downloads.TransferPreferencesEditor
+import com.hyperdm.downloads.TransferPreferencesModel
+import com.hyperdm.downloads.TransferPreferencesProvider
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URL
+import java.net.URLDecoder
 import java.util.UUID
 import javax.inject.Inject
 
@@ -27,14 +40,141 @@ class DownloadsViewModel @Inject constructor(
     repo: DownloadJobRepository,
     private val queue: DownloadQueue,
     private val destinationStore: DownloadDestinationStore,
+    private val preferences: TransferPreferencesProvider,
+    private val preferencesEditor: TransferPreferencesEditor,
 ) : AndroidViewModel(application) {
 
-    val jobs = repo.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    // Eagerly: the DB observation is cheap and the screen, the rates and the bulk actions all
+    // read this value; WhileSubscribed would freeze the last snapshot for 5 s after a stop and
+    // leave rows rendering a stale state until the flow restarted.
+    val jobs = repo.observeAll().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Persisted SAF tree URI, or null for the default MediaStore destination. */
     val destination = destinationStore.treeUri
 
-    fun setDestination(treeUri: String?) = destinationStore.setTreeUri(treeUri)
+    /** Live transfer preferences shared with the add-link sheet and transfer settings. */
+    val transferPreferences: StateFlow<TransferPreferencesModel> = preferences.changes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), preferences.current())
+
+    // User-defined row order, persisted across restarts so "move up/down" survives.
+    private val orderStore = application.getSharedPreferences(ORDER_PREFS, Application.MODE_PRIVATE)
+    private val _order = MutableStateFlow(readOrder())
+    val order: StateFlow<List<String>> = _order.asStateFlow()
+
+    private fun readOrder(): List<String> =
+        orderStore.getString(ORDER_KEY, "")?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
+
+    private fun writeOrder(ids: List<String>) {
+        orderStore.edit().putString(ORDER_KEY, ids.joinToString("\n")).apply()
+        _order.value = ids
+    }
+
+    /** Moves [job] one step up (-1) or down (+1) in the persisted order. */
+    fun moveJob(job: DownloadJob, direction: Int) {
+        val current = _order.value.toMutableList()
+        val all = jobs.value
+        if (current.isEmpty()) {
+            current.addAll(all.sortedByDescending { it.createdAt }.map { it.id })
+        }
+        // Append jobs missing from the stored order so every visible row has an index.
+        all.forEach { existing -> if (existing.id !in current) current.add(existing.id) }
+        val from = current.indexOf(job.id)
+        if (from < 0) return
+        val to = (from + direction).coerceIn(0, current.lastIndex)
+        if (to == from) return
+        current.removeAt(from)
+        current.add(to, job.id)
+        writeOrder(current)
+    }
+
+    private val _destinationIssue = MutableStateFlow<DestinationIssue?>(null)
+
+    /**
+     * A fixable problem with the saved destination, shown persistently as a warning bar
+     * until it is fixed or dismissed. Null when the destination is usable.
+     */
+    val destinationIssue: StateFlow<DestinationIssue?> = _destinationIssue.asStateFlow()
+
+    /** Re-checks the saved destination: grant present, and the folder still resolves. */
+    fun refreshDestinationIssue() {
+        val saved = destinationStore.current()
+        val grantHeld = saved != null && destinationStore.hasPersistedPermission(saved)
+        _destinationIssue.value = when {
+            saved == null -> null
+            !grantHeld -> DestinationIssue.ACCESS_REVOKED
+            else -> null
+        }
+        if (saved != null && grantHeld) {
+            // Resolving a provider document can hit disk, so the reachability check runs
+            // off the main thread and only reports for the destination it checked.
+            viewModelScope.launch(Dispatchers.IO) {
+                if (!destinationStore.isWritable(saved) && destinationStore.current() == saved) {
+                    _destinationIssue.value = DestinationIssue.NOT_WRITABLE
+                }
+            }
+        }
+    }
+
+    /** Hides the warning bar without changing the destination. */
+    fun dismissDestinationIssue() {
+        _destinationIssue.value = null
+    }
+
+    fun setDestination(treeUri: String?) {
+        destinationStore.setTreeUri(treeUri)
+        refreshDestinationIssue()
+    }
+
+    /** Persists add-link and transfer options, then wakes the queue so they apply at once. */
+    fun saveTransferOptions(options: TransferPreferencesModel) {
+        viewModelScope.launch {
+            try {
+                preferencesEditor.save(options)
+                queue.reloadPreferences()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep the previous persisted values if the write fails.
+            }
+        }
+    }
+
+    // Last progress sample per job, used to derive a display-only speed and ETA.
+    private val rateSamples = HashMap<String, Pair<Long, Long>>() // id -> (bytes, at)
+
+    /**
+     * Bytes per second and remaining seconds per running job, from consecutive queue
+     * emissions (the queue reports progress about four times a second). Display only: it
+     * reads the job snapshots and never touches the transfer itself.
+     */
+    val transferRates: StateFlow<Map<String, TransferRate>> = jobs
+        .map { current -> sampleRates(current) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    private fun sampleRates(current: List<DownloadJob>): Map<String, TransferRate> {
+        val rates = HashMap<String, TransferRate>()
+        for (job in current) {
+            val active = job.state == DownloadState.RUNNING || job.state == DownloadState.FINALIZING
+            val previous = rateSamples[job.id]
+            rateSamples[job.id] = job.downloadedBytes to job.updatedAt
+            if (!active || previous == null) continue
+            val elapsed = job.updatedAt - previous.second
+            val delta = job.downloadedBytes - previous.first
+            // A gap (paused, app in background) makes the average meaningless; wait a sample.
+            if (elapsed <= 0 || elapsed > 10_000 || delta <= 0) continue
+            val bytesPerSecond = delta * 1_000 / elapsed
+            val remaining = job.totalBytes - job.downloadedBytes
+            val eta = if (job.totalBytes > 0 && remaining > 0 && bytesPerSecond > 0) {
+                remaining / bytesPerSecond
+            } else {
+                null
+            }
+            rates[job.id] = TransferRate(bytesPerSecond, eta)
+        }
+        val live = current.mapTo(HashSet()) { it.id }
+        rateSamples.keys.retainAll(live)
+        return rates
+    }
 
     /** True when [url] is an http(s) link with a host, i.e. something the queue can fetch. */
     fun isSupportedLink(url: String): Boolean {
@@ -44,21 +184,65 @@ class DownloadsViewModel @Inject constructor(
     }
 
     /**
+     * Probes a link with a lightweight HEAD request: returns the advertised size and a file
+     * name suggested by Content-Disposition, or null when the server does not answer.
+     * Only the host label is ever shown in errors; the raw URL is not logged.
+     */
+    suspend fun probeLink(url: String): LinkProbe? = withContext(Dispatchers.IO) {
+        val link = url.trim()
+        if (!isSupportedLink(link)) return@withContext null
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(link).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                instanceFollowRedirects = true
+                setRequestProperty("Accept", "*/*")
+            }
+            val code = connection.responseCode
+            if (code !in 200..399) return@withContext null
+            val length = connection.contentLengthLong.takeIf { it > 0 }
+            val disposition = connection.getHeaderField("Content-Disposition")
+            val suggested = disposition?.let(::fileNameFromDisposition)
+            LinkProbe(contentLength = length, suggestedFileName = suggested)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    /**
      * Queues a manually entered link and starts the foreground service that keeps it running.
      *
      * Returns false when [url] is not an http(s) link or the queue rejects the job; the caller
      * keeps its dialog open in that case. The job snapshots the current destination so a later
      * destination change never moves it.
      */
-    suspend fun addLink(url: String, fileName: String?): Boolean {
+    suspend fun addLink(
+        url: String,
+        fileName: String?,
+        referrer: String? = null,
+    ): Boolean {
         val link = url.trim()
         if (!isSupportedLink(link)) return false
         val now = System.currentTimeMillis()
+        val hidden = preferences.current().hiddenFile
+        val requestedName = fileName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fileNameFromUrl(link, now)
+        val finalName = when {
+            !hidden || requestedName.startsWith(".") -> requestedName
+            else -> ".$requestedName"
+        }
+        val cleanReferrer = referrer?.trim()?.takeIf { isSupportedLink(it) }
         val job = DownloadJob(
             id = UUID.randomUUID().toString(),
             url = link,
             hostLabel = UrlRedaction.hostLabel(link),
-            fileName = fileName?.trim()?.takeIf { it.isNotEmpty() } ?: fileNameFromUrl(link, now),
+            fileName = finalName,
             state = DownloadState.QUEUED,
             totalBytes = 0L,
             downloadedBytes = 0L,
@@ -70,6 +254,7 @@ class DownloadsViewModel @Inject constructor(
             updatedAt = now,
             tabId = null,
             documentId = null,
+            referrer = cleanReferrer,
         )
         val enqueued = try {
             queue.enqueue(job)
@@ -90,7 +275,23 @@ class DownloadsViewModel @Inject constructor(
         return true
     }
 
-    /** Last path segment of [url], or a timestamped placeholder when it has none. */
+    /** Re-downloads [job] from scratch with an optional new file name. */
+    fun redownload(job: DownloadJob, fileName: String? = null) {
+        viewModelScope.launch {
+            val newName = fileName?.trim()?.takeIf { it.isNotEmpty() } ?: job.fileName
+            queue.cancel(job.id)
+            addLink(job.url, newName, job.referrer)
+        }
+    }
+
+    /** Copies the job's raw link to the clipboard on explicit user action only. */
+    fun copyLink(job: DownloadJob) {
+        val clipboard = application.getSystemService(android.content.ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("download link", job.url))
+        Toast.makeText(application, R.string.downloads_selection_copied, Toast.LENGTH_SHORT).show()
+    }
+
+    /** Last path segment of [url], or a timestamped default when it has none. */
     private fun fileNameFromUrl(url: String, now: Long): String =
         runCatching { URI(url).path }
             .getOrNull()
@@ -98,7 +299,27 @@ class DownloadsViewModel @Inject constructor(
             ?.takeIf { it.isNotBlank() }
             ?: "download-$now"
 
+    private fun fileNameFromDisposition(header: String): String? {
+        val star = Regex("filename\\*\\s*=\\s*[^']*'[^']*'([^;]+)", RegexOption.IGNORE_CASE)
+            .find(header)?.groupValues?.getOrNull(1)
+        val plain = Regex("filename\\s*=\\s*\"?([^\";]+)\"?", RegexOption.IGNORE_CASE)
+            .find(header)?.groupValues?.getOrNull(1)
+        val raw = star ?: plain ?: return null
+        return runCatching { URLDecoder.decode(raw.trim(), "UTF-8") }
+            .getOrNull()
+            ?.substringAfterLast('/')
+            ?.takeIf { it.isNotBlank() }
+    }
+
     init {
+        // A saved SAF folder whose grant was revoked would make every download and retry
+        // fail into a dead folder; fall back to the default destination and keep the reason
+        // visible in the warning bar until the user fixes it.
+        if (destinationStore.clearIfPermissionRevoked()) {
+            _destinationIssue.value = DestinationIssue.ACCESS_REVOKED
+        } else {
+            refreshDestinationIssue()
+        }
         viewModelScope.launch { queue.recover() }
     }
 
@@ -125,14 +346,49 @@ class DownloadsViewModel @Inject constructor(
 
     fun open(job: DownloadJob) {
         val uri = job.publishedUri ?: return
+        val parsed = Uri.parse(uri)
+        // The saved file is not necessarily a video (audio, subtitles, documents); ask the
+        // resolver, and fall back to a wildcard so an installed viewer can still handle it.
+        val mime = application.contentResolver.getType(parsed) ?: "*/*"
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(Uri.parse(uri), "video/*")
+            setDataAndType(parsed, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         try {
             application.startActivity(intent)
         } catch (e: ActivityNotFoundException) {
-            Toast.makeText(application, "No player found for this file", Toast.LENGTH_SHORT).show()
+            Toast.makeText(application, R.string.downloads_no_player, Toast.LENGTH_SHORT).show()
         }
     }
+
+    /** Shares a completed file through the system chooser, granting read access to its URI. */
+    fun share(job: DownloadJob) {
+        val uri = job.publishedUri ?: return
+        val parsed = Uri.parse(uri)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = application.contentResolver.getType(parsed) ?: "application/octet-stream"
+            putExtra(Intent.EXTRA_STREAM, parsed)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(
+            send,
+            application.getString(R.string.downloads_share_file_chooser),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            application.startActivity(chooser)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(application, R.string.downloads_no_share_app, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private companion object {
+        const val ORDER_PREFS = "download_order"
+        const val ORDER_KEY = "ids"
+    }
 }
+
+/** Display-only transfer speed for one job; [etaSeconds] is null when the size is unknown. */
+data class TransferRate(val bytesPerSecond: Long, val etaSeconds: Long?)
+
+/** Result of a HEAD probe for the add-link editor; never contains the raw URL. */
+data class LinkProbe(val contentLength: Long?, val suggestedFileName: String?)

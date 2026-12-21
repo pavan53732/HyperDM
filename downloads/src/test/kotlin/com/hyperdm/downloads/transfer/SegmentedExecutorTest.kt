@@ -89,8 +89,8 @@ class SegmentedExecutorTest {
         val file = File(tmp.root, "out.part")
         file.writeBytes("seg0".toByteArray())
         val checkpoint = SegmentCheckpoint(file)
-        checkpoint.markInit()
-        checkpoint.markSegment(0)
+        checkpoint.markInit(0)
+        checkpoint.markSegment(0, 4)
         val fetcher = FakeFetcher { request, target ->
             val bytes = request.uri.substringAfterLast('/').substringBefore('.').toByteArray()
             target.writeBytes(bytes)
@@ -105,6 +105,90 @@ class SegmentedExecutorTest {
             "https://cdn.example/seg2.ts",
         ).inOrder()
         assertThat(file.readText()).isEqualTo("seg0seg1seg2")
+    }
+
+    @Test
+    fun `an unrecorded tail is truncated before resuming`() = runTest {
+        val file = File(tmp.root, "out.part")
+        // A kill between appending segment 0 and recording it leaves "XX" beyond the checkpoint.
+        file.writeBytes("seg0XX".toByteArray())
+        SegmentCheckpoint(file).markSegment(0, 4)
+        val fetcher = FakeFetcher { request, target ->
+            val bytes = request.uri.substringAfterLast('/').substringBefore('.').toByteArray()
+            target.writeBytes(bytes)
+            SegmentFetchOutcome(true, bytesTransferred = bytes.size.toLong())
+        }
+
+        val result = SegmentedExecutor(fetcher, RetryPolicy(jitterFraction = 0.0))
+            .execute(plan(init = false), segJob(), file) { _, _ -> }
+
+        assertThat(result).isInstanceOf(TransferResult.Completed::class.java)
+        assertThat(fetcher.calls.map { it.uri }).containsExactly(
+            "https://cdn.example/seg1.ts",
+            "https://cdn.example/seg2.ts",
+        ).inOrder()
+        assertThat(file.readText()).isEqualTo("seg0seg1seg2")
+    }
+
+    @Test
+    fun `a checkpoint longer than the partial file restarts the transfer`() = runTest {
+        val file = File(tmp.root, "out.part")
+        file.writeBytes("se".toByteArray())
+        SegmentCheckpoint(file).markSegment(0, 4)
+        val fetcher = FakeFetcher { request, target ->
+            val bytes = request.uri.substringAfterLast('/').substringBefore('.').toByteArray()
+            target.writeBytes(bytes)
+            SegmentFetchOutcome(true, bytesTransferred = bytes.size.toLong())
+        }
+
+        val result = SegmentedExecutor(fetcher, RetryPolicy(jitterFraction = 0.0))
+            .execute(plan(init = false), segJob(), file) { _, _ -> }
+
+        assertThat(result).isInstanceOf(TransferResult.Completed::class.java)
+        assertThat(fetcher.calls).hasSize(3)
+        assertThat(file.readText()).isEqualTo("seg0seg1seg2")
+    }
+
+    @Test
+    fun `legacy checkpoint entries without offsets are still honored`() = runTest {
+        val file = File(tmp.root, "out.part")
+        file.writeBytes("INITseg0".toByteArray())
+        File(file.path + ".segments").writeText("plan:100/3\ninit\n0\n")
+        val fetcher = FakeFetcher { request, target ->
+            val bytes = request.uri.substringAfterLast('/').substringBefore('.').toByteArray()
+            target.writeBytes(bytes)
+            SegmentFetchOutcome(true, bytesTransferred = bytes.size.toLong())
+        }
+
+        val result = SegmentedExecutor(fetcher, RetryPolicy(jitterFraction = 0.0))
+            .execute(plan(), segJob(), file) { _, _ -> }
+
+        assertThat(result).isInstanceOf(TransferResult.Completed::class.java)
+        assertThat(fetcher.calls.map { it.uri }).containsExactly(
+            "https://cdn.example/seg1.ts",
+            "https://cdn.example/seg2.ts",
+        ).inOrder()
+        assertThat(file.readText()).isEqualTo("INITseg0seg1seg2")
+    }
+
+    @Test
+    fun `a failed append leaves the partial unchanged`() = runTest {
+        val file = File(tmp.root, "out.part")
+        file.writeBytes("INIT".toByteArray())
+        SegmentCheckpoint(file).markInit(4)
+        // A directory where the staging file should be makes the append itself fail.
+        val fetcher = FakeFetcher { _, target ->
+            target.mkdirs()
+            SegmentFetchOutcome(true, bytesTransferred = 1)
+        }
+
+        val outcome = runCatching {
+            SegmentedExecutor(fetcher, RetryPolicy(jitterFraction = 0.0))
+                .execute(plan(init = false, segments = 1), segJob(), file) { _, _ -> }
+        }
+
+        assertThat(outcome.isFailure).isTrue()
+        assertThat(file.readText()).isEqualTo("INIT")
     }
 
     @Test

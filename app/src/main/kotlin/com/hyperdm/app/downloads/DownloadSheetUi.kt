@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -58,6 +62,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -65,7 +72,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.media3.datasource.DataSource
+import com.hyperdm.app.R
+import com.hyperdm.app.ui.UiText
+import com.hyperdm.app.ui.theme.data
+import com.hyperdm.app.ui.theme.dataLabel
+import com.hyperdm.app.ui.resolve
 import com.hyperdm.core.network.UrlRedaction
 import com.hyperdm.downloads.sheet.DownloadSheetModel
 import com.hyperdm.downloads.sheet.DownloadSheetState
@@ -102,6 +115,11 @@ fun DownloadSheetContent(
     previewDataSourceFactory: DataSource.Factory? = null,
     onPreviewShown: () -> Unit = {},
     onPreviewClosed: () -> Unit = {},
+    batchSelectedIds: Set<String> = emptySet(),
+    batchCap: Int = 20,
+    onToggleBatch: (String) -> Unit = {},
+    onConfirmBatch: () -> Unit = {},
+    onClearBatch: () -> Unit = {},
 ) {
     val model = remember { DownloadSheetModel() }
     var previewKey by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -161,7 +179,7 @@ fun DownloadSheetContent(
                 ) {
                     if (state.videos.isNotEmpty()) {
                         item(key = "ready-header") {
-                            SectionHeader("Ready", state.videos.size)
+                            SectionHeader(stringResource(R.string.sheet_ready_header), state.videos.size)
                         }
                         items(state.videos, key = { it.id }) { group ->
                             VideoGroupCard(
@@ -187,13 +205,29 @@ fun DownloadSheetContent(
                     if (state.possibleLinks.isNotEmpty()) {
                         item(key = "possible-header") {
                             SectionHeader(
-                                title = "Possible links",
+                                title = stringResource(R.string.sheet_possible_links),
                                 count = state.possibleLinks.size,
                                 modifier = Modifier.padding(top = 8.dp),
                             )
                         }
+                        item(key = "batch-bar") {
+                            BatchBar(
+                                selectedCount = batchSelectedIds.size,
+                                cap = batchCap,
+                                onConfirm = onConfirmBatch,
+                                onClear = onClearBatch,
+                            )
+                        }
                         items(state.possibleLinks, key = { "possible:" + it.id }) { group ->
-                            PossibleLinkCard(group)
+                            val selected = group.id in batchSelectedIds
+                            PossibleLinkCard(
+                                group = group,
+                                selected = selected,
+                                // At the cap an unchecked row is not tappable, so the limit is
+                                // visible instead of a silent no-op.
+                                selectable = selected || batchSelectedIds.size < batchCap,
+                                onToggle = { onToggleBatch(group.id) },
+                            )
                         }
                     }
                     item(key = "bottom-spacer") { Spacer(Modifier.height(8.dp)) }
@@ -217,22 +251,26 @@ private fun SheetHeader(
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Download",
-                    style = MaterialTheme.typography.titleLarge,
+                    stringResource(R.string.sheet_title),
+                    // Sheet title is 18sp in the 1DM layout grammar.
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp),
                     modifier = Modifier.semantics { heading() },
                 )
                 Spacer(Modifier.width(8.dp))
-                CountPill(count = confirmedCount, label = "ready")
+                CountPill(count = confirmedCount, label = stringResource(R.string.sheet_ready))
             }
             Text(
-                text = headerSummary(confirmedCount, possibleCount, hasConfirmedGroups),
+                text = headerSummary(confirmedCount, possibleCount, hasConfirmedGroups).resolve(),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         // 48 dp target: the default IconButton size, made explicit here.
         IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Filled.Close, contentDescription = "Close download sheet")
+            Icon(
+                Icons.Filled.Close,
+                contentDescription = stringResource(R.string.sheet_close),
+            )
         }
     }
 }
@@ -246,7 +284,7 @@ private fun CountPill(count: Int, label: String) {
         shape = MaterialTheme.shapes.extraSmall,
     ) {
         Text(
-            text = "$count $label",
+            text = stringResource(R.string.sheet_count, count, label),
             style = MaterialTheme.typography.labelMedium,
             color = if (hasCount) MaterialTheme.colorScheme.onPrimaryContainer
             else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -289,7 +327,7 @@ private fun EmptySheetState() {
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            "No video detected yet. Press Play on the page.",
+            stringResource(R.string.sheet_empty),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -324,20 +362,20 @@ private fun VideoGroupCard(
             GroupHeader(group)
 
             unavailableStatus(group)?.let { status ->
-                StatusNote(status, isError = true)
+                StatusNote(status.resolve(), isError = true)
             }
             if (group.sessionRequirement == SheetSessionRequirement.REQUIRED &&
                 availability == SheetAvailability.AVAILABLE
             ) {
                 StatusNote(
-                    "Session required — the source may need the page open.",
+                    stringResource(R.string.sheet_session_required),
                     isError = false,
                 )
             }
 
             if (group.tracks.isNotEmpty()) {
                 Text(
-                    "Tracks",
+                    stringResource(R.string.sheet_tracks),
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
                 )
@@ -346,7 +384,7 @@ private fun VideoGroupCard(
 
             if (group.qualities.isNotEmpty()) {
                 Text(
-                    "Quality",
+                    stringResource(R.string.sheet_quality),
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
                 )
@@ -357,7 +395,10 @@ private fun VideoGroupCard(
                 )
                 selected?.let { quality ->
                     Text(
-                        "Selected: ${quality.resolution ?: quality.label}",
+                        stringResource(
+                            R.string.sheet_selected,
+                            quality.resolution ?: quality.label,
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp),
@@ -426,7 +467,7 @@ private fun GroupHeader(group: VideoGroup) {
             )
             Text(
                 text = groupSubtitle(group),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.data,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -446,8 +487,8 @@ private fun MainBadge() {
         shape = MaterialTheme.shapes.extraSmall,
     ) {
         Text(
-            "Main",
-            style = MaterialTheme.typography.labelSmall,
+            stringResource(R.string.sheet_main),
+            style = MaterialTheme.typography.dataLabel,
             color = MaterialTheme.colorScheme.onPrimaryContainer,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
@@ -498,7 +539,13 @@ private fun TrackChips(tracks: List<SheetTrack>) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        Icons.Filled.Subtitles,
+                        // The icon follows the track kind, so audio never looks like a subtitle.
+                        when (track.kind.lowercase()) {
+                            "audio" -> Icons.Filled.MusicNote
+                            "subtitles", "subtitle", "captions", "caption" ->
+                                Icons.Filled.Subtitles
+                            else -> Icons.Filled.ClosedCaption
+                        },
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.size(14.dp),
@@ -509,7 +556,7 @@ private fun TrackChips(tracks: List<SheetTrack>) {
                             append(track.label ?: track.kind)
                             track.language?.let { append(" · ").append(it) }
                         },
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.dataLabel,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                 }
@@ -531,6 +578,10 @@ private fun QualityChips(
     ) {
         qualities.forEach { quality ->
             val isSelected = quality.id == selectedId
+            val selectionState = stringResource(
+                if (isSelected) R.string.sheet_selected_state
+                else R.string.sheet_not_selected_state,
+            )
             FilterChip(
                 selected = isSelected,
                 onClick = { onSelect(quality.id) },
@@ -553,9 +604,7 @@ private fun QualityChips(
                     null
                 },
                 // Selection is announced as text and shown with a check icon, never colour only.
-                modifier = Modifier.semantics {
-                    stateDescription = if (isSelected) "Selected" else "Not selected"
-                },
+                modifier = Modifier.semantics { stateDescription = selectionState },
             )
         }
     }
@@ -602,7 +651,7 @@ private fun ActionRow(
             ) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Preview")
+                Text(stringResource(R.string.sheet_preview))
             }
         }
         actions.forEach { action ->
@@ -613,7 +662,7 @@ private fun ActionRow(
                 ) {
                     Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Download now")
+                    Text(stringResource(R.string.sheet_download_now))
                 }
 
                 is LinkAction.SaveForLater -> OutlinedButton(
@@ -622,7 +671,7 @@ private fun ActionRow(
                 ) {
                     Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Save for later")
+                    Text(stringResource(R.string.sheet_save_for_later))
                 }
 
                 is LinkAction.RevealUrl -> TextButton(
@@ -631,7 +680,7 @@ private fun ActionRow(
                 ) {
                     Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Reveal")
+                    Text(stringResource(R.string.sheet_reveal))
                 }
 
                 is LinkAction.CopyUrl -> {
@@ -641,7 +690,7 @@ private fun ActionRow(
                     ) {
                         Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Copy")
+                        Text(stringResource(R.string.sheet_copy))
                     }
                     ShareMediaLinkButton(url = mediaUrl)
                     OpenMediaLinkButton(url = mediaUrl)
@@ -650,7 +699,7 @@ private fun ActionRow(
         }
         if (previewUnavailable) {
             Text(
-                "Preview unavailable for this link",
+                stringResource(R.string.sheet_preview_unavailable_link),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 14.dp),
@@ -673,14 +722,23 @@ private fun ShareMediaLinkButton(url: String) {
                 putExtra(Intent.EXTRA_TEXT, url)
             }
             try {
-                context.startActivity(Intent.createChooser(send, "Share media link"))
+                context.startActivity(
+                    Intent.createChooser(send, context.getString(R.string.sheet_share_chooser)),
+                )
             } catch (e: ActivityNotFoundException) {
-                Toast.makeText(context, "No app found to share this link", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.sheet_no_share_app),
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
         },
         modifier = Modifier.size(48.dp),
     ) {
-        Icon(Icons.Filled.Share, contentDescription = "Share media link")
+        Icon(
+            Icons.Filled.Share,
+            contentDescription = stringResource(R.string.sheet_share_content_description),
+        )
     }
 }
 
@@ -707,12 +765,19 @@ private fun OpenMediaLinkButton(url: String) {
                 context.startActivity(viewIntent)
             } catch (e: ActivityNotFoundException) {
                 // The handler can disappear between resolution and the tap.
-                Toast.makeText(context, "No app found to open this link", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    context.getString(R.string.sheet_no_open_app),
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
         },
         modifier = Modifier.size(48.dp),
     ) {
-        Icon(Icons.Filled.OpenInBrowser, contentDescription = "Open media link in browser")
+        Icon(
+            Icons.Filled.OpenInBrowser,
+            contentDescription = stringResource(R.string.sheet_open_content_description),
+        )
     }
 }
 
@@ -726,14 +791,14 @@ private fun RevealedUrlBlock(url: String, onHide: () -> Unit) {
         Column(Modifier.padding(start = 12.dp, top = 6.dp, end = 6.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Full media URL",
+                    stringResource(R.string.sheet_full_media_url),
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onHide, modifier = Modifier.size(48.dp)) {
                     Icon(
                         Icons.Filled.VisibilityOff,
-                        contentDescription = "Hide full media URL",
+                        contentDescription = stringResource(R.string.sheet_hide_full_url),
                     )
                 }
             }
@@ -748,23 +813,46 @@ private fun RevealedUrlBlock(url: String, onHide: () -> Unit) {
 }
 
 @Composable
-private fun PossibleLinkCard(group: VideoGroup) {
+private fun PossibleLinkCard(
+    group: VideoGroup,
+    selected: Boolean,
+    selectable: Boolean,
+    onToggle: () -> Unit,
+) {
+    val label = group.displayName ?: group.hostLabel
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = if (selected) {
+            MaterialTheme.colorScheme.secondaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
         shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Row(Modifier.fillMaxWidth().padding(12.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = selected,
+                    enabled = selectable,
+                    role = Role.Checkbox,
+                    onValueChange = { onToggle() },
+                )
+                .padding(12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Checkbox(checked = selected, enabled = selectable, onCheckedChange = null)
+            Spacer(Modifier.width(6.dp))
             Icon(
                 Icons.Filled.Search,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(20.dp).padding(top = 2.dp),
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    group.displayName ?: group.hostLabel,
+                    label,
                     style = MaterialTheme.typography.bodyLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -775,12 +863,42 @@ private fun PossibleLinkCard(group: VideoGroup) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "Possible link · not confirmed yet. Play the video or confirm it to download.",
+                    stringResource(R.string.sheet_possible_link_note),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
+        }
+    }
+}
+
+/** Bounded batch controls above the Possible links: counter, clear and explicit confirm. */
+@Composable
+private fun BatchBar(
+    selectedCount: Int,
+    cap: Int,
+    onConfirm: () -> Unit,
+    onClear: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            stringResource(R.string.sheet_batch_counter, selectedCount, cap),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        TextButton(onClick = onClear, enabled = selectedCount > 0) {
+            Text(stringResource(R.string.sheet_batch_clear))
+        }
+        Button(onClick = onConfirm, enabled = selectedCount > 0) {
+            Text(stringResource(R.string.sheet_batch_confirm))
         }
     }
 }
@@ -806,12 +924,12 @@ fun VideoReadyBanner(onOpenSheet: () -> Unit, onDismiss: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    "Video ready",
+                    stringResource(R.string.sheet_video_ready),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
                 Text(
-                    "Open downloads to choose a quality",
+                    stringResource(R.string.sheet_video_ready_subtitle),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
@@ -819,7 +937,7 @@ fun VideoReadyBanner(onOpenSheet: () -> Unit, onDismiss: () -> Unit) {
             IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                 Icon(
                     Icons.Filled.Close,
-                    contentDescription = "Dismiss video ready",
+                    contentDescription = stringResource(R.string.sheet_dismiss_video_ready),
                     tint = MaterialTheme.colorScheme.onTertiaryContainer,
                 )
             }
@@ -831,32 +949,42 @@ private fun headerSummary(
     confirmedCount: Int,
     possibleCount: Int,
     hasConfirmedGroups: Boolean,
-): String = when {
+): UiText = when {
     confirmedCount > 0 && possibleCount > 0 ->
-        "$possibleCount possible link${if (possibleCount == 1) "" else "s"} also detected."
+        UiText.plural(R.plurals.sheet_possible_also, possibleCount, possibleCount)
 
-    confirmedCount > 0 -> "Choose a quality, then download or save it for later."
-    hasConfirmedGroups -> "No downloadable video yet. Check the status on each item below."
-    possibleCount > 0 -> "No confirmed video yet. Possible links are listed below."
-    else -> "Nothing detected on this page yet."
+    confirmedCount > 0 -> UiText.of(R.string.sheet_choose_quality)
+    hasConfirmedGroups -> UiText.of(R.string.sheet_no_downloadable)
+    possibleCount > 0 -> UiText.of(R.string.sheet_no_confirmed)
+    else -> UiText.of(R.string.sheet_nothing_detected)
 }
 
+@Composable
 private fun groupSubtitle(group: VideoGroup): String {
     val parts = mutableListOf(group.hostLabel)
-    when (group.sourceType) {
-        SheetSourceType.HLS -> parts += "HLS"
-        SheetSourceType.DASH -> parts += "DASH"
-        else -> {}
+    val streamType = when (group.sourceType) {
+        SheetSourceType.HLS -> "HLS"
+        SheetSourceType.DASH -> "DASH"
+        else -> null
     }
+    streamType?.let { parts += it }
     group.durationMs?.let { parts += formatDuration(it) }
-    group.contentLength?.let { parts += formatSize(it) }
+    group.contentLength?.let { bytes ->
+        val size = formatSize(bytes)
+        // For streams the length is only the manifest's own Content-Length, so it is an estimate.
+        parts += if (streamType != null) {
+            stringResource(R.string.sheet_fix_approx_size, size)
+        } else {
+            size
+        }
+    }
     return parts.joinToString(" · ")
 }
 
-private fun unavailableStatus(group: VideoGroup): String? = when (group.availability) {
-    SheetAvailability.LIVE -> "Live or ongoing stream — download unavailable"
-    SheetAvailability.DRM -> "DRM protected — download unavailable"
-    SheetAvailability.UNSUPPORTED -> "Unsupported source — download unavailable"
+private fun unavailableStatus(group: VideoGroup): UiText? = when (group.availability) {
+    SheetAvailability.LIVE -> UiText.of(R.string.sheet_live)
+    SheetAvailability.DRM -> UiText.of(R.string.sheet_drm)
+    SheetAvailability.UNSUPPORTED -> UiText.of(R.string.sheet_unsupported)
     SheetAvailability.AVAILABLE -> null
 }
 

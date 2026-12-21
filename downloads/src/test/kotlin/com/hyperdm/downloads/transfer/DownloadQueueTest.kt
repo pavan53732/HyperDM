@@ -1,15 +1,18 @@
 package com.hyperdm.downloads.transfer
 
 import com.google.common.truth.Truth.assertThat
+import com.hyperdm.downloads.DestinationUnavailableException
 import com.hyperdm.downloads.DirectTransfer
 import com.hyperdm.downloads.DownloadJob
 import com.hyperdm.downloads.DownloadJobRepository
 import com.hyperdm.downloads.DownloadQueue
 import com.hyperdm.downloads.DownloadState
+import com.hyperdm.downloads.NetworkStatus
 import com.hyperdm.downloads.OutputPublisher
 import com.hyperdm.downloads.TransferPreferencesModel
 import com.hyperdm.downloads.TransferPreferencesProvider
 import com.hyperdm.downloads.TransferResult
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +49,7 @@ class FakeRepository : DownloadJobRepository {
 class FakePublisher(
     var recoverResult: (String) -> Boolean = { true },
     var failPublishTimes: Int = 0,
+    var failWith: Exception? = null,
 ) : OutputPublisher {
     var publishCount = 0
     var recoverCount = 0
@@ -53,6 +57,7 @@ class FakePublisher(
 
     override suspend fun publish(tempFile: File, job: DownloadJob, stage: suspend (String) -> Unit): String {
         publishCount++
+        failWith?.let { throw it }
         if (failPublishTimes > 0) {
             failPublishTimes--
             throw IOException("disk full")
@@ -63,14 +68,14 @@ class FakePublisher(
         return uri
     }
 
-    override suspend fun recover(uri: String): Boolean {
+    override suspend fun recover(uri: String, expectedBytes: Long): Boolean {
         recoverCount++
         return recoverResult(uri)
     }
 }
 
 class FakePrefs(
-    private val model: TransferPreferencesModel = TransferPreferencesModel(maxConcurrent = 2),
+    var model: TransferPreferencesModel = TransferPreferencesModel(maxConcurrent = 2),
 ) : TransferPreferencesProvider {
     override fun current(): TransferPreferencesModel = model
 }
@@ -118,7 +123,19 @@ class DownloadQueueTest {
         publisher: FakePublisher = FakePublisher(),
         transfer: ScriptedTransfer = ScriptedTransfer(),
         policy: RetryPolicy = RetryPolicy(maxAttempts = 4, baseDelayMs = 1_000, jitterFraction = 0.0),
-    ) = DownloadQueue(repo, publisher, transfer, FakePrefs(), tmp.newFolder("queue"), scope, policy)
+        prefs: FakePrefs = FakePrefs(),
+        networkStatus: NetworkStatus = NetworkStatus { true },
+        folder: String = "queue",
+    ) = DownloadQueue(
+        repo,
+        publisher,
+        transfer,
+        prefs,
+        tmp.newFolder(folder),
+        scope,
+        policy,
+        networkStatus = networkStatus,
+    )
 
     // ---------- basic lifecycle ----------
 
@@ -137,6 +154,142 @@ class DownloadQueueTest {
         assertThat(repo.get("job1")!!.publishedUri).isEqualTo("content://media/job1")
         assertThat(publisher.publishCount).isEqualTo(1)
         assertThat(repo.history).containsAtLeast(DownloadState.RUNNING, DownloadState.FINALIZING, DownloadState.COMPLETED)
+    }
+
+    @Test
+    fun `wifi-only parks a job until the network is unmetered`() = runTest {
+        val repo = FakeRepository()
+        val transfer = ScriptedTransfer(mutableListOf({ _, _ -> TransferResult.Completed(100) }))
+        var unmetered = false
+        val queue = queue(
+            this,
+            repo,
+            transfer = transfer,
+            prefs = FakePrefs(TransferPreferencesModel(maxConcurrent = 2, wifiOnly = true)),
+            networkStatus = NetworkStatus { unmetered },
+        )
+
+        queue.enqueue(job())
+        testScheduler.advanceUntilIdle()
+
+        assertThat(transfer.calls).isEqualTo(0)
+        // HELD, not QUEUED: a parked job is not an active transfer and holds no slot.
+        assertThat(repo.get("job1")!!.state).isEqualTo(DownloadState.HELD)
+        assertThat(repo.get("job1")!!.errorReason).contains("Wi-Fi")
+
+        unmetered = true
+        queue.onNetworkChanged()
+        testScheduler.advanceUntilIdle()
+
+        assertThat(transfer.calls).isEqualTo(1)
+        assertThat(repo.get("job1")!!.state).isEqualTo(DownloadState.COMPLETED)
+    }
+
+    @Test
+    fun `pauseActiveAsync pauses a running transfer without blocking the caller`() = runTest {
+        val repo = FakeRepository()
+        val hold = CompletableDeferred<Unit>()
+        val transfer = ScriptedTransfer(
+            mutableListOf({ _, _ -> hold.await(); TransferResult.Completed(100) }),
+        )
+        val queue = queue(this, repo, transfer = transfer)
+
+        queue.enqueue(job("a"))
+        runCurrent()
+        assertThat(repo.get("a")!!.state).isEqualTo(DownloadState.RUNNING)
+
+        queue.pauseActiveAsync()
+        runCurrent()
+
+        assertThat(repo.get("a")!!.state).isEqualTo(DownloadState.PAUSED)
+    }
+
+    @Test
+    fun `a revoked destination leaves the job action required with its partial kept`() = runTest {
+        val repo = FakeRepository()
+        val publisher = FakePublisher(failWith = DestinationUnavailableException("grant revoked"))
+        val transfer = ScriptedTransfer(
+            mutableListOf({ _, file -> file.writeBytes(ByteArray(100)); TransferResult.Completed(100) }),
+        )
+        val queue = queue(this, repo, publisher, transfer)
+
+        queue.enqueue(job())
+        testScheduler.advanceUntilIdle()
+
+        val saved = repo.get("job1")!!
+        assertThat(saved.state).isEqualTo(DownloadState.ACTION_REQUIRED)
+        assertThat(saved.errorReason).contains("destination")
+        assertThat(saved.publishedUri).isNull()
+        // The finished partial is what a re-publish after choosing a folder will use.
+        assertThat(File(tmp.root, "queue/job1.part").length()).isEqualTo(100L)
+    }
+
+    @Test
+    fun `a wifi-parked job resumes after a restart once unmetered`() = runTest {
+        val repo = FakeRepository()
+        val prefs = FakePrefs(TransferPreferencesModel(maxConcurrent = 2, wifiOnly = true))
+        val first = queue(
+            this,
+            repo,
+            transfer = ScriptedTransfer(),
+            prefs = prefs,
+            networkStatus = NetworkStatus { false },
+        )
+        first.enqueue(job())
+        testScheduler.advanceUntilIdle()
+        assertThat(repo.get("job1")!!.state).isEqualTo(DownloadState.HELD)
+
+        // New process: the in-memory waiting set is gone, but the HELD row and reason remain.
+        val transfer = ScriptedTransfer(mutableListOf({ _, _ -> TransferResult.Completed(100) }))
+        val second = queue(
+            this,
+            repo,
+            transfer = transfer,
+            prefs = prefs,
+            networkStatus = NetworkStatus { true },
+            folder = "queue-restarted",
+        )
+        second.recover()
+        second.onNetworkChanged()
+        testScheduler.advanceUntilIdle()
+
+        assertThat(transfer.calls).isEqualTo(1)
+        assertThat(repo.get("job1")!!.state).isEqualTo(DownloadState.COMPLETED)
+    }
+
+    @Test
+    fun `raising the concurrency limit starts waiting jobs`() = runTest {
+        val repo = FakeRepository()
+        val prefs = FakePrefs(TransferPreferencesModel(maxConcurrent = 1))
+        val hold = CompletableDeferred<Unit>()
+        val transfer = ScriptedTransfer(
+            mutableListOf(
+                { _, _ -> hold.await(); TransferResult.Completed(100) },
+                { _, _ -> TransferResult.Completed(100) },
+            ),
+        )
+        val queue = queue(this, repo, transfer = transfer, prefs = prefs)
+
+        queue.enqueue(job("a"))
+        queue.enqueue(job("b"))
+        runCurrent()
+
+        assertThat(repo.get("a")!!.state).isEqualTo(DownloadState.RUNNING)
+        assertThat(repo.get("b")!!.state).isEqualTo(DownloadState.QUEUED)
+
+        // The gate reads the limit on every acquisition, so the change applies immediately.
+        prefs.model = prefs.model.copy(maxConcurrent = 2)
+        queue.reloadPreferences()
+        runCurrent()
+
+        // "a" still holds its transfer open, yet "b" was admitted and finished.
+        assertThat(repo.get("a")!!.state).isEqualTo(DownloadState.RUNNING)
+        assertThat(repo.get("b")!!.state).isEqualTo(DownloadState.COMPLETED)
+
+        hold.complete(Unit)
+        advanceUntilIdle()
+        assertThat(repo.get("a")!!.state).isEqualTo(DownloadState.COMPLETED)
+        assertThat(repo.get("b")!!.state).isEqualTo(DownloadState.COMPLETED)
     }
 
     // ---------- held jobs (Save for later) ----------
