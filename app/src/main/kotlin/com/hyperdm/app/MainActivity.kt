@@ -19,6 +19,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
@@ -198,6 +199,10 @@ private fun AppNav(siteControlStore: SiteControlStore) {
     }
 
     Scaffold(
+        // Screens apply their own insets. Padding again here would stack a second
+        // system-bar inset on top of the screen's and leave an empty band above
+        // the browser toolbar instead of letting it paint edge to edge.
+        contentWindowInsets = WindowInsets(0),
         bottomBar = {
             if (currentRoute != ROUTE_TABS && !browserFullscreen) {
                 NavigationBar {
