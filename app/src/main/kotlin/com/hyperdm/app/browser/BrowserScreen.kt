@@ -76,6 +76,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -255,8 +256,23 @@ fun BrowserScreen(
         if (com.hyperdm.app.BuildConfig.DEBUG) {
             // Give restoration a moment so a restarted app does not gain an extra fixture tab.
             kotlinx.coroutines.delay(500)
-            if (tabs.isEmpty()) {
-                com.hyperdm.app.FixtureServer.start(context)?.let { viewModel.openUrl(it) }
+            val fixtureUrl = com.hyperdm.app.FixtureServer.start(context)
+            val fixturePort = fixtureUrl?.let { url ->
+                runCatching { android.net.Uri.parse(url).port }.getOrNull()
+            }
+            val restored = viewModel.tabs.value
+            // The fixture server binds a fresh random port each process start, so a persisted
+            // loopback tab always points at a dead port after a restart. Drop those tabs instead
+            // of opening the app on a failed page with a red warning triangle.
+            val stale = restored.filter { tab ->
+                val uri = runCatching { android.net.Uri.parse(tab.url) }.getOrNull()
+                val loopback = uri?.host == "127.0.0.1" || uri?.host == "localhost"
+                loopback && (fixturePort == null || uri.port != fixturePort)
+            }
+            stale.forEach { tab -> viewModel.closeTab(tab.tabId) }
+            val hasUsableTab = restored.any { tab -> tab !in stale && tab.url.isNotBlank() }
+            if (!hasUsableTab) {
+                fixtureUrl?.let { viewModel.openUrl(it) }
             }
         }
     }
@@ -586,6 +602,7 @@ private fun BrowserToolbar(
     onToggleFullscreen: () -> Unit,
 ) {
     Surface(
+        modifier = Modifier.semantics { testTag = "browser_toolbar" },
         color = HyperDMSemanticColors.toolbar,
         contentColor = HyperDMSemanticColors.onToolbar,
     ) {

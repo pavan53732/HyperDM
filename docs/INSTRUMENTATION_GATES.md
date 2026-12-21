@@ -270,9 +270,35 @@ of the environmental flakiness documented above.
 | `browser.LongPressContextMenuTest` video | PASS twice (5 s, 91 s); usually no menu from the video controls |
 | `downloads.DownloadsHomeTest` | PASS (14-24 s); flaky on the pause-row refresh |
 | `browser.BrowserOverflowMenuTest` | PASS (9-21 s) |
+| `EdgeToEdgeLayoutTest` | PASS (2026-12-22, physical phone, API 37) |
 
 Wall-clock times from the overnight run are not meaningful: the machine was idle for hours, so
 one run reported ~7 h and one test method ~25,000 s even though its Compose wait is capped at 60 s.
+
+## Gate 7 - Edge-to-edge chrome
+
+| Field | Value |
+|---|---|
+| Test class | `com.hyperdm.app.EdgeToEdgeLayoutTest` |
+| File | `app/src/androidTest/kotlin/com/hyperdm/app/EdgeToEdgeLayoutTest.kt` |
+| Test method | `browserChromePaintsUnderSystemBars` |
+
+**Purpose.** Assert the browser toolbar's `boundsInWindow.top` is exactly 0 and the bottom
+navigation's `boundsInWindow.bottom` equals the display height. The toolbar content is padded into
+`WindowInsets.safeDrawing`, so this proves the chrome paints under the transparent system bars
+without putting tappable content under them. It is the regression gate for the stacked-inset bug
+that left an empty band above the toolbar.
+
+**Command.**
+
+```powershell
+$env:ANDROID_SERIAL = "<serial>"
+.\gradlew.bat :app:connectedDebugAndroidTest --offline "-Pandroid.testInstrumentationRunnerArguments.class=com.hyperdm.app.EdgeToEdgeLayoutTest"
+```
+
+**Evidence.** PASS (2026-12-22, physical phone, API 37). Independently confirmed on the same device
+by screenshots before and after the fix: the purple toolbar moved from y=340 px to y=0, and the
+bottom bar now reaches the gesture pill.
 
 ## Test dependencies
 

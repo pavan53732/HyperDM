@@ -45,6 +45,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -205,7 +207,7 @@ private fun AppNav(siteControlStore: SiteControlStore) {
         contentWindowInsets = WindowInsets(0),
         bottomBar = {
             if (currentRoute != ROUTE_TABS && !browserFullscreen) {
-                NavigationBar {
+                NavigationBar(modifier = Modifier.semantics { testTag = "app_bottom_nav" }) {
                     NavigationBarItem(
                         selected = currentRoute == ROUTE_BROWSER,
                         onClick = { go(ROUTE_BROWSER) },
