@@ -2,6 +2,7 @@ package com.hyperdm.app
 
 import android.Manifest
 import android.os.Build
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -54,31 +55,48 @@ class MainActivitySmokeTest {
 
     @Test
     fun toolbar_tabSwitcher_andBottomNavigation_areReachable() {
-        awaitNode(hasContentDescription("Tabs (", substring = true))
+        // Browser toolbar: the address pill is always present.
+        awaitNode(hasContentDescription("Address"))
+        composeRule.onNodeWithContentDescription("Address").assertIsDisplayed()
 
-        // Browser toolbar: address field and the tab-count chip.
-        composeRule.onNodeWithText("Address").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Tabs (", substring = true).assertIsDisplayed()
-
-        // Tab chip opens the tab switcher; the screen title is "Tabs (N)".
-        composeRule.onNodeWithContentDescription("Tabs (", substring = true).performClick()
+        // The tab-count chip only appears at >= 420 dp. On a narrower device the same
+        // action moves into the overflow menu, so use whichever entry point exists.
+        val tabChip = hasContentDescription("Tabs (", substring = true)
+        val moreOptions = hasContentDescription("More options")
+        composeRule.waitUntil(timeoutMillis = NODE_TIMEOUT_MS) {
+            composeRule.onAllNodes(tabChip).fetchSemanticsNodes().isNotEmpty() ||
+                composeRule.onAllNodes(moreOptions).fetchSemanticsNodes().isNotEmpty()
+        }
+        if (composeRule.onAllNodes(tabChip).fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNode(tabChip).performClick()
+        } else {
+            composeRule.onNode(moreOptions).performClick()
+            awaitNode(hasText("Tabs (", substring = true) and hasClickAction())
+            composeRule.onNode(hasText("Tabs (", substring = true) and hasClickAction())
+                .performClick()
+        }
         awaitNode(hasText("Tabs (", substring = true))
         composeRule.onNodeWithText("Tabs (", substring = true).assertIsDisplayed()
 
         // The bottom bar is hidden on the tab switcher, so go back to the browser first.
         composeRule.onNodeWithContentDescription("Back").performClick()
-        awaitNode(hasText("Downloads") and hasClickAction())
+        awaitNode(bottomNavItem("Downloads"))
 
-        // Bottom navigation: Downloads.
-        composeRule.onNode(hasText("Downloads") and hasClickAction()).performClick()
+        // Bottom navigation: Downloads. Match Role.Tab: the Downloads screen also has a
+        // "Settings" button of its own, so plain text + click would be ambiguous.
+        composeRule.onNode(bottomNavItem("Downloads")).performClick()
         awaitNode(hasTextWithoutClickAction("Downloads"))
         composeRule.onNode(hasTextWithoutClickAction("Downloads")).assertIsDisplayed()
 
         // Bottom navigation: Settings.
-        composeRule.onNode(hasText("Settings") and hasClickAction()).performClick()
+        composeRule.onNode(bottomNavItem("Settings")).performClick()
         awaitNode(hasTextWithoutClickAction("Settings"))
         composeRule.onNode(hasTextWithoutClickAction("Settings")).assertIsDisplayed()
     }
+
+    /** A bottom-navigation destination: its label text plus the Tab role. */
+    private fun bottomNavItem(label: String): SemanticsMatcher =
+        hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)
 
     /** Waits (with a generous timeout) until at least one node matches [matcher]. */
     private fun awaitNode(matcher: SemanticsMatcher) {
