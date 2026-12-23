@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.datasource.DataSource
+import com.hyperdm.app.R
 import com.hyperdm.app.downloads.DownloadDestinationStore
 import com.hyperdm.app.downloads.DownloadForegroundService
 import com.hyperdm.app.downloads.PreviewSource
@@ -21,6 +22,7 @@ import com.hyperdm.browser.context.ContextMenuActionId
 import com.hyperdm.browser.context.ContextMenuTarget
 import com.hyperdm.browser.geckoview.HandoffApproval
 import com.hyperdm.browser.geckoview.PendingExternalLaunch
+import com.hyperdm.browser.manage.PrivateDownloadGate
 import com.hyperdm.browser.navigation.popup.AdNoticeState
 import com.hyperdm.browser.navigation.popup.ApprovalChipState
 import com.hyperdm.browser.navigation.popup.RequestDisposition
@@ -58,6 +60,7 @@ import com.hyperdm.media.ranking.RankingTarget
 import com.hyperdm.media.ranking.RankingTransportFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -87,6 +90,8 @@ class BrowserViewModel @Inject constructor(
     private val destinationStore: DownloadDestinationStore,
     private val tabManager: TabManager,
     private val http: com.hyperdm.core.network.HttpClient,
+    private val downloadGate: PrivateDownloadGate,
+    private val siteControls: com.hyperdm.browser.manage.SiteControlStore,
 ) : AndroidViewModel(application) {
 
     private val discovery = com.hyperdm.media.discovery.DiscoveryStore()
@@ -103,11 +108,16 @@ class BrowserViewModel @Inject constructor(
     )
 
     /** HLS/DASH manifest details by candidate id, merged into the sheet. */
-    private val enrichments = HashMap<String, com.hyperdm.media.manifest.EnrichedManifest>()
-    private var enrichJob: Job? = null
+    private data class Enrichment(
+        val tabId: String,
+        val manifest: com.hyperdm.media.manifest.EnrichedManifest,
+    )
+
+    private val enrichments = HashMap<String, Enrichment>()
+    private val enrichJobs = mutableMapOf<String, Job>()
 
     private val lastDocumentByTab = HashMap<String, String?>()
-    private var probeJob: Job? = null
+    private val probeJobs = mutableMapOf<String, Job>()
 
     /** Every tab record (virtualized by the UI; at most [TabLimits.maxTabs]). */
     val tabs: StateFlow<List<TabEntry>> = tabManager.entries
@@ -259,10 +269,12 @@ class BrowserViewModel @Inject constructor(
                 catalogs.observe(observation.copy(tabId = tabId))
                 val documentId = observation.documentId
                 if (documentId != null && lastDocumentByTab[tabId] != documentId) {
-                    // A new document: discard probe state for the old one.
+                    // A new document: discard probe and manifest state for the old one.
                     lastDocumentByTab[tabId] = documentId
                     discovery.beginDocument(tabId, documentId)
-                    probeJob?.cancel()
+                    probeJobs.remove(tabId)?.cancel()
+                    enrichJobs.remove(tabId)?.cancel()
+                    enrichments.entries.removeAll { it.value.tabId == tabId }
                     // The selected rows belong to the old document; drop them. A background
                     // tab's navigation must not clear the sheet the user is looking at.
                     if (tabId == selectedId) {
@@ -271,7 +283,8 @@ class BrowserViewModel @Inject constructor(
                         _batchSelected.value = emptySet()
                     }
                 }
-                scheduleProbe(tabId, observation.documentId)
+                scheduleProbe(tabId, documentId)
+                scheduleEnrichment(tabId, documentId)
                 if (tabId == selectedId) refreshSheet()
             }
         }
@@ -296,11 +309,21 @@ class BrowserViewModel @Inject constructor(
                 }
         }
         viewModelScope.launch {
-            // Bounded catalogs: drop media of tabs that no longer exist.
+            // Bounded catalogs: drop media and job state of tabs that no longer exist.
+            var previous = emptySet<String>()
             tabManager.entries
                 .map { list -> list.map { it.tabId }.toSet() }
                 .distinctUntilChanged()
-                .collect { ids -> catalogs.prune(ids) }
+                .collect { ids ->
+                    (previous - ids).forEach { gone ->
+                        probeJobs.remove(gone)?.cancel()
+                        enrichJobs.remove(gone)?.cancel()
+                        lastDocumentByTab.remove(gone)
+                        enrichments.entries.removeAll { it.value.tabId == gone }
+                    }
+                    previous = ids
+                    catalogs.prune(ids)
+                }
         }
     }
 
@@ -498,7 +521,8 @@ class BrowserViewModel @Inject constructor(
         val clipboard = getApplication<Application>()
             .getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("link", url))
-        Toast.makeText(getApplication(), "Link copied", Toast.LENGTH_SHORT).show()
+        Toast.makeText(getApplication(), R.string.downloads_selection_copied, Toast.LENGTH_SHORT)
+            .show()
     }
 
     private fun shareContextUri(url: String) {
@@ -506,8 +530,10 @@ class BrowserViewModel @Inject constructor(
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, url)
         }
-        val chooser = Intent.createChooser(send, "Share link")
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val chooser = Intent.createChooser(
+            send,
+            getApplication<Application>().getString(R.string.sheet_share_chooser),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { getApplication<Application>().startActivity(chooser) }
     }
 
@@ -587,7 +613,34 @@ class BrowserViewModel @Inject constructor(
 
     fun dismissPopup() = selectedEngine.value?.session?.policy?.dismissPendingPopup()
 
-    fun proceedAdNotice() = selectedEngine.value?.session?.policy?.proceedAdNotice()
+    /**
+     * Saves an exact popup exception (current site -> pending popup origin) and opens the
+     * popup once. The Room-backed write runs off the main thread.
+     */
+    fun rememberPopup() {
+        val engine = selectedEngine.value?.session ?: return
+        val chip = engine.policy.popupApproval.value ?: return
+        val pageUrl = engine.state.value.url
+        approvePopup()
+        if (pageUrl.isBlank()) return
+        val sourceSite = SiteKey(DefaultSiteKeyProvider.siteKey(pageUrl))
+        viewModelScope.launch(Dispatchers.IO) {
+            siteControls.savePopupException(sourceSite, chip.destination)
+        }
+    }
+
+    fun proceedAdNotice() {
+        val engine = selectedEngine.value?.session ?: return
+        val notice = engine.policy.popupAdNotice.value ?: return
+        val destination = notice.destination
+        // Never consume the notice for a destination the engine could not load.
+        if (destination.isBlank()) return
+        when (engine.policy.proceedAdNotice()) {
+            RequestDisposition.NEW_TAB -> openUrl(destination)
+            RequestDisposition.SAME_TAB -> viewModelScope.launch { engine.loadUrl(destination) }
+            null -> Unit
+        }
+    }
 
     fun dismissAdNotice() = selectedEngine.value?.session?.policy?.dismissAdNotice()
 
@@ -631,7 +684,10 @@ class BrowserViewModel @Inject constructor(
         val url = selectedEngine.value?.session?.policy?.confirmExternalLaunch() ?: return
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
         runCatching { getApplication<Application>().startActivity(intent) }
-            .onFailure { Toast.makeText(getApplication(), "No app can open this link", Toast.LENGTH_SHORT).show() }
+            .onFailure {
+                Toast.makeText(getApplication(), R.string.browser_no_app_for_link, Toast.LENGTH_SHORT)
+                    .show()
+            }
     }
 
     fun dismissExternalLaunch() = selectedEngine.value?.session?.policy?.dismissExternalLaunch()
@@ -640,23 +696,81 @@ class BrowserViewModel @Inject constructor(
         _sheetState.value = sheetModel.withSelectedQuality(_sheetState.value, videoId, qualityId)
     }
 
+    /** A download from a private tab that waits for the user's explicit confirmation. */
+    data class PendingPrivateDownload(
+        val videoId: String,
+        val qualityId: String,
+        val saveForLater: Boolean,
+    )
+
+    private val _pendingPrivateDownload = MutableStateFlow<PendingPrivateDownload?>(null)
+
+    /** Confirmation the UI must show before a private-tab download becomes durable. */
+    val pendingPrivateDownload: StateFlow<PendingPrivateDownload?> =
+        _pendingPrivateDownload.asStateFlow()
+
     /** Download the selected quality of a video now (next eligible transfer slot). */
-    fun downloadNow(videoId: String) {
-        val group = _sheetState.value.videos.firstOrNull { it.id == videoId } ?: return
-        val quality = sheetModel.selectedQuality(_sheetState.value, group)
-        enqueueQuality(group, quality)
-    }
+    fun downloadNow(videoId: String) = requestDownload(videoId, saveForLater = false)
 
     /**
      * Save the selected quality for later. The job is persisted in HELD state and starts only
      * when the user promotes it from the downloads screen.
      */
-    fun saveForLater(videoId: String) {
+    fun saveForLater(videoId: String) = requestDownload(videoId, saveForLater = true)
+
+    // enrichments/enrichJobs are per-tab: every tab keeps its own manifest job and entries
+    // are pruned when its document changes or the tab closes.
+
+    /**
+     * Starts a download, or asks for confirmation first when it comes from a private tab.
+     *
+     * Ordinary and unknown tabs are always allowed. A private tab's durable download needs a
+     * one-time explicit consent ([PendingPrivateDownload]); nothing is enqueued before it.
+     */
+    private fun requestDownload(videoId: String, saveForLater: Boolean) {
         val group = _sheetState.value.videos.firstOrNull { it.id == videoId } ?: return
         val quality = sheetModel.selectedQuality(_sheetState.value, group)
-        val job = buildJob(group, quality, DownloadState.HELD)
+        val tabId = group.tabId
+        if (tabId != null && !downloadGate.durableDownloadAllowed(tabId, consent = null)) {
+            _pendingPrivateDownload.value = PendingPrivateDownload(videoId, quality.id, saveForLater)
+            return
+        }
+        submitDownload(group, quality, saveForLater)
+    }
+
+    /** Explicit confirmation: mints the one-time consent and starts the waiting download. */
+    fun confirmPrivateDownload() {
+        val pending = _pendingPrivateDownload.value ?: return
+        _pendingPrivateDownload.value = null
+        val group = _sheetState.value.videos.firstOrNull { it.id == pending.videoId } ?: return
+        val quality = group.qualities.firstOrNull { it.id == pending.qualityId } ?: return
+        val tabId = group.tabId ?: return
+        // The gate mints and consumes the consent; a revoked private session still refuses.
+        val consent = downloadGate.requestExplicitConsent()
+        if (!downloadGate.durableDownloadAllowed(tabId, consent)) return
+        submitDownload(group, quality, pending.saveForLater)
+    }
+
+    /** Declines the private-tab download; nothing was enqueued. */
+    fun cancelPrivateDownload() {
+        _pendingPrivateDownload.value = null
+    }
+
+    private fun submitDownload(group: VideoGroup, quality: QualityOption, saveForLater: Boolean) {
+        val job = buildJob(
+            group,
+            quality,
+            if (saveForLater) DownloadState.HELD else DownloadState.QUEUED,
+        )
         hideSheet()
-        viewModelScope.launch { queue.saveForLater(job) }
+        viewModelScope.launch {
+            if (saveForLater) {
+                queue.saveForLater(job)
+            } else {
+                queue.enqueue(job)
+                DownloadForegroundService.start(getApplication())
+            }
+        }
     }
 
     /** Explicit user action: reveal the full media URL for the selected quality. */
@@ -672,7 +786,8 @@ class BrowserViewModel @Inject constructor(
         val quality = resolveQuality(videoId, qualityId) ?: return
         val clipboard = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("media url", quality.url))
-        Toast.makeText(getApplication(), "Media link copied", Toast.LENGTH_SHORT).show()
+        Toast.makeText(getApplication(), R.string.browser_media_link_copied, Toast.LENGTH_SHORT)
+            .show()
     }
 
     /**
@@ -717,23 +832,14 @@ class BrowserViewModel @Inject constructor(
         return group.qualities.firstOrNull { it.id == qualityId }
     }
 
-    private fun enqueueQuality(group: VideoGroup, quality: QualityOption) {
-        val job = buildJob(group, quality, DownloadState.QUEUED)
-        hideSheet()
-        viewModelScope.launch {
-            queue.enqueue(job)
-            DownloadForegroundService.start(getApplication())
-        }
-    }
-
     /**
      * Probes the selected tab's unconfirmed candidates with the authorized-context fields we
      * have. Headers and cookies are not readable from GeckoView, so probes run unauthenticated;
      * session-required candidates are skipped by ProbeEligibility.
      */
     private fun scheduleProbe(tabId: String, documentId: String?) {
-        probeJob?.cancel()
-        probeJob = viewModelScope.launch {
+        probeJobs[tabId]?.cancel()
+        probeJobs[tabId] = viewModelScope.launch {
             val catalog = catalogs.active(tabId) ?: return@launch
             val base = com.hyperdm.core.network.RequestContext(
                 url = "",
@@ -753,8 +859,8 @@ class BrowserViewModel @Inject constructor(
      * renditions and tracks. Bounded to the newest four candidates, re-run on change.
      */
     private fun scheduleEnrichment(tabId: String, documentId: String?) {
-        enrichJob?.cancel()
-        enrichJob = viewModelScope.launch {
+        enrichJobs[tabId]?.cancel()
+        enrichJobs[tabId] = viewModelScope.launch {
             val catalog = catalogs.active(tabId) ?: return@launch
             catalog.candidates.value
                 .filter { it.sourceType == com.hyperdm.media.SourceType.HLS || it.sourceType == com.hyperdm.media.SourceType.DASH }
@@ -765,7 +871,9 @@ class BrowserViewModel @Inject constructor(
                         tabId = tabId,
                         documentId = documentId,
                     )
-                    enricher.enrich(candidate, context)?.let { enrichments[candidate.id] = it }
+                    enricher.enrich(candidate, context)?.let {
+                        enrichments[candidate.id] = Enrichment(tabId, it)
+                    }
                 }
             refreshSheet()
         }
@@ -781,7 +889,7 @@ class BrowserViewModel @Inject constructor(
             ?: emptyList()
         val catalogCandidates = catalogList.map { candidate ->
                 val sheet = candidate.toSheetCandidate()
-                val enriched = enrichments[candidate.id]
+                val enriched = enrichments[candidate.id]?.manifest
                 if (enriched != null && sheet.variants.isEmpty()) {
                     sheet.copy(
                         variants = enriched.variants.mapIndexed { index, variant ->
@@ -936,6 +1044,10 @@ class BrowserViewModel @Inject constructor(
             updatedAt = now,
             tabId = group.tabId,
             documentId = group.documentId,
+            // Cookies and request headers are not readable from GeckoView, so the only
+            // safe request context we can carry is the page URL as Referer. The Room
+            // adapter redacts headers/referrer when persisting, so it never reaches disk.
+            referrer = selectedEngine.value?.session?.state?.value?.url,
         )
     }
 

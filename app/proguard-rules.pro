@@ -16,7 +16,7 @@
 
 # GeckoView's own consumer rules also protect these JNI targets and annotations;
 # restated because members are resolved by name from C++. (Its shipped rules also
-# mention org.mozilla.gecko.SysInfo, but that class is not in the pinned 130 AAR,
+# mention org.mozilla.gecko.SysInfo, but that class is not in the pinned 161.0.20261118180411 AAR,
 # so it is not restated here.)
 -keep class org.mozilla.gecko.mozglue.JNIObject { *; }
 -keep class * extends org.mozilla.gecko.mozglue.JNIObject { *; }

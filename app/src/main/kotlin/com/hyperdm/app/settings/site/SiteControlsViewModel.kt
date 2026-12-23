@@ -10,6 +10,7 @@ import com.hyperdm.app.ui.UiText
 import com.hyperdm.browser.manage.SavedPopupException
 import com.hyperdm.browser.manage.SiteControlState
 import com.hyperdm.browser.manage.SiteControlStore
+import com.hyperdm.browser.protection.ProtectionLevel
 import com.hyperdm.browser.protection.RelaxationRecord
 import com.hyperdm.browser.protection.SiteKey
 import com.hyperdm.browser.protection.TabProtectionController
@@ -219,6 +220,27 @@ class SiteControlsViewModel(
 
     fun setOverlayNeutralization(site: String, enabled: Boolean) =
         mutate { store.setOverlayNeutralization(SiteKey(site), enabled) }
+
+    /**
+     * Persists a site's Standard/Relaxed protection level and applies it to the bound tab.
+     *
+     * The store is Room-backed, so the write runs on IO; the tab controller is main-thread
+     * confined, so its relaxation is applied back on Main.
+     */
+    fun setProtectionLevel(site: String, relaxed: Boolean) {
+        val key = SiteKey(site)
+        val level = if (relaxed) ProtectionLevel.RELAXED else ProtectionLevel.STANDARD
+        viewModelScope.launch(Dispatchers.IO) {
+            store.setProtectionLevel(key, level)
+            withContext(Dispatchers.Main) {
+                when (level) {
+                    ProtectionLevel.RELAXED -> protection?.relaxForSite(key)
+                    ProtectionLevel.STANDARD -> protection?.undoRelaxation()
+                }
+                refresh()
+            }
+        }
+    }
 
     /**
      * Runs a store mutation (which may write to Room) off the main thread, then refreshes the

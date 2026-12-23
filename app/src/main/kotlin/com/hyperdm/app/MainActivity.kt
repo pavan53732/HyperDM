@@ -1,10 +1,12 @@
 package com.hyperdm.app
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -64,6 +66,7 @@ import com.hyperdm.app.downloads.DownloadsViewModel
 import com.hyperdm.app.features.browserdata.ClearBrowsingDataScreen
 import com.hyperdm.app.features.mediaplayer.OverlayVideoPlayer
 import com.hyperdm.app.features.mediaplayer.VideoPlaybackController
+import com.hyperdm.app.features.scheduler.SchedulerStore
 import com.hyperdm.app.manage.ManageScreen
 import com.hyperdm.app.manage.ManageViewModel
 import com.hyperdm.app.manage.PendingShare
@@ -76,6 +79,8 @@ import com.hyperdm.app.tabs.TabSwitcherScreen
 import com.hyperdm.app.tabs.TabsViewModel
 import com.hyperdm.app.ui.theme.HyperDMTheme
 import com.hyperdm.browser.manage.SiteControlStore
+import com.hyperdm.browser.tabs.GeckoTabEngine
+import com.hyperdm.browser.tabs.TabManager
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -84,6 +89,12 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var siteControlStore: SiteControlStore
+
+    @Inject
+    lateinit var tabManager: TabManager
+
+    @Inject
+    lateinit var schedulerStore: SchedulerStore
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -96,13 +107,14 @@ class MainActivity : ComponentActivity() {
             HyperDMTheme {
                 val context = LocalContext.current
                 LaunchedEffect(Unit) { FixtureServer.start(context) }
-                AppNav(siteControlStore)
+                AppNav(siteControlStore, tabManager, schedulerStore)
             }
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleSendIntent(intent)
         handleViewIntent(intent)
         handleOpenDestinationIntent(intent)
@@ -174,7 +186,11 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AppNav(siteControlStore: SiteControlStore) {
+private fun AppNav(
+    siteControlStore: SiteControlStore,
+    tabManager: TabManager,
+    schedulerStore: SchedulerStore,
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -206,7 +222,7 @@ private fun AppNav(siteControlStore: SiteControlStore) {
         // the browser toolbar instead of letting it paint edge to edge.
         contentWindowInsets = WindowInsets(0),
         bottomBar = {
-            if (currentRoute != ROUTE_TABS && !browserFullscreen) {
+            if (currentRoute !in FULLSCREEN_ROUTES && !browserFullscreen) {
                 NavigationBar(modifier = Modifier.semantics { testTag = "app_bottom_nav" }) {
                     NavigationBarItem(
                         selected = currentRoute == ROUTE_BROWSER,
@@ -268,7 +284,17 @@ private fun AppNav(siteControlStore: SiteControlStore) {
                     },
                     onTranslatePage = { pageUrl ->
                         com.hyperdm.app.features.browseractions.Translate.buildIntent(context, pageUrl)
-                            ?.let { context.startActivity(it) }
+                            ?.let { intent ->
+                                try {
+                                    context.startActivity(intent)
+                                } catch (_: ActivityNotFoundException) {
+                                    Toast.makeText(
+                                        context,
+                                        R.string.translate_unavailable,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
                     },
                 )
             }
@@ -339,8 +365,16 @@ private fun AppNav(siteControlStore: SiteControlStore) {
                 )
             }
             composable(ROUTE_SITE_CONTROLS) {
+                // The protection controller of the tab the user came from, when it is live;
+                // null means the screen edits durable site settings only.
+                val protection = remember {
+                    tabManager.selected.value?.tabId
+                        ?.let { tabManager.engineFor(it) as? GeckoTabEngine }
+                        ?.session
+                        ?.protection
+                }
                 val vm: SiteControlsViewModel = viewModel(
-                    factory = SiteControlsViewModel.factory(siteControlStore),
+                    factory = SiteControlsViewModel.factory(siteControlStore, protection),
                 )
                 SiteControlsScreen(vm, onBack = { navController.popBackStack() })
             }
@@ -369,7 +403,15 @@ private fun AppNav(siteControlStore: SiteControlStore) {
             composable(ROUTE_SCHEDULER) {
                 com.hyperdm.app.features.scheduler.SchedulerScreen(
                     onBack = { navController.popBackStack() },
-                    onRunNow = { url -> PendingOpenUrl.set(url); go(ROUTE_BROWSER) },
+                    onRunNow = { url ->
+                        // Re-validate the stored link at the navigation boundary: http(s)
+                        // only, credentials and fragment stripped. A rejected link opens
+                        // nothing instead of handing a raw URL to the browser.
+                        schedulerStore.cleanUrl(url)?.let { clean ->
+                            PendingOpenUrl.set(clean)
+                            go(ROUTE_BROWSER)
+                        }
+                    },
                 )
             }
             composable(ROUTE_CLIPBOARD) {
@@ -442,6 +484,22 @@ private fun AppNav(siteControlStore: SiteControlStore) {
 /** Routes that are pushed on top of the Settings hub. */
 private val DETAIL_ROUTES =
     setOf(ROUTE_AI_RANKING, ROUTE_SITE_CONTROLS, ROUTE_TRANSFERS, ROUTE_ABOUT)
+
+/**
+ * Routes that cover the whole screen. The app bottom navigation is hidden on these screens so
+ * their own top bar (or media surface) is the only navigation chrome.
+ */
+private val FULLSCREEN_ROUTES = setOf(
+    ROUTE_TABS,
+    ROUTE_PLAYER,
+    ROUTE_CLEAR_DATA,
+    ROUTE_QR,
+    ROUTE_PAGE_RESOURCES,
+    ROUTE_CLIPBOARD,
+    ROUTE_SCHEDULER,
+    ROUTE_BOOKMARKS,
+    ROUTE_HISTORY,
+)
 
 private fun String?.isDetailRoute(): Boolean = this != null && this in DETAIL_ROUTES
 

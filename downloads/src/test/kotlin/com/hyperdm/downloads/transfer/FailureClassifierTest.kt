@@ -42,6 +42,29 @@ class FailureClassifierTest {
     }
 
     @Test
+    fun `disk full io errors are permanent`() {
+        assertThat(FailureClassifier.classify(IOException("ENOSPC: no space left on device"))).isEqualTo(FailureClass.PERMANENT)
+        assertThat(FailureClassifier.classify(IOException("no space left on device"))).isEqualTo(FailureClass.PERMANENT)
+        assertThat(FailureClassifier.classify(IOException("insufficient storage"))).isEqualTo(FailureClass.PERMANENT)
+        assertThat(FailureClassifier.classify(IOException("disk full"))).isEqualTo(FailureClass.PERMANENT)
+    }
+
+    @Test
+    fun `disk full detection is case insensitive`() {
+        assertThat(FailureClassifier.classify(IOException("enospc"))).isEqualTo(FailureClass.PERMANENT)
+        assertThat(FailureClassifier.classify(IOException("ENOSPC"))).isEqualTo(FailureClass.PERMANENT)
+        assertThat(FailureClassifier.classify(IOException("No Space Left On Device"))).isEqualTo(FailureClass.PERMANENT)
+        assertThat(FailureClassifier.classify(IOException("Insufficient Storage"))).isEqualTo(FailureClass.PERMANENT)
+    }
+
+    @Test
+    fun `generic io errors remain transient`() {
+        assertThat(FailureClassifier.classify(IOException("reset"))).isEqualTo(FailureClass.TRANSIENT)
+        assertThat(FailureClassifier.classify(IOException("connection lost"))).isEqualTo(FailureClass.TRANSIENT)
+        assertThat(FailureClassifier.classify(SocketTimeoutException())).isEqualTo(FailureClass.TRANSIENT)
+    }
+
+    @Test
     fun `unexpected errors are permanent`() {
         assertThat(FailureClassifier.classify(IllegalStateException())).isEqualTo(FailureClass.PERMANENT)
     }

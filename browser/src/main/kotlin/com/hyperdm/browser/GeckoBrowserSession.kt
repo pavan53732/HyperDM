@@ -9,9 +9,13 @@ import com.hyperdm.browser.geckoview.NewSessionRequest
 import com.hyperdm.browser.geckoview.ExternalResponseRequest
 import com.hyperdm.browser.geckoview.toContextMenuTarget
 import com.hyperdm.browser.geckoview.toHyperDm
+import com.hyperdm.browser.manage.SiteProtectionLevelSource
+import com.hyperdm.browser.navigation.popup.AdRuleMatcher
 import com.hyperdm.browser.navigation.popup.PopupTabContext
 import com.hyperdm.browser.navigation.popup.Urls
+import com.hyperdm.browser.navigation.redirect.NavigationAdRuleMatcher
 import com.hyperdm.browser.permissions.HyperDmPermissionDelegate
+import com.hyperdm.browser.protection.ProtectionLevel
 import com.hyperdm.browser.protection.TabProtectionController
 import com.hyperdm.browser.session.IdGenerator
 import com.hyperdm.browser.session.NavigationEventSink
@@ -45,6 +49,12 @@ class GeckoBrowserSession(
     val isPrivate: Boolean = false,
     private val documentIds: IdGenerator = IdGenerator.random(),
     private val onClosed: () -> Unit = {},
+    adRules: AdRuleMatcher = AdRuleMatcher { false },
+    navigationAdRules: NavigationAdRuleMatcher = NavigationAdRuleMatcher { false },
+    popupExceptionAllowed: (sourceSite: String, destinationOrigin: String) -> Boolean =
+        { _, _ -> false },
+    protectionLevel: SiteProtectionLevelSource =
+        SiteProtectionLevelSource { ProtectionLevel.STANDARD },
 ) : BrowserSession {
 
     /** Same-module attribution wiring; never exposed outside `:browser`. */
@@ -94,6 +104,10 @@ class GeckoBrowserSession(
     val policy: LiveNavigationPolicyHooks = LiveNavigationPolicyHooks(
         context = popupContext,
         protection = protection,
+        adRules = adRules,
+        navigationAdRules = navigationAdRules,
+        popupExceptionAllowed = popupExceptionAllowed,
+        protectionLevel = protectionLevel,
         currentUrl = { _state.value.url },
     )
 
@@ -312,5 +326,16 @@ class GeckoBrowserSession(
 
     override fun reload() {
         geckoSession.reload()
+    }
+
+    /**
+     * Clears this session's back/forward history (Gecko's in-memory session history).
+     *
+     * The tab stays on its current page; only navigating back or forward to earlier pages is
+     * removed. Main-thread only, like the other GeckoSession APIs.
+     */
+    fun purgeHistory() {
+        geckoSession.purgeHistory()
+        _state.value = _state.value.copy(canGoBack = false, canGoForward = false)
     }
 }

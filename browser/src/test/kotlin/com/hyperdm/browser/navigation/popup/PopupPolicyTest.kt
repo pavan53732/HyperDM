@@ -84,6 +84,54 @@ class PopupPolicyTest {
     }
 
     @Test
+    fun `saved popup exception allows a new-tab popup before unsolicited blocking`() {
+        policy = PopupPolicy(
+            context = context,
+            adRules = adRules,
+            recorder = recorder,
+            clock = { now },
+            popupExceptionAllowed = { source, destination ->
+                source == "example.com" && destination == "https://cdn.example.net/popup"
+            },
+        )
+        val request = request(destination = "https://cdn.example.net/popup")
+            .copy(sourceSite = "example.com")
+
+        // No trusted activation at all, yet the user's saved exception allows it.
+        assertEquals(PopupDecision.ALLOW_NEW_TAB, policy.decide(request, script))
+        assertTrue(recorder.entries.isEmpty())
+    }
+
+    @Test
+    fun `saved popup exception does not authorize a same-tab fallback`() {
+        policy = PopupPolicy(
+            context = context,
+            adRules = adRules,
+            recorder = recorder,
+            clock = { now },
+            popupExceptionAllowed = { _, _ -> true },
+        )
+        val fallback = request(disposition = RequestDisposition.SAME_TAB)
+            .copy(sourceSite = "example.com")
+
+        // A same-tab fallback is an ordinary navigation, judged by the redirect policy.
+        assertEquals(PopupDecision.SILENT_BLOCK, policy.decide(fallback, script))
+    }
+
+    @Test
+    fun `saved popup exception needs a known source site`() {
+        policy = PopupPolicy(
+            context = context,
+            adRules = adRules,
+            recorder = recorder,
+            clock = { now },
+            popupExceptionAllowed = { _, _ -> true },
+        )
+
+        assertEquals(PopupDecision.SILENT_BLOCK, policy.decide(request(), script))
+    }
+
+    @Test
     fun `keyboard and accessibility activation of a matching visible link also open`() {
         newPolicy()
         assertEquals(PopupDecision.ALLOW_NEW_TAB, policy.decide(request(), keyboardOnLink))

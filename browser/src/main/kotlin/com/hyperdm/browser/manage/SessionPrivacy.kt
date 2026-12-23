@@ -28,31 +28,51 @@ class PrivateDownloadGate(private val registry: TabRegistry) {
 
     private val pending = ConcurrentHashMap.newKeySet<String>()
     private val revokedPrivate = ConcurrentHashMap.newKeySet<String>()
+    private val preApproved = ConcurrentHashMap.newKeySet<String>()
 
     /** Explicit user action: mint a fresh one-time consent for a private-tab download. */
     fun requestExplicitConsent(): ExplicitDownloadConsent =
         ExplicitDownloadConsent.mint().also { pending += it.token }
 
     /**
-     * Whether a durable download may be created from [tabId]. For a private tab an unconsumed
-     * [consent] is required; the consent is consumed on success.
+     * Explicit user action from a management surface: pre-approves exactly one durable
+     * download for [tabId].
+     *
+     * Unlike a token consent, the approval is held by the gate itself, so it works across
+     * screens that share one gate instance. Returns false for a non-private, unknown, or
+     * revoked tab.
+     */
+    fun approveForTab(tabId: String): Boolean {
+        val tab = registry.get(tabId) ?: return false
+        if (!tab.isPrivate || tabId in revokedPrivate) return false
+        preApproved += tabId
+        return true
+    }
+
+    /**
+     * Whether a durable download may be created from [tabId]. For a private tab either an
+     * unconsumed [consent] or a gate-held pre-approval is required; both are consumed on
+     * success.
      */
     fun durableDownloadAllowed(tabId: String, consent: ExplicitDownloadConsent?): Boolean {
         if (tabId in revokedPrivate) return false
         val tab = registry.get(tabId)
         if (tab == null || !tab.isPrivate) return true
+        if (preApproved.remove(tabId)) return true
         if (consent == null) return false
         return pending.remove(consent.token)
     }
 
-    /** Drops all pending consents (e.g. when the private session closes). */
+    /** Drops all pending consents and pre-approvals (e.g. when the private session closes). */
     fun revokeAll() {
         pending.clear()
+        preApproved.clear()
     }
 
     /** Revokes pending consents and permanently denies the given private-tab ids. */
     fun revokePrivateTabs(tabIds: Collection<String>) {
         pending.clear()
+        preApproved.removeAll(tabIds.toSet())
         revokedPrivate.addAll(tabIds)
     }
 }

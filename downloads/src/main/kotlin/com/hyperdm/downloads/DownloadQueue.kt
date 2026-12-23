@@ -57,6 +57,13 @@ class DownloadQueue(
     private val segmentedExecutorFactory: (SegmentFetcher) -> TransferExecutor = { fetcher ->
         SegmentedExecutor(fetcher, retryPolicy)
     },
+    /**
+     * Remuxes a completed segmented transfer into a final container (e.g. MP4 via
+     * MediaExtractor + MediaMuxer). [DownloadJob] and [SegmentedTransferPlan] are
+     * :downloads types; the hook body lives in :app so :downloads stays free of :media.
+     * [onProgress] reports (doneBytes, totalBytes). Returns the final file path or null.
+     */
+    private val remuxHook: (suspend (DownloadJob, SegmentedTransferPlan, String, suspend (Long, Long) -> Unit) -> String?)? = null,
     /** Network state for the Wi-Fi-only preference; the default always allows transfers. */
     private val networkStatus: NetworkStatus = NetworkStatus { true },
 ) {
@@ -305,7 +312,7 @@ class DownloadQueue(
         repo.upsert(current)
         while (true) {
             var lastProgress = 0L
-            val result = runTransfer(current, file) { bytes, total ->
+            val (result, plan) = runTransfer(current, file) { bytes, total ->
                 val now = System.nanoTime()
                 if (lastProgress == 0L || now - lastProgress >= 250_000_000L) {
                     lastProgress = now
@@ -316,6 +323,19 @@ class DownloadQueue(
             when (result) {
                 is TransferResult.Completed -> {
                     currentCoroutineContext().ensureActive()
+                    if (plan != null && remuxHook != null) {
+                        val remuxed = remuxHook(current, plan, file.absolutePath) { done, total ->
+                            val now2 = System.nanoTime()
+                            if (lastProgress == 0L || now2 - lastProgress >= 250_000_000L) {
+                                lastProgress = now2
+                                current = current.copy(downloadedBytes = done, totalBytes = total, updatedAt = System.currentTimeMillis())
+                                repo.upsert(current)
+                            }
+                        }
+                        val finalFile = remuxed?.let { File(it) } ?: file
+                        finalize(current, finalFile, finalFile.length())
+                        return
+                    }
                     finalize(current, file, result.totalBytes)
                     return
                 }
@@ -367,12 +387,12 @@ class DownloadQueue(
         job: DownloadJob,
         file: File,
         onProgress: suspend (downloaded: Long, total: Long) -> Unit,
-    ): TransferResult {
+    ): Pair<TransferResult, SegmentedTransferPlan?> {
         val segments = prefs.current().segments.coerceAtLeast(1)
         val checkpoint = SegmentCheckpoint(file)
         val plan = if (segments > 1 && job.totalBytes > 0) segmentedPlan(job, segments) else null
         if (plan == null || plan.requests.isEmpty() || (file.length() > 0 && !checkpoint.hasProgress())) {
-            return transfer.run(job, file, onProgress)
+            return transfer.run(job, file, onProgress) to null
         }
 
         // Segment indices only describe the same bytes for the same plan; a changed preference
@@ -390,9 +410,9 @@ class DownloadQueue(
         val result = executor.execute(plan, job, file, onProgress)
         if (shouldFallBack(result, checkpoint)) {
             removePartialFiles(file)
-            return transfer.run(job, file, onProgress)
+            return transfer.run(job, file, onProgress) to null
         }
-        return result
+        return result to plan
     }
 
     private fun shouldFallBack(result: TransferResult, checkpoint: SegmentCheckpoint): Boolean {

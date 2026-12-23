@@ -104,6 +104,18 @@ class ManageCoordinator(
 
     fun requestDownloadConsent(): ExplicitDownloadConsent = gate.requestExplicitConsent()
 
+    /**
+     * Pre-approves one durable download for every active private tab.
+     *
+     * Returns true when at least one tab was approved; the approval is held by the shared
+     * gate, so the browser's download flow sees it too.
+     */
+    fun approvePrivateDownload(): Boolean {
+        val tabs = privacy.activePrivateTabs
+        if (tabs.isEmpty()) return false
+        return tabs.map { gate.approveForTab(it.tabId) }.any { it }
+    }
+
     fun durableDownloadAllowed(tabId: String, consent: ExplicitDownloadConsent?): Boolean =
         gate.durableDownloadAllowed(tabId, consent)
 

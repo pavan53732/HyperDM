@@ -91,6 +91,12 @@ class SchedulerViewModel @Inject constructor(
 
     suspend fun remove(id: String): Boolean = store.remove(id)
 
+    /**
+     * Re-validates a stored job URL before the browser navigates to it, so a scheduled
+     * link is still http(s), host-bearing and free of credentials/fragments.
+     */
+    fun cleanUrl(url: String): String? = store.cleanUrl(url)
+
     fun clearJobs() { viewModelScope.launch { store.clear() } }
 }
 
@@ -271,7 +277,7 @@ fun SchedulerScreen(
                         ScheduledJobRow(
                             job = job,
                             onRemove = { scope.launch { viewModel.remove(job.id) } },
-                            onRunNow = { onRunNow(job.url) },
+                            onRunNow = { viewModel.cleanUrl(job.url)?.let(onRunNow) },
                         )
                     }
                 }

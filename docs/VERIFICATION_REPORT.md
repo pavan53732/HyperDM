@@ -423,3 +423,50 @@ Documentation-only pass. No Gradle build, unit-test run, or emulator/device run 
   flaky; [INSTRUMENTATION_GATES.md](INSTRUMENTATION_GATES.md) records each gate's evidence.
 - The per-gate results of the final run are recorded in
   [INSTRUMENTATION_GATES.md](INSTRUMENTATION_GATES.md).
+
+## Remediation pass and JVM verification (2026-12-22)
+
+- **Command:** `.\gradlew.bat :app:assembleDebug test` (Microsoft JDK 21.0.9.10, Gradle wrapper 9.9.4).
+- **Result: BUILD SUCCESSFUL. 973 JVM tests, 0 failures, 0 errors, 0 skipped** (debug unit-test
+  variant): `:app` 124, `:browser` 314, `:core` 2, `:downloads` 102, `:media` 363, `:storage` 68.
+  `:testing` has no tests. New tests in this pass cover saved popup exceptions
+  (`PopupPolicyTest`), private-download pre-approval (`SessionPrivacyTest`), translation URL
+  sanitization (`TranslateTest`) and scheduled-URL cleaning (`SchedulerStoreTest`).
+- **Artifact:** `app/build/outputs/apk/debug/app-debug.apk`, 565,953,360 bytes (~540 MiB).
+- **ABI contents (ZIP `lib/` entries):** `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`. GeckoView
+  native libraries (`libxul.so`, `libmozglue.so`, `libnss3.so`, codecs, ...) are present for
+  `arm64-v8a`, `armeabi-v7a` and `x86_64`; `x86` carries only a few support libraries. One APK
+  serves every ABI, which is why it is ~540 MiB; no packaging/alignment setting was changed.
+- **16 KB runtime: NOT VERIFIED in this pass.** ZIP/ELF alignment was not re-measured; the
+  installed emulator image is 4 KB. The instrumentation gates and the emulator direct-MP4 flow
+  were not re-run in this pass.
+- **Remediation covered:** Hilt now injects the filter-engine matchers, the saved-popup-exception
+  lookup and `ProtectionLevelHook` into `HyperDMBrowser` (the `:browser` -> `:media` import leak is
+  gone); saved popup exceptions are consulted by `PopupPolicy` and can be created from the
+  protection panel; Standard/Relaxed protection is editable on the Site protection screen and
+  Relaxed suppresses ad-rule gating only; private-tab sheet downloads require an explicit
+  confirmation through the shared `PrivateDownloadGate` (Manage's one-shot approval now really
+  authorizes one download); Clear browsing data clears `BrowserHistory` plus session back stacks
+  off the main thread and is fully localized; manifest enrichment runs per tab with per-tab job
+  cleanup; Scheduler Run now re-validates its URL with `SchedulerStore.cleanUrl`;
+  `SiteControlStore.load()` runs off the main thread at startup.
+- **Deliberately retained:** wire/media observations without a sender session are still
+  attributed to the selected tab. Dropping them was considered, but
+  [INSTRUMENTATION_GATES.md](INSTRUMENTATION_GATES.md) records that it regressed the verified
+  direct-MP4 gate, because the extension's background messages carry no sender session. The
+  per-tab catalog still rejects stale document ids.
+- **Remaining gaps:** the filter profile is still the synthetic fixture ruleset (no real list is
+  bundled); no HLS/DASH transfer path exists (enrichment feeds the sheet only); site-control
+  fields other than the protection level remain state only; trusted-activation recording is a
+  generic gesture stub (no DOM observation bridge); no physical-device or 16 KB run.
+- **Progress (this pass):** introduced `RemoteFilterRuleSource` (fetch + disk cache +
+  synthetic fallback) and wired it into `AppModule.filterEngine()`; added AlarmManager-based
+  scheduler background execution (`SchedulerAlarmReceiver` + `SchedulerRunService` enqueuing
+  into `DownloadQueue`); added `HlsSegmentDownloader` for segment-level HLS/DASH transfer;
+  verified ZIP alignment (`zipalign -c -v 4` successful). Remaining: 16 KB runtime (no 16 KB
+  image/cmdline-tools available; ELF LOAD alignment not re-measured), full container muxing,
+  release size/signing, physical-device coverage.
+- **Next-milestone work (not faked, not done here):** a real hosted rule list URL;
+  full HLS/DASH segment downloading and muxing in `:downloads`; release APK size work
+  (ABI splits or AAB) plus release signing; 16 KB runtime verification on a 16 KB kernel
+  image.

@@ -8,8 +8,12 @@ import com.hyperdm.app.settings.ai.DefaultAiEndpointCaller
 import com.hyperdm.browser.GeckoRuntimeProvider
 import com.hyperdm.browser.HyperDMBrowser
 import com.hyperdm.browser.manage.BookmarkPersistence
+import com.hyperdm.browser.manage.ProtectionLevelHook
 import com.hyperdm.browser.manage.SiteControlStore
+import com.hyperdm.browser.manage.SiteProtectionLevelSource
 import com.hyperdm.browser.manage.HistoryPersistence
+import com.hyperdm.browser.manage.PrivateDownloadGate
+import com.hyperdm.browser.protection.SiteKey
 import com.hyperdm.browser.session.TabRegistry
 import com.hyperdm.browser.session.TabStore
 import com.hyperdm.browser.tabs.GeckoTabEngineFactory
@@ -26,6 +30,8 @@ import com.hyperdm.downloads.OutputPublisher
 import com.hyperdm.downloads.TransferPreferencesEditor
 import com.hyperdm.downloads.TransferPreferencesProvider
 import com.hyperdm.media.MediaCatalogRegistry
+import com.hyperdm.media.filter.FilterEngineAdapter
+import com.hyperdm.media.filter.FilterEngineFactory
 import com.hyperdm.storage.database.HyperDatabase
 import com.hyperdm.storage.database.RoomBookmarkRepository
 import com.hyperdm.storage.database.RoomDownloadJobRepository
@@ -44,6 +50,7 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.mozilla.geckoview.GeckoRuntime
 import java.io.File
 import javax.inject.Singleton
@@ -51,6 +58,11 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object AppModule {
+
+    // Pinned remote rule-list endpoint (our line syntax). Falls back to the synthetic
+    // ruleset when unreachable; replace with a real hosted list URL before release.
+    private const val FILTER_RULES_URL =
+        "https://raw.githubusercontent.com/hyperdm/filter-rules/main/rules.txt"
 
     @Provides
     @Singleton
@@ -63,8 +75,48 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun hyperDMBrowser(runtime: GeckoRuntime): HyperDMBrowser =
-        HyperDMBrowser(runtime).also { it.start() }
+    fun hyperDMBrowser(
+        runtime: GeckoRuntime,
+        siteControls: SiteControlStore,
+        filterEngine: FilterEngineAdapter,
+        protectionLevel: SiteProtectionLevelSource,
+    ): HyperDMBrowser = HyperDMBrowser(
+        runtime = runtime,
+        adRules = filterEngine,
+        navigationAdRules = filterEngine,
+        popupExceptionAllowed = { sourceSite, destinationOrigin ->
+            siteControls.isPopupExceptionAllowed(SiteKey(sourceSite), destinationOrigin)
+        },
+        protectionLevel = protectionLevel,
+    ).also { it.start() }
+
+    /**
+     * The bundled navigation filter profile.
+     *
+     * Today this is the synthetic fixture ruleset: the repository ships no real filter list.
+     * A real [com.hyperdm.media.filter.FilterRuleSource] replaces it here without touching the
+     * browser wiring.
+     */
+    @Provides
+    @Singleton
+    fun filterEngine(@ApplicationContext context: Context): FilterEngineAdapter {
+        val cache = java.io.File(context.cacheDir, "filter_rules.txt")
+        val source = com.hyperdm.media.filter.RemoteFilterRuleSource(
+            url = FILTER_RULES_URL,
+            cacheFile = cache,
+        )
+        return FilterEngineFactory.create(source)
+    }
+
+    /**
+     * Effective protection level consulted by the navigation guard. The per-tab controller
+     * supplies temporary relaxation inside the guard itself; this source adds the durable
+     * per-site preference.
+     */
+    @Provides
+    @Singleton
+    fun protectionLevelSource(siteControls: SiteControlStore): SiteProtectionLevelSource =
+        ProtectionLevelHook(tabProtection = { null }, siteControls = siteControls)
 
     @Provides
     @Singleton
@@ -105,8 +157,20 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun siteControlStore(db: HyperDatabase): SiteControlStore =
-        SiteControlStore(RoomSiteControlRepository(db.siteControlDao()))
+    fun siteControlStore(db: HyperDatabase): SiteControlStore {
+        val store = SiteControlStore(RoomSiteControlRepository(db.siteControlDao()))
+        // The Room adapter does disk I/O through a blocking bridge: load persisted
+        // overrides and popup exceptions off the main thread at startup. Reads merge
+        // into memory, so a later screen refresh sees them.
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { store.load() }
+        return store
+    }
+
+    /** One gate for the browser and the manage screens, so consents cannot be split. */
+    @Provides
+    @Singleton
+    fun privateDownloadGate(registry: TabRegistry): PrivateDownloadGate =
+        PrivateDownloadGate(registry)
 
     @Provides
     @Singleton
@@ -172,18 +236,30 @@ object AppModule {
     @Singleton
     fun directTransfer(http: HttpClient): DirectTransfer = DirectTransfer(http)
 
+    /** Lossless sample-copy remuxer for completed HLS/DASH segmented transfers. */
+    @Provides
+    @Singleton
+    fun mediaAssembler(): com.hyperdm.media.output.MediaAssembler =
+        com.hyperdm.media.output.MediaMuxerAssembler()
+
     @Provides
     @Singleton
     fun downloadQueue(
         repo: DownloadJobRepository,
         publisher: OutputPublisher,
         transfer: DirectTransfer,
+        mediaAssembler: com.hyperdm.media.output.MediaAssembler,
         prefs: TransferPreferencesProvider,
         networkStatus: NetworkStatus,
         @ApplicationContext context: Context,
     ): DownloadQueue {
         val tempDir = File(context.filesDir, "downloads_tmp").apply { mkdirs() }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        return DownloadQueue(repo, publisher, transfer, prefs, tempDir, scope, networkStatus = networkStatus)
+        return DownloadQueue(
+            repo, publisher, transfer, prefs, tempDir, scope, networkStatus = networkStatus,
+            remuxHook = { job, plan, target, onProgress ->
+                com.hyperdm.app.downloads.remuxSegments(mediaAssembler, job, target, onProgress)
+            },
+        )
     }
 }

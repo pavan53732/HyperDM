@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -134,6 +135,7 @@ fun BrowserScreen(
     val videoReady by viewModel.videoReady.collectAsStateWithLifecycle()
     val revealed by viewModel.revealed.collectAsStateWithLifecycle()
     val sheetOpen by viewModel.sheetOpen.collectAsStateWithLifecycle()
+    val pendingPrivateDownload by viewModel.pendingPrivateDownload.collectAsStateWithLifecycle()
     val batchSelected by viewModel.batchSelected.collectAsStateWithLifecycle()
     val contextTarget by viewModel.contextMenuTarget.collectAsStateWithLifecycle()
     val contextPreview by viewModel.contextPreview.collectAsStateWithLifecycle()
@@ -227,6 +229,9 @@ fun BrowserScreen(
         }
     }
 
+    // Back navigates page history only when the toolbar's back button is enabled. Registered
+    // before fullscreen and protection so those layers keep priority (last enabled wins).
+    BackHandler(enabled = page?.canGoBack == true) { viewModel.goBack() }
     // Back leaves fullscreen before it navigates, restoring the toolbar and bottom navigation.
     BackHandler(enabled = fullscreen) { fullscreen = false }
     // Registered after the fullscreen handler: the last enabled handler wins, and the
@@ -479,6 +484,8 @@ fun BrowserScreen(
                         onUndo = { viewModel.undoRelaxation() },
                         onRelax = { viewModel.relaxProtection() },
                         onClose = { viewModel.closeProtectionPanel() },
+                        pendingPopupOrigin = popupApproval?.destination,
+                        onAllowPopup = { viewModel.rememberPopup() },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
@@ -530,6 +537,26 @@ fun BrowserScreen(
             onToggleBatch = { viewModel.toggleBatchLink(it) },
             onConfirmBatch = { viewModel.confirmBatchLinks() },
             onClearBatch = { viewModel.clearBatchLinks() },
+        )
+    }
+
+    // A durable download from a private tab needs an explicit confirmation; nothing is
+    // enqueued until the user accepts.
+    pendingPrivateDownload?.let {
+        AlertDialog(
+            onDismissRequest = { viewModel.cancelPrivateDownload() },
+            title = { Text(stringResource(R.string.private_download_title)) },
+            text = { Text(stringResource(R.string.private_download_message)) },
+            confirmButton = {
+                TextButton(onClick = { viewModel.confirmPrivateDownload() }) {
+                    Text(stringResource(R.string.downloads_download))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.cancelPrivateDownload() }) {
+                    Text(stringResource(R.string.downloads_cancel))
+                }
+            },
         )
     }
 

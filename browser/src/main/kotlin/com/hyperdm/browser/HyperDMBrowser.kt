@@ -1,7 +1,11 @@
 package com.hyperdm.browser
 
 import android.util.Log
+import com.hyperdm.browser.manage.SiteProtectionLevelSource
+import com.hyperdm.browser.navigation.popup.AdRuleMatcher
+import com.hyperdm.browser.navigation.redirect.NavigationAdRuleMatcher
 import com.hyperdm.browser.observation.DocumentObserver
+import com.hyperdm.browser.protection.ProtectionLevel
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import org.json.JSONObject
@@ -21,6 +25,12 @@ import org.mozilla.geckoview.WebExtension
  */
 class HyperDMBrowser(
     private val runtime: GeckoRuntime,
+    private val adRules: AdRuleMatcher = AdRuleMatcher { false },
+    private val navigationAdRules: NavigationAdRuleMatcher = NavigationAdRuleMatcher { false },
+    private val popupExceptionAllowed: (sourceSite: String, destinationOrigin: String) -> Boolean =
+        { _, _ -> false },
+    private val protectionLevel: SiteProtectionLevelSource =
+        SiteProtectionLevelSource { ProtectionLevel.STANDARD },
 ) {
 
     private val _observations = MutableSharedFlow<com.hyperdm.core.media.MediaObservation>(
@@ -153,6 +163,10 @@ class HyperDMBrowser(
                     ?.let(documentObserver::onTabUnregistered)
                 privateContextId?.let { runtime.storageController.clearDataForSessionContext(it) }
             },
+            adRules = adRules,
+            navigationAdRules = navigationAdRules,
+            popupExceptionAllowed = popupExceptionAllowed,
+            protectionLevel = protectionLevel,
         )
         try {
             session.open(runtime)

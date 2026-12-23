@@ -85,6 +85,13 @@ data class PopupRequest(
     val disposition: RequestDisposition = RequestDisposition.NEW_TAB,
     val tabId: String,
     val documentId: String,
+    /**
+     * Registrable site key of the page that requested the popup, when known.
+     *
+     * Consulted only for saved popup exceptions ([PopupPolicy]); it is never rendered or
+     * logged. Null means the source site could not be resolved, so no exception can match.
+     */
+    val sourceSite: String? = null,
 )
 
 /** The decisions a [PopupPolicy] can produce. */

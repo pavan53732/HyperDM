@@ -35,4 +35,18 @@
     <string name="browserdata_clear_all_title">Clear all history?</string>
     <string name="browserdata_clear_all_message">This removes all %1$d history entries. This cannot be undone.</string>
     <string name="browserdata_cancel">Cancel</string>
+
+    <!-- Clear browsing data -->
+    <string name="clear_data_title">Clear browsing data</string>
+    <string name="clear_data_history">Browsing history</string>
+    <string name="clear_data_cookies">Cookies and site data</string>
+    <string name="clear_data_cache">Cached images and files</string>
+    <string name="clear_data_site_data">Site settings and permissions</string>
+    <string name="clear_data_clear">Clear</string>
+    <string name="clear_data_nothing">Nothing was cleared</string>
+    <string name="clear_data_cleared">Cleared: %1$s</string>
+    <string name="clear_data_error">Error: %1$s</string>
+    <string name="clear_data_running">Clearing...</string>
+    <string name="clear_data_confirm_title">Clear browsing data?</string>
+    <string name="clear_data_confirm_message">This removes the selected data from this device. This cannot be undone.</string>
 </resources>

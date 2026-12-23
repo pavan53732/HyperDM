@@ -16,6 +16,7 @@ import com.hyperdm.browser.navigation.popup.RequestDisposition
 import com.hyperdm.browser.navigation.popup.TimeoutSource
 import com.hyperdm.browser.navigation.popup.Urls
 import com.hyperdm.browser.navigation.popup.UserActivation
+import com.hyperdm.browser.manage.SiteProtectionLevelSource
 import com.hyperdm.browser.navigation.redirect.DefaultSiteKeyProvider
 import com.hyperdm.browser.navigation.redirect.NavigationAdRuleMatcher
 import com.hyperdm.browser.navigation.redirect.NavigationTrigger
@@ -27,6 +28,7 @@ import com.hyperdm.browser.navigation.redirect.NavigationRequest as RedirectNavi
 import com.hyperdm.browser.navigation.redirect.BlockReason as RedirectBlockReason
 import com.hyperdm.browser.protection.ApprovalDisposition
 import com.hyperdm.browser.protection.NavigationPolicyOutcome
+import com.hyperdm.browser.protection.ProtectionLevel
 import com.hyperdm.browser.protection.SiteKey
 import com.hyperdm.browser.protection.TabProtectionController
 import com.hyperdm.browser.protection.BlockReason as ProtectionBlockReason
@@ -99,10 +101,42 @@ class LiveNavigationPolicyHooks(
     private val recorder: BlockRecorder = BlockRecorder.NoOp,
     private val clock: () -> Long = System::currentTimeMillis,
     private val currentUrl: () -> String = { context.sourceOrigin ?: "" },
+    private val popupExceptionAllowed: (sourceSite: String, destinationOrigin: String) -> Boolean =
+        { _, _ -> false },
+    private val protectionLevel: SiteProtectionLevelSource =
+        SiteProtectionLevelSource { ProtectionLevel.STANDARD },
 ) : NavigationPolicyHooks {
 
-    private val redirectPolicy = RedirectPolicy(navigationAdRules, siteKeyProvider)
-    private val popupPolicy = PopupPolicy(context, adRules, timeout, recorder, clock)
+    /**
+     * True when the current site is relaxed: either the tab's temporary relaxation ("Page
+     * broken?") or a durable per-site preference. Relaxed sites skip ad-rule gating only;
+     * popup, hand-off, external-launch, and scheme safeguards stay active.
+     */
+    private fun isRelaxed(): Boolean {
+        if (protection.snapshot().level == ProtectionLevel.RELAXED) return true
+        val url = currentUrl()
+        if (url.isBlank()) return false
+        return protectionLevel.levelFor(SiteKey(siteKeyProvider.siteKey(url))) ==
+            ProtectionLevel.RELAXED
+    }
+
+    /** Ad-rule matchers with the site's protection level applied. */
+    private val effectiveAdRules = AdRuleMatcher { request -> !isRelaxed() && adRules.matches(request) }
+
+    private val effectiveNavigationAdRules = NavigationAdRuleMatcher { url ->
+        !isRelaxed() && navigationAdRules.matchesNavigationAdRule(url)
+    }
+
+    private val redirectPolicy = RedirectPolicy(effectiveNavigationAdRules, siteKeyProvider)
+
+    private val popupPolicy = PopupPolicy(
+        context = context,
+        adRules = effectiveAdRules,
+        timeout = timeout,
+        recorder = recorder,
+        clock = clock,
+        popupExceptionAllowed = popupExceptionAllowed,
+    )
 
     private val _pendingHandoff = MutableStateFlow<HandoffApproval?>(null)
 
@@ -189,6 +223,7 @@ class LiveNavigationPolicyHooks(
             disposition = RequestDisposition.NEW_TAB,
             tabId = context.tabId,
             documentId = context.currentDocumentId,
+            sourceSite = currentUrl().takeIf { it.isNotBlank() }?.let(siteKeyProvider::siteKey),
         )
         val decision = popupPolicy.decide(popupRequest, act)
         mirrorPopupOutcome(popupRequest, act, decision)
@@ -474,7 +509,7 @@ class LiveNavigationPolicyHooks(
                 protection.onNavigationPolicyOutcome(NavigationPolicyOutcome.Allowed)
 
             PopupDecision.SILENT_BLOCK -> {
-                val adMatch = adRules.matches(request)
+                val adMatch = effectiveAdRules.matches(request)
                 protection.onNavigationPolicyOutcome(
                     NavigationPolicyOutcome.Blocked(
                         reason = if (adMatch) {

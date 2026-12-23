@@ -61,6 +61,7 @@ fun SiteControlsScreen(
     onToggleNetworkFiltering: (String, Boolean) -> Unit,
     onToggleCosmeticRules: (String, Boolean) -> Unit,
     onToggleOverlayNeutralization: (String, Boolean) -> Unit,
+    onSetProtectionLevel: (String, Boolean) -> Unit,
     onUndoRelaxation: () -> Unit,
     onRevokeException: (String, String) -> Unit,
     onBack: (() -> Unit)? = null,
@@ -138,6 +139,7 @@ fun SiteControlsScreen(
                         onToggleNetworkFiltering = onToggleNetworkFiltering,
                         onToggleCosmeticRules = onToggleCosmeticRules,
                         onToggleOverlayNeutralization = onToggleOverlayNeutralization,
+                        onSetProtectionLevel = onSetProtectionLevel,
                     )
                 }
             }
@@ -181,6 +183,7 @@ fun SiteControlsScreen(
         onToggleNetworkFiltering = viewModel::setNetworkFiltering,
         onToggleCosmeticRules = viewModel::setCosmeticRules,
         onToggleOverlayNeutralization = viewModel::setOverlayNeutralization,
+        onSetProtectionLevel = viewModel::setProtectionLevel,
         onUndoRelaxation = viewModel::undoRelaxation,
         onRevokeException = viewModel::revokeException,
         onBack = onBack,
@@ -246,6 +249,7 @@ private fun SiteOverrideCard(
     onToggleNetworkFiltering: (String, Boolean) -> Unit,
     onToggleCosmeticRules: (String, Boolean) -> Unit,
     onToggleOverlayNeutralization: (String, Boolean) -> Unit,
+    onSetProtectionLevel: (String, Boolean) -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -277,6 +281,12 @@ private fun SiteOverrideCard(
                 )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            ToggleRow(
+                label = stringResource(R.string.site_toggle_protection_level),
+                description = stringResource(R.string.site_toggle_protection_level_description),
+                checked = row.relaxed,
+                onCheckedChange = { onSetProtectionLevel(row.siteKey, it) },
+            )
             ToggleRow(
                 label = stringResource(R.string.site_toggle_network_filtering),
                 description = stringResource(R.string.site_toggle_network_filtering_description),

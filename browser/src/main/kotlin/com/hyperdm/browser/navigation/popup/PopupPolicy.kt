@@ -56,6 +56,8 @@ class PopupPolicy(
     private val timeout: ApprovalTimeout = ApprovalTimeout(),
     private val recorder: BlockRecorder = BlockRecorder.NoOp,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val popupExceptionAllowed: (sourceSite: String, destinationOrigin: String) -> Boolean =
+        { _, _ -> false },
 ) {
 
     private val _approval = MutableStateFlow<ApprovalChipState?>(null)
@@ -89,6 +91,17 @@ class PopupPolicy(
             // active regardless of activation.
             record(BlockReason.NON_HTTP_SCHEME, request)
             return PopupDecision.SILENT_BLOCK
+        }
+
+        // A saved user exception (source site -> exact destination origin) allows the popup
+        // before any unsolicited-popup blocking. It only applies to new-tab popups: a
+        // same-tab fallback is an ordinary navigation and is judged by the redirect policy.
+        val sourceSite = request.sourceSite
+        if (request.disposition == RequestDisposition.NEW_TAB &&
+            sourceSite != null &&
+            popupExceptionAllowed(sourceSite, request.destination)
+        ) {
+            return PopupDecision.ALLOW_NEW_TAB
         }
 
         val target = activation.target

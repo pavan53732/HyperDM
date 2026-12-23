@@ -18,6 +18,8 @@
     <string name="site_undo">Undo</string>
     <string name="site_toggle_network_filtering">Network filtering</string>
     <string name="site_toggle_network_filtering_description">Blocks ad and tracker requests on this site.</string>
+    <string name="site_toggle_protection_level">Relax protection</string>
+    <string name="site_toggle_protection_level_description">Skips ad-rule blocking for this site. Popup and redirect safeguards stay on.</string>
     <string name="site_toggle_cosmetic_rules">Cosmetic rules</string>
     <string name="site_toggle_cosmetic_rules_description">Hides leftover ad banners and placeholders.</string>
     <string name="site_toggle_overlay_neutralization">Overlay neutralization</string>

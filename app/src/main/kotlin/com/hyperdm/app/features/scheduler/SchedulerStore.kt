@@ -1,6 +1,9 @@
 package com.hyperdm.app.features.scheduler
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -71,6 +74,7 @@ class SchedulerStore @Inject constructor(
         context.schedulerDataStore.edit { prefs ->
             prefs[jobsKey] = prefs[jobsKey].orEmpty() + encode(job)
         }
+        scheduleAlarm(context, job)
         return true
     }
 
@@ -95,7 +99,33 @@ class SchedulerStore @Inject constructor(
         }
     }
 
+    /**
+     * Validates [url] as an http(s) link with a host and returns a clean, DownloadJob-ready URL:
+     * normalized scheme/host, no userinfo (credentials), no fragment, pipes rejected. Returns null
+     * for blank, non-http(s), hostless, or pipe-containing input. The raw input is never logged.
+     *
+     * Intended for callers (e.g. MainActivity's `onRunNow`) that want to validate a scheduled
+     * job's URL before enqueuing a direct download. This store only validates and normalizes; it
+     * does not enqueue into DownloadQueue or trigger WorkManager. Browser navigation remains the
+     * caller's responsibility: `onRunNow` in MainActivity still does `PendingOpenUrl.set(url);
+     * go(ROUTE_BROWSER)`. Passing the URL through `cleanUrl` first keeps that browser-bound URL
+     * free of credentials and fragments.
+     */
+    fun cleanUrl(url: String): String? = normalizeUrl(url)
+
     private companion object {
+        fun scheduleAlarm(context: Context, job: ScheduledJob) {
+            val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val intent = Intent(context, SchedulerAlarmReceiver::class.java)
+            val pi = PendingIntent.getBroadcast(
+                context, job.id.hashCode(), intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            runCatching {
+                alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, job.runAtEpochMs, pi)
+            }
+        }
+
         const val SEP = '|'
 
         fun encode(job: ScheduledJob): String = buildString {

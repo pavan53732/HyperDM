@@ -172,8 +172,14 @@ class GeckoTabEngineFactory(
             session.close()
             return
         }
-        // Drop the document so a returned renderer keeps no DOM or media state.
+        // Reset the renderer so the next tab leasing it inherits no renderer state from this tab:
+        //   - clear back/forward session history (GeckoSession.purgeHistory) and the mirrored
+        //     canGoBack/canGoForward state,
+        //   - drop the document (about:blank, no DOM/media/title state),
+        //   - reset protection to Standard with no stale relaxation, blocks, approvals or notices.
+        session.purgeHistory()
         session.loadUrl(ABOUT_BLANK)
+        session.protection.close()
         synchronized(lock) { idle.addLast(session) }
     }
 

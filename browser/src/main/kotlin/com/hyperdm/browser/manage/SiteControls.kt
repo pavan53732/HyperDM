@@ -186,10 +186,21 @@ class SiteControlStore(
 
     /** Revokes one saved exception. Returns true when it existed. */
     fun revokePopupException(sourceSite: SiteKey, destinationOrigin: String): Boolean {
-        val origin = normalizeOrigin(destinationOrigin) ?: destinationOrigin
+        val origin = normalizeOrigin(destinationOrigin) ?: return false
         val removed = popupExceptions.remove(SavedPopupException(sourceSite, origin)) != null
         if (removed) persistence?.removePopupException(sourceSite.value, origin)
         return removed
+    }
+
+    /**
+     * Consults saved exceptions before blocking: true when popups from [sourceSite] to
+     * [destinationOrigin] are allowed by a saved exception. The popup policy calls this before
+     * blocking an unsolicited popup. Only hosts/origins are compared; full URLs are never
+     * rendered or logged here.
+     */
+    fun isPopupExceptionAllowed(sourceSite: SiteKey, destinationOrigin: String): Boolean {
+        val origin = normalizeOrigin(destinationOrigin) ?: return false
+        return popupExceptions.containsKey(SavedPopupException(sourceSite, origin))
     }
 }
 
@@ -199,6 +210,13 @@ class SiteControlStore(
  * Effective level: RELAXED whenever the tab is currently temporarily relaxed ("Page broken?" /
  * Undo), otherwise the durable per-site control preference. This is the interface hook the
  * protection and navigation layers consult.
+ *
+ * Reads: [levelFor] resolves the effective level (temporary tab relaxation wins, then the
+ * durable store preference). Writes: [applyProtectionLevel] applies a user-chosen Standard /
+ * Relaxed level to the bound tab controller and persists it via [SiteControlStore].
+ * Durable cross-tab enforcement requires the navigation-policy layer to consult [levelFor];
+ * that navigation-policy integration is not present in this repository and is out of scope
+ * here (see NavigationPolicyOutcome).
  */
 class ProtectionLevelHook(
     private val tabProtection: () -> TabProtectionController?,
@@ -212,5 +230,33 @@ class ProtectionLevelHook(
         } else {
             siteControls.stateFor(site).protectionLevel
         }
+    }
+
+    /**
+     * Applies a user-chosen per-site protection level to the live tab controller and persists it.
+     *
+     * [ProtectionLevel.RELAXED] relaxes the bound tab for [site] through
+     * [TabProtectionController.relaxForSite]; [ProtectionLevel.STANDARD] clears any temporary
+     * relaxation for the tab through [TabProtectionController.undoRelaxation] so the durable
+     * standard level takes effect. The durable preference is always persisted via
+     * [SiteControlStore.setProtectionLevel] and re-consulted by [levelFor] on every tab and
+     * reload, so it survives process death.
+     *
+     * The per-tab controller application is scoped to the tab this hook is bound to and is
+     * temporary by the controller's own invariants (expires after 10 minutes, Undo, or
+     * navigation away). It is not a substitute for navigation-policy enforcement of the durable
+     * level, which is out of scope here.
+     *
+     * @return the effective level for [site] after applying (same as [levelFor]).
+     */
+    fun applyProtectionLevel(site: SiteKey, level: ProtectionLevel): ProtectionLevel {
+        require(site.value.isNotBlank()) { "site must not be blank" }
+        val tab = tabProtection()
+        when (level) {
+            ProtectionLevel.RELAXED -> tab?.relaxForSite(site)
+            ProtectionLevel.STANDARD -> tab?.undoRelaxation()
+        }
+        siteControls.setProtectionLevel(site, level)
+        return levelFor(site)
     }
 }

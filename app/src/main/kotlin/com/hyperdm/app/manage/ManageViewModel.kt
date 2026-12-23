@@ -11,6 +11,7 @@ import com.hyperdm.browser.manage.HistoryEntry
 import com.hyperdm.browser.manage.HistoryPersistence
 import com.hyperdm.browser.manage.ImportedBookmark
 import com.hyperdm.browser.manage.ImportedLink
+import com.hyperdm.browser.manage.PrivateDownloadGate
 import com.hyperdm.browser.manage.SiteControlState
 import com.hyperdm.browser.manage.SiteControlStore
 import com.hyperdm.browser.protection.SiteKey
@@ -49,6 +50,7 @@ class ManageViewModel @Inject constructor(
     history: BrowserHistory,
     bookmarks: BookmarkStore,
     siteControls: SiteControlStore,
+    gate: PrivateDownloadGate,
 ) : ViewModel() {
 
     private val coordinator = ManageCoordinator(
@@ -56,6 +58,7 @@ class ManageViewModel @Inject constructor(
         siteControls = siteControls,
         history = history,
         bookmarks = bookmarks,
+        gate = gate,
     )
 
     private val _bookmarks = MutableStateFlow<List<Bookmark>>(emptyList())
@@ -167,25 +170,31 @@ class ManageViewModel @Inject constructor(
     }
 
     // --------------------------------------------------------------- bookmarks / history
+    //
+    // Every mutation below can reach Room through the persistence adapters, so it runs on
+    // Dispatchers.IO and refreshes the visible state back on the main thread.
 
     fun addBookmarkFromTab(tabId: String) {
-        coordinator.addBookmark(tabId)
-        refresh()
+        mutate { coordinator.addBookmark(tabId) }
     }
 
     fun deleteBookmark(id: String) {
-        coordinator.removeBookmark(id)
-        refresh()
+        mutate { coordinator.removeBookmark(id) }
     }
 
     fun deleteHistory(id: String) {
-        coordinator.removeHistoryEntry(id)
-        refresh()
+        mutate { coordinator.removeHistoryEntry(id) }
     }
 
     fun clearHistory() {
-        coordinator.clearHistory()
-        refresh()
+        mutate { coordinator.clearHistory() }
+    }
+
+    private fun mutate(block: () -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            block()
+            withContext(Dispatchers.Main) { refresh() }
+        }
     }
 
     // --------------------------------------------------------------- import / export
@@ -205,8 +214,8 @@ class ManageViewModel @Inject constructor(
     // --------------------------------------------------------------- private download gate
 
     fun requestDownloadConsent() {
-        coordinator.requestDownloadConsent()
-        _consentGranted.value = true
+        // The gate holds the one-shot approval, so the browser's download flow can use it.
+        _consentGranted.value = coordinator.approvePrivateDownload()
         refresh()
     }
 

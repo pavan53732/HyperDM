@@ -4,6 +4,15 @@ Read-only audit of the browser, media, download, storage, and UI layers against
 [PROJECT_PLAN.md](PROJECT_PLAN.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
 
 > **Status note (2026-12-18):** this is a point-in-time snapshot from 2026-12-16. Findings may have been fixed since; later verified results are tracked in [VERIFICATION_REPORT.md](VERIFICATION_REPORT.md). The seven-module graph the audit covers still matches `settings.gradle.kts`. 16 KB runtime coverage remains NOT VERIFIED, and the new instrumentation gates are PENDING.
+>
+> **Remediation status (2026-12-22), partial:** B6 is partly addressed - `ProtectionLevelHook` is
+> now constructed and consulted by the navigation guard, and Standard/Relaxed is editable on the
+> Site protection screen, but the per-site network/cosmetic/overlay/JS/cookie/notification fields
+> are still state only. B7 is addressed at the policy level: saved popup exceptions are consulted
+> before an unsolicited popup is blocked and can be created from the protection panel. B9 (private
+> download consent), B13 (ad-notice Proceed navigates) and B17 (Back in page history) are
+> addressed. M1's enrichment scheduling is wired, but M2 (an HLS/DASH transfer path) remains
+> open. Treat the individual rows below as the 2026-12-16 evidence.
 
 - **Method:** three parallel read-only layer reviews (browser/engine, media pipeline,
   downloads/storage) plus a lead pass over every `:app` screen. No code was edited for this

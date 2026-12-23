@@ -24,8 +24,9 @@ enum class FailureClass {
  * - 429 and 5xx are transient (rate limit / server-side failure).
  * - 401, 403 (refused access) and 410 (expired source) require user action.
  * - Other 4xx responses are permanent client errors.
- * - Transport errors (timeouts, refused connections, unknown hosts, TLS errors, I/O) are
- *   transient; a cancellation is never classified here.
+ * - Transport errors (timeouts, refused connections, unknown hosts, TLS errors, generic I/O) are
+ *   transient; disk-full / ENOSPC / insufficient-storage I/O errors are permanent (do not retry).
+ *   A cancellation is never classified here.
  */
 object FailureClassifier {
 
@@ -39,8 +40,19 @@ object FailureClassifier {
 
     fun classify(error: Throwable): FailureClass = when (error) {
         is SocketTimeoutException, is ConnectException, is UnknownHostException,
-        is SSLException, is IOException -> FailureClass.TRANSIENT
+        is SSLException -> FailureClass.TRANSIENT
+        is IOException -> if (isDiskFull(error)) FailureClass.PERMANENT else FailureClass.TRANSIENT
         else -> FailureClass.PERMANENT
+    }
+
+    private fun isDiskFull(error: IOException): Boolean {
+        val message = error.message ?: return false
+        val lower = message.lowercase()
+        return lower.contains("enospc") ||
+            lower.contains("no space left") ||
+            lower.contains("insufficient storage") ||
+            lower.contains("disk full") ||
+            lower.contains("disk quota exceeded")
     }
 
     /** Seconds from a `Retry-After` header when it carries a delta-seconds value. */

@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -40,6 +41,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.hyperdm.app.R
 import com.hyperdm.app.ui.theme.data
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -167,6 +169,12 @@ fun OverlayVideoPlayer(
         }
     }
 
+    // The controller owns an ExoPlayer with native codecs; release it when the overlay leaves
+    // composition or the URI (and therefore the controller keyed on it) changes.
+    DisposableEffect(controller) {
+        onDispose { controller.release() }
+    }
+
     val sliderValue = dragPositionMs ?: positionMs.toFloat()
     val sliderMax = maxOf(durationMs, 1L).toFloat()
 
@@ -196,7 +204,7 @@ fun OverlayVideoPlayer(
             IconButton(onClick = onClose) {
                 Icon(
                     Icons.Filled.Close,
-                    contentDescription = "Close player",
+                    contentDescription = stringResource(R.string.player_close),
                     tint = Color.White,
                 )
             }
@@ -241,7 +249,9 @@ fun OverlayVideoPlayer(
                 IconButton(onClick = { controller.togglePlayPause() }) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        contentDescription = stringResource(
+                            if (isPlaying) R.string.player_pause else R.string.player_play,
+                        ),
                         tint = Color.White,
                     )
                 }

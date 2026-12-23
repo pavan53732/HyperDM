@@ -315,6 +315,8 @@ fun ProtectionPanel(
     onUndo: () -> Unit,
     onRelax: () -> Unit,
     onClose: () -> Unit,
+    pendingPopupOrigin: String? = null,
+    onAllowPopup: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -431,6 +433,19 @@ fun ProtectionPanel(
                 }
             }
             HorizontalDivider()
+            pendingPopupOrigin?.let { origin ->
+                // A saved exception is exact (source site -> destination origin) and is
+                // consulted before an unsolicited popup is blocked.
+                val host = hostOnly(origin) ?: stringResource(R.string.protection_unknown_site)
+                TextButton(
+                    onClick = onAllowPopup,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.protection_allow_popups_to, host))
+                }
+            }
             Text(
                 stringResource(R.string.protection_recently_blocked),
                 style = MaterialTheme.typography.labelMedium,

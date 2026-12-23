@@ -23,9 +23,9 @@ Surfaces already present before this lane (read-only verification against source
 | Settings hub with detail routes (about, site controls, transfers, AI ranking) | `app/src/main/kotlin/com/hyperdm/app/settings/SettingsHubScreen.kt`; `MainActivity.kt:232-263`, `:281-283` |
 | Navigation skeleton — 4 bottom tabs, NavHost, stable route ids | `MainActivity.kt:145-270`; route constants `:366-374` |
 
-`features/` does not exist at this HEAD. Six workers add it under `app/src/main/kotlin/com/hyperdm/features/`
-(or the module the lead chooses); no worker edits `MainActivity.kt`, `DownloadsScreen.kt`,
-`DownloadsViewModel.kt` or `BrowserScreen.kt`.
+`features/` exists under `app/src/main/kotlin/com/hyperdm/features/` (drawer, scheduler,
+bookmarks, history, browseractions, pageresources); no worker edits `MainActivity.kt`,
+`DownloadsScreen.kt`, `DownloadsViewModel.kt` or `BrowserScreen.kt`.
 
 ## 2. Contracts being added by six workers (EXACT public signatures)
 
@@ -39,11 +39,12 @@ enum class DownloadCategory {
 }
 fun DownloadJob.matchesCategory(category: DownloadCategory): Boolean
 @Composable fun DownloadsDrawer(
-    current: DownloadCategory?,
+    current: DownloadCategory,
     onSelect: (DownloadCategory) -> Unit,
     onDownloads: () -> Unit,
     onSettings: () -> Unit,
     onManage: () -> Unit,
+    drawerState: DrawerState = rememberDrawerState(DrawerValue.Closed),
     content: @Composable () -> Unit,
 )
 @Composable fun CategoryDownloadsScreen(category: DownloadCategory, onBack: () -> Unit)
@@ -109,11 +110,11 @@ existing `go`/`openDetail` helpers. Suggested ids (no collisions with `:366-374`
 | Route id | Screen | Wiring |
 |---|---|---|
 | `feature/drawer/category/{category}` | `CategoryDownloadsScreen` | Parse enum name from arg; `onBack = { navController.popBackStack() }`. Install `DownloadsDrawer` as the downloads-home wrapper: `onSelect` → `go("feature/drawer/category/$name")`, `onDownloads` → `go(ROUTE_DOWNLOADS)`, `onSettings` → `go(ROUTE_SETTINGS)`, `onManage` → `go(ROUTE_MANAGE)` |
-| `feature/scheduler` | `SchedulerScreen` | `onBack` pop; `onRunNow` → enqueue via existing downloads queue, then `go(ROUTE_DOWNLOADS)` |
+| `feature/scheduler` | `SchedulerScreen` | `onBack` pop; `onRunNow` → `SchedulerStore.cleanUrl(job.url)` re-validates the stored link, then `PendingOpenUrl.set(url)` and `go(ROUTE_BROWSER)` (opens the job URL in the browser, not the downloads queue) |
 | `feature/bookmarks` | `BookmarksScreen` | `onBack` pop; `onOpenUrl` → `PendingOpenUrl.set(url)` (see `PendingOpenUrl.kt`) and `go(ROUTE_BROWSER)` |
 | `feature/history` | `HistoryScreen` | same as bookmarks |
-| `feature/clipboard` | `ClipboardLinksScreen` | `onOpenLinks` → open all via `PendingOpenUrl` (one at a time) + browser; `onOpenUrl` → single open |
-| `feature/resources` | `PageResourcesScreen` | Call site supplies `title` and `rows` from page data; `onBack` pop |
+| `feature/clipboard-links` | `ClipboardLinksScreen` | `onOpenLinks` → open all via `PendingOpenUrl` (one at a time) + browser; `onOpenUrl` → single open |
+| `feature/page-resources` | `PageResourcesScreen` | Call site supplies `title` and `rows` from page data; `onBack` pop |
 | `feature/qr` | `QrFallbackScreen` | `onOpenUrl` → `PendingOpenUrl.set(url)` + `go(ROUTE_BROWSER)`; `onBack` pop |
 
 `BrowserScreen.kt` overflow (`BrowserOverflowMenu`, `:734-793`) additions — one `OverflowItem`
@@ -131,7 +132,7 @@ each, matching the reference long list (`PHONE_NOTES.md:27`; `SCREEN_MAP.md:92`)
 These require new callback params on `BrowserScreen`/`BrowserToolbar`/`BrowserOverflowMenu`
 (lead-owned) and corresponding `onX` forwarding from `MainActivity`. Scheduler is reached from the
 drawer/SCHEDULER tab, not the browser overflow. Do not add password manager, Grabber, custom DNS,
-cookie import, translate or ad-block rows — see §5.
+cookie import or ad-block rows — see §5.
 
 ## 4. Boundary to Buff (downloads stream)
 
@@ -158,7 +159,6 @@ contract of record for this lane. If Buff's type is kept, reference it by fully-
 | Password manager (PIN/biometrics) | Separate security feature; explicit non-goal in `SCREEN_MAP.md` browser overflow |
 | Userscripts | Separate extension system (`SCREEN_MAP.md:81`, `:201`) |
 | Real camera QR scanner | Requires camera permission + ML decoder; `QrFallbackScreen` is a manual-entry fallback only |
-| Translate engine | `translate_bar`/`bottom_sheet_translation` require a translation backend. **Translate is intentionally omitted, not faked** — no stub or mock translation is shipped |
 
 Also out: domain-to-app mapping, cosmetic element hiding, image search, overlay video player,
 Grabber, custom DNS, cookie import — each is a separate feature (`docs/LONG_PRESS_MENU_PLAN.md:112-115`).
@@ -173,11 +173,13 @@ Grabber, custom DNS, cookie import — each is a separate feature (`docs/LONG_PR
 6. Placeholder scan: grep `features/` and changed files for `TODO`, `FIXME`, `placeholder`, `lorem`, `UnavailableAction`, `stub` — no results tolerated in shipped code.
 7. Verify each contract signature above compiles at its call site before claiming any feature integrated.
 
-STATUS: contracts published; integrated and device-verified (drawer, scheduler, bookmarks,
-history, QR, clipboard links, page resources, clone tab, clear data, overlay player, translate).
-Screenshots: captures/hyperdm/47-59. Build: compileDebugKotlin + assembleDebug pass;
-JVM suites 426 tests / 0 failures. Real camera QR and torrent engine remain deliberately
-unimplemented (documented above).
+STATUS: contracts published; all six worker feature folders are implemented under `features/`
+(drawer, scheduler, bookmarks, history, browseractions, pageresources) and wired into
+`MainActivity.AppNav` (routes `feature/scheduler`, `feature/bookmarks`, `feature/history`,
+`feature/clipboard-links`, `feature/page-resources`, `feature/qr`, plus `feature/drawer/category/{category}`).
+Translate is implemented as outbound page translation via `features/browseractions/Translate.kt`
+(an `ACTION_VIEW` intent to a public translation service; no translation engine is shipped).
+Real camera QR and torrent engine remain deliberately unimplemented (documented above).
 
 ## Post-integration closures (Hermes lane)
 

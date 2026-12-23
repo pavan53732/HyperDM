@@ -1,6 +1,7 @@
 package com.hyperdm.app.features.browserdata
 
 import android.app.Application
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,21 +33,32 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.hyperdm.app.R
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
-import com.hyperdm.browser.manage.HistoryPersistence
+import com.hyperdm.browser.manage.BrowserHistory
+import com.hyperdm.browser.tabs.GeckoTabEngine
+import com.hyperdm.browser.tabs.TabManager
+import com.hyperdm.media.MediaCatalogRegistry
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.StorageController
 import javax.inject.Inject
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /** What the user can clear; each maps to a real store or a Gecko clearing flag. */
 enum class ClearKind {
@@ -65,8 +77,10 @@ data class ClearOutcome(
 @HiltViewModel
 class ClearBrowsingDataViewModel @Inject constructor(
     application: Application,
-    private val persistence: HistoryPersistence,
+    private val history: BrowserHistory,
     private val runtime: GeckoRuntime,
+    private val catalogs: MediaCatalogRegistry,
+    private val tabManager: TabManager,
 ) : AndroidViewModel(application) {
 
     private val _kinds = MutableStateFlow(
@@ -94,9 +108,23 @@ class ClearBrowsingDataViewModel @Inject constructor(
             var error: String? = null
 
             if (ClearKind.HISTORY in chosen) {
-                runCatching { persistence.clear() }
-                    .onSuccess { cleared += ClearKind.HISTORY }
-                    .onFailure { error = it.message }
+                try {
+                    // BrowserHistory mirrors every mutation to Room, whose adapter bridges
+                    // to suspend DAO calls: clear off the main thread.
+                    withContext(Dispatchers.Default) { history.clear() }
+                    // The recorded list is gone; also drop each live session's in-memory
+                    // back/forward stack so Back cannot resurrect a cleared visit.
+                    withContext(Dispatchers.Main) {
+                        tabManager.entries.value.forEach { entry ->
+                            (tabManager.engineFor(entry.tabId) as? GeckoTabEngine)
+                                ?.session
+                                ?.purgeHistory()
+                        }
+                    }
+                    cleared += ClearKind.HISTORY
+                } catch (e: Exception) {
+                    error = e.message
+                }
             }
 
             val geckoKinds = chosen.filter { it != ClearKind.HISTORY }
@@ -116,14 +144,32 @@ class ClearBrowsingDataViewModel @Inject constructor(
                         StorageController.ClearFlags.SITE_SETTINGS or
                         StorageController.ClearFlags.SITE_DATA
                 }
-                runCatching { runtime.storageController.clearData(flags) }
-                    .onSuccess { cleared += geckoKinds }
-                    .onFailure { error = it.message }
+                try {
+                    runtime.storageController.clearData(flags).awaitValue()
+                    cleared += geckoKinds
+                    // Cached/site data can invalidate the media the catalogs still hold.
+                    catalogs.prune(emptySet())
+                } catch (e: Exception) {
+                    error = e.message
+                }
             }
 
             _outcome.value = ClearOutcome(cleared, error)
             _running.value = false
         }
+    }
+
+    private suspend fun <T> GeckoResult<T>.awaitValue(): T? = suspendCancellableCoroutine { cont ->
+        accept(
+            { value -> if (cont.isActive) cont.resume(value) },
+            { cause ->
+                if (cont.isActive) {
+                    cont.resumeWithException(
+                        cause ?: IllegalStateException("Gecko operation failed without a cause"),
+                    )
+                }
+            },
+        )
     }
 }
 
@@ -143,7 +189,7 @@ fun ClearBrowsingDataScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "Clear browsing data",
+                        text = stringResource(R.string.clear_data_title),
                         style = MaterialTheme.typography.titleMedium,
                     )
                 },
@@ -151,7 +197,7 @@ fun ClearBrowsingDataScreen(
                     IconButton(onClick = onBack) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = stringResource(R.string.browserdata_back),
                             tint = HyperDMSemanticColors.onToolbar,
                         )
                     }
@@ -183,7 +229,7 @@ fun ClearBrowsingDataScreen(
                         onCheckedChange = { viewModel.toggle(kind) },
                     )
                     Text(
-                        text = kind.label(),
+                        text = stringResource(kind.labelRes()),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
@@ -197,20 +243,28 @@ fun ClearBrowsingDataScreen(
                     .fillMaxWidth()
                     .heightIn(min = 48.dp),
             ) {
-                Icon(Icons.Filled.DeleteForever, contentDescription = null, modifier = Modifier.size(20.dp))
-                Text(text = "Clear", modifier = Modifier.padding(start = 10.dp))
+                Icon(
+                    Icons.Filled.DeleteForever,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = stringResource(R.string.clear_data_clear),
+                    modifier = Modifier.padding(start = 10.dp),
+                )
             }
 
             outcome?.let { result ->
-                val clearedLabel = if (result.cleared.isEmpty()) {
-                    "Nothing was cleared"
+                val labels = mutableListOf<String>()
+                result.cleared.forEach { labels += stringResource(it.labelRes()) }
+                val clearedLabel = if (labels.isEmpty()) {
+                    stringResource(R.string.clear_data_nothing)
                 } else {
-                    "Cleared: " + result.cleared.joinToString(", ") { it.label() }
+                    stringResource(R.string.clear_data_cleared, labels.joinToString(", "))
                 }
-                val message = buildString {
-                    append(clearedLabel)
-                    result.error?.let { append("\nError: ").append(it) }
-                }
+                val message = result.error?.let { reason ->
+                    clearedLabel + "\n" + stringResource(R.string.clear_data_error, reason)
+                } ?: clearedLabel
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodySmall,
@@ -224,7 +278,10 @@ fun ClearBrowsingDataScreen(
 
             if (running) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("Clearing…", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = stringResource(R.string.clear_data_running),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }
@@ -233,8 +290,8 @@ fun ClearBrowsingDataScreen(
     if (confirmOpen) {
         AlertDialog(
             onDismissRequest = { confirmOpen = false },
-            title = { Text("Clear browsing data?") },
-            text = { Text("This removes the selected data from this device. This cannot be undone.") },
+            title = { Text(stringResource(R.string.clear_data_confirm_title)) },
+            text = { Text(stringResource(R.string.clear_data_confirm_message)) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -242,21 +299,22 @@ fun ClearBrowsingDataScreen(
                         viewModel.clearAll()
                     },
                 ) {
-                    Text("Clear")
+                    Text(stringResource(R.string.clear_data_clear))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { confirmOpen = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.browserdata_cancel))
                 }
             },
         )
     }
 }
 
-private fun ClearKind.label(): String = when (this) {
-    ClearKind.HISTORY -> "Browsing history"
-    ClearKind.COOKIES -> "Cookies and site data"
-    ClearKind.CACHE -> "Cached images and files"
-    ClearKind.SITE_DATA -> "Site settings and permissions"
+@StringRes
+private fun ClearKind.labelRes(): Int = when (this) {
+    ClearKind.HISTORY -> R.string.clear_data_history
+    ClearKind.COOKIES -> R.string.clear_data_cookies
+    ClearKind.CACHE -> R.string.clear_data_cache
+    ClearKind.SITE_DATA -> R.string.clear_data_site_data
 }

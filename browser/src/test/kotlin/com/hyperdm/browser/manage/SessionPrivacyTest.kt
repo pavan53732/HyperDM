@@ -71,4 +71,32 @@ class SessionPrivacyTest {
         gate.revokeAll()
         assertFalse(gate.durableDownloadAllowed(priv.tabId, consent))
     }
+
+    @Test
+    fun `a management pre-approval grants exactly one private download`() {
+        val reg = registry()
+        val gate = PrivateDownloadGate(reg)
+        val priv = reg.create(PrivacyMode.PRIVATE)
+
+        assertFalse(gate.durableDownloadAllowed(priv.tabId, null))
+        assertTrue(gate.approveForTab(priv.tabId))
+        assertTrue(gate.durableDownloadAllowed(priv.tabId, null))
+        assertFalse(gate.durableDownloadAllowed(priv.tabId, null))
+
+        // Ordinary tabs need no approval, and approving one is a no-op.
+        val normal = reg.create()
+        assertFalse(gate.approveForTab(normal.tabId))
+        assertTrue(gate.durableDownloadAllowed(normal.tabId, null))
+    }
+
+    @Test
+    fun `closing the private session revokes pre-approvals`() {
+        val reg = registry()
+        val gate = PrivateDownloadGate(reg)
+        val priv = reg.create(PrivacyMode.PRIVATE)
+
+        assertTrue(gate.approveForTab(priv.tabId))
+        gate.revokePrivateTabs(listOf(priv.tabId))
+        assertFalse(gate.durableDownloadAllowed(priv.tabId, null))
+    }
 }

@@ -130,6 +130,14 @@
     <string name="downloads_share_file_chooser">Share file</string>
     <string name="downloads_no_share_app">No app found to share this file</string>
     <string name="downloads_no_player">No player found for this file</string>
+    <string name="player_close">Close player</string>
+    <string name="player_pause">Pause</string>
+    <string name="player_play">Play</string>
+    <string name="translate_unavailable">No app is available to open the translation service</string>
+    <string name="browser_media_link_copied">Media link copied</string>
+    <string name="browser_no_app_for_link">No app can open this link</string>
+    <string name="private_download_title">Download from private tab?</string>
+    <string name="private_download_message">This download will be saved to your device and stays after the private session closes. Continue?</string>
     <string name="downloads_action_pause">Pause download</string>
     <string name="downloads_action_download_now">Download now</string>
     <string name="downloads_action_resume">Resume download</string>
