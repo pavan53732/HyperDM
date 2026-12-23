@@ -4,7 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,42 +15,59 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BookmarkAdd
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,17 +75,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,27 +96,30 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.datasource.DataSource
 import com.hyperdm.app.R
 import com.hyperdm.app.ui.UiText
-import com.hyperdm.app.ui.theme.data
-import com.hyperdm.app.ui.theme.dataLabel
 import com.hyperdm.app.ui.resolve
-import com.hyperdm.core.network.UrlRedaction
+import com.hyperdm.downloads.sheet.CapturedListFilter
 import com.hyperdm.downloads.sheet.DownloadSheetModel
 import com.hyperdm.downloads.sheet.DownloadSheetState
 import com.hyperdm.downloads.sheet.LinkAction
 import com.hyperdm.downloads.sheet.QualityOption
+import com.hyperdm.downloads.sheet.SheetLabels
+import com.hyperdm.downloads.sheet.SheetMediaKind
+import com.hyperdm.downloads.sheet.applyCapturedListFilter
 import com.hyperdm.downloads.sheet.SheetAvailability
 import com.hyperdm.downloads.sheet.SheetSessionRequirement
 import com.hyperdm.downloads.sheet.SheetSourceType
+import com.hyperdm.downloads.sheet.SheetTally
+import com.hyperdm.downloads.sheet.SheetTallyReason
 import com.hyperdm.downloads.sheet.SheetTrack
 import com.hyperdm.downloads.sheet.VideoGroup
 
 /**
- * Native download sheet UI. Reads the JVM-testable [DownloadSheetState] from the view model and
- * renders only redacted labels; full URLs appear only after an explicit Reveal action.
- *
- * Layout: a titled header with the confirmed count, an optional preview player, then grouped
- * "Ready" and "Possible links" sections. Each confirmed group shows track chips, selectable
- * quality chips and one wrapping action row, so the sheet stays usable at 360 dp.
+ * Download sheet, laid out as a file-detector list: a bold "File(s) detected!" header with the
+ * detected count, then one flat full-bleed row per detected file (quality). Each row keeps the
+ * file-detector anatomy — a type icon and the size in a narrow leading column, then the redacted
+ * link, file name, Resolution, Format and Duration, with a 3-dot menu at the trailing edge — and
+ * the sheet closes with CLEAR ALL / SORT / CLOSE. Only redacted labels are rendered; full URLs
+ * appear only after an explicit Reveal action.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,9 +143,41 @@ fun DownloadSheetContent(
     onToggleBatch: (String) -> Unit = {},
     onConfirmBatch: () -> Unit = {},
     onClearBatch: () -> Unit = {},
+    onResetSelection: () -> Unit = {},
 ) {
     val model = remember { DownloadSheetModel() }
     var previewKey by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var sortDescending by remember { mutableStateOf(true) }
+    var filterQuery by rememberSaveable { mutableStateOf("") }
+    var filterRegex by rememberSaveable { mutableStateOf(false) }
+    var filterKind by rememberSaveable { mutableStateOf(SheetMediaKind.ALL) }
+    var filterMinDuration by rememberSaveable { mutableStateOf("") }
+    var filterMaxDuration by rememberSaveable { mutableStateOf("") }
+    var filterMinSize by rememberSaveable { mutableStateOf("") }
+    var filterMaxSize by rememberSaveable { mutableStateOf("") }
+    var filtersExpanded by rememberSaveable { mutableStateOf(false) }
+    val filter = CapturedListFilter(
+        query = filterQuery,
+        regex = filterRegex,
+        kind = filterKind,
+        minDurationSeconds = filterMinDuration.trim().toDoubleOrNull(),
+        maxDurationSeconds = filterMaxDuration.trim().toDoubleOrNull(),
+        minSizeMb = filterMinSize.trim().toDoubleOrNull(),
+        maxSizeMb = filterMaxSize.trim().toDoubleOrNull(),
+    )
+    val filterResult = remember(state, filter) { applyCapturedListFilter(filter, state) }
+    val visibleState = filterResult.state
+    val hasAnyFiles = state.videos.isNotEmpty() || state.possibleLinks.isNotEmpty()
+    val hasVisibleFiles = visibleState.videos.isNotEmpty() || visibleState.possibleLinks.isNotEmpty()
+    val clearFilters = {
+        filterQuery = ""
+        filterRegex = false
+        filterKind = SheetMediaKind.ALL
+        filterMinDuration = ""
+        filterMaxDuration = ""
+        filterMinSize = ""
+        filterMaxSize = ""
+    }
 
     fun closePreview() {
         if (previewKey != null) {
@@ -149,57 +204,131 @@ fun DownloadSheetContent(
         state.videos.firstOrNull { it.id == videoId }?.qualities?.firstOrNull { it.id == qualityId }
     }
     val activePreviewSource = previewSource
+    val detectedCount = model.detectedFileCount(state)
+    // A single video needs no group label: the list is simply its files, as in the
+    // file-detector sheet. The label only appears when several videos share the sheet.
+    val showGroupLabels = state.videos.size > 1
 
     ModalBottomSheet(onDismissRequest = { closePreview(); onDismiss() }) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-            SheetHeader(
-                confirmedCount = state.confirmedVideoCount,
-                possibleCount = state.possibleLinks.size,
-                hasConfirmedGroups = state.videos.isNotEmpty(),
-                onClose = { closePreview(); onDismiss() },
-            )
-            if (previewKey != null &&
-                activePreviewQuality != null &&
-                activePreviewSource != null &&
-                activePreviewQuality.url == activePreviewSource.url
-            ) {
-                MediaPreview(
-                    source = activePreviewSource,
-                    dataSourceFactory = previewDataSourceFactory,
-                    onClose = { closePreview() },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                SheetHeader(
+                    detectedCount = detectedCount,
+                    tally = state.tally,
+                    hasAnyFiles = state.videos.isNotEmpty() || state.possibleLinks.isNotEmpty(),
+                    onReset = {
+                        closePreview()
+                        onHideReveal()
+                        onResetSelection()
+                    },
+                    onClose = { closePreview(); onDismiss() },
                 )
+                if (previewKey != null &&
+                    activePreviewQuality != null &&
+                    activePreviewSource != null &&
+                    activePreviewQuality.url == activePreviewSource.url
+                ) {
+                    MediaPreview(
+                        source = activePreviewSource,
+                        dataSourceFactory = previewDataSourceFactory,
+                        onClose = { closePreview() },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    )
+                }
+                if (hasAnyFiles) {
+                    SheetFilterBar(
+                        query = filterQuery,
+                        onQueryChange = { filterQuery = it },
+                        regex = filterRegex,
+                        onRegexChange = { filterRegex = it },
+                        kind = filterKind,
+                        onKindChange = { filterKind = it },
+                        expanded = filtersExpanded,
+                        onToggleExpanded = { filtersExpanded = !filtersExpanded },
+                        minDuration = filterMinDuration,
+                        onMinDurationChange = { filterMinDuration = it },
+                        maxDuration = filterMaxDuration,
+                        onMaxDurationChange = { filterMaxDuration = it },
+                        minSize = filterMinSize,
+                        onMinSizeChange = { filterMinSize = it },
+                        maxSize = filterMaxSize,
+                        onMaxSizeChange = { filterMaxSize = it },
+                        invalidRegex = filterResult.invalidRegex,
+                        active = filter.isActive,
+                        onClear = clearFilters,
+                    )
+                }
             }
-            if (state.videos.isEmpty() && state.possibleLinks.isEmpty()) {
+            if (!hasAnyFiles) {
                 EmptySheetState()
             } else {
-                LazyColumn(
-                    Modifier.fillMaxWidth().padding(top = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (state.videos.isNotEmpty()) {
-                        item(key = "ready-header") {
-                            SectionHeader(stringResource(R.string.sheet_ready_header), state.videos.size)
+                if (!hasVisibleFiles) {
+                    FilteredEmptyState(onClear = clearFilters)
+                } else {
+                    // Sorted row order is computed once per state/sort change, outside the lazy scope.
+                    val sortedByGroup = remember(visibleState.videos, sortDescending) {
+                        visibleState.videos.associate { it.id to sortQualities(it.qualities, sortDescending) }
+                    }
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                        visibleState.videos.forEach { group ->
+                        if (showGroupLabels) {
+                            item(key = "group:" + group.id) {
+                                GroupLabel(group)
+                            }
                         }
-                        items(state.videos, key = { it.id }) { group ->
-                            VideoGroupCard(
-                                group = group,
-                                model = model,
-                                state = state,
-                                saveForLaterSupported = saveForLaterSupported,
-                                revealed = revealed,
-                                onSelectQuality = onSelectQuality,
-                                onDownloadNow = onDownloadNow,
-                                onSaveForLater = onSaveForLater,
-                                onReveal = onReveal,
-                                onCopy = onCopy,
-                                onHideReveal = onHideReveal,
+                        items(
+                            items = sortedByGroup[group.id] ?: group.qualities,
+                            key = { group.id + ":" + it.id },
+                        ) { quality ->
+                            val offer = previewOffer(
                                 previewSource = previewSource,
-                                onPreview = { videoId, qualityId ->
-                                    previewKey = videoId to qualityId
+                                selectedUrl = quality.url,
+                                availability = group.availability,
+                            )
+                            QualityFileRow(
+                                group = group,
+                                quality = quality,
+                                model = model,
+                                sheetState = state,
+                                isSelected = quality.id ==
+                                    model.selectedQuality(state, group).id,
+                                canDownload = group.availability == SheetAvailability.AVAILABLE,
+                                saveForLaterSupported = saveForLaterSupported,
+                                previewAvailable = offer == PreviewOffer.AVAILABLE,
+                                revealed = revealed == (group.id to quality.id),
+                                onSelect = { onSelectQuality(group.id, quality.id) },
+                                onDownloadNow = {
+                                    onSelectQuality(group.id, quality.id)
+                                    onDownloadNow(group.id)
+                                },
+                                onSaveForLater = {
+                                    onSelectQuality(group.id, quality.id)
+                                    onSaveForLater(group.id)
+                                },
+                                onPreview = {
+                                    onSelectQuality(group.id, quality.id)
+                                    previewKey = group.id to quality.id
                                     onPreviewShown()
                                 },
+                                onReveal = {
+                                    onSelectQuality(group.id, quality.id)
+                                    onReveal(group.id, quality.id)
+                                },
+                                onCopy = {
+                                    onSelectQuality(group.id, quality.id)
+                                    onCopy(group.id, quality.id)
+                                },
+                                onHideReveal = onHideReveal,
                             )
+                        }
+                        item(key = "status:" + group.id) {
+                            GroupStatus(group)
+                        }
+                        if (group.tracks.isNotEmpty()) {
+                            item(key = "tracks:" + group.id) {
+                                TrackStrip(group.tracks)
+                            }
+                        }
                         }
                     }
                     if (state.possibleLinks.isNotEmpty()) {
@@ -207,7 +336,7 @@ fun DownloadSheetContent(
                             SectionHeader(
                                 title = stringResource(R.string.sheet_possible_links),
                                 count = state.possibleLinks.size,
-                                modifier = Modifier.padding(top = 8.dp),
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
                             )
                         }
                         item(key = "batch-bar") {
@@ -216,11 +345,12 @@ fun DownloadSheetContent(
                                 cap = batchCap,
                                 onConfirm = onConfirmBatch,
                                 onClear = onClearBatch,
+                                modifier = Modifier.padding(horizontal = 16.dp),
                             )
                         }
                         items(state.possibleLinks, key = { "possible:" + it.id }) { group ->
                             val selected = group.id in batchSelectedIds
-                            PossibleLinkCard(
+                            PossibleLinkRow(
                                 group = group,
                                 selected = selected,
                                 // At the cap an unchecked row is not tappable, so the limit is
@@ -232,39 +362,90 @@ fun DownloadSheetContent(
                     }
                     item(key = "bottom-spacer") { Spacer(Modifier.height(8.dp)) }
                 }
+                SheetFooter(
+                    sortDescending = sortDescending,
+                    onClearAll = {
+                        closePreview()
+                        onHideReveal()
+                        onResetSelection()
+                    },
+                    onSort = { sortDescending = !sortDescending },
+                    onClose = { closePreview(); onDismiss() },
+                )
             }
         }
     }
 }
 
+/**
+ * File-detector header: the bold "File(s) detected!" title with the count beside it, the
+ * "Select any file to download" line, the RESET pill on that same line, and the close control.
+ */
 @Composable
 private fun SheetHeader(
-    confirmedCount: Int,
-    possibleCount: Int,
-    hasConfirmedGroups: Boolean,
+    detectedCount: Int,
+    tally: SheetTally,
+    hasAnyFiles: Boolean,
+    onReset: () -> Unit,
     onClose: () -> Unit,
 ) {
+    // Expansion is remembered per sheet, not per state update, so a new interception does not
+    // collapse a breakdown the user just opened.
+    var expanded by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().padding(top = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().padding(top = 2.dp),
+        verticalAlignment = Alignment.Top,
     ) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    stringResource(R.string.sheet_title),
-                    // Sheet title is 18sp in the 1DM layout grammar.
-                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp),
+                    stringResource(R.string.sheet_files_detected),
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
                     modifier = Modifier.semantics { heading() },
                 )
-                Spacer(Modifier.width(8.dp))
-                CountPill(count = confirmedCount, label = stringResource(R.string.sheet_ready))
+                if (detectedCount > 0) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = pluralStringResource(
+                            R.plurals.sheet_files_count,
+                            detectedCount,
+                            detectedCount,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-            Text(
-                text = headerSummary(confirmedCount, possibleCount, hasConfirmedGroups).resolve(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.sheet_select_any_file),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(12.dp))
+                // RESET is a filled pill in the trailing corner of the subtitle line.
+                Button(
+                    onClick = onReset,
+                    enabled = hasAnyFiles,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.sheet_reset),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            TallyBreakdown(tally = tally, expanded = expanded, onToggle = { expanded = !expanded })
         }
+        Spacer(Modifier.width(4.dp))
         // 48 dp target: the default IconButton size, made explicit here.
         IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
             Icon(
@@ -275,28 +456,103 @@ private fun SheetHeader(
     }
 }
 
+/**
+ * The "why so few files?" explainer under the sheet subtitle.
+ *
+ * It appears only once the page has actually offered a media response ([SheetTally.intercepted]
+ * above zero), so a blank tab stays quiet and the line always has an honest number to show. The
+ * summary is a tap target; the breakdown lists only the reasons that accounted for something,
+ * largest first, each against a muted count. Nothing here can reveal or download a rejected link:
+ * the tally carries counts only.
+ */
 @Composable
-private fun CountPill(count: Int, label: String) {
-    val hasCount = count > 0
-    Surface(
-        color = if (hasCount) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceContainerHighest,
-        shape = MaterialTheme.shapes.extraSmall,
-    ) {
-        Text(
-            text = stringResource(R.string.sheet_count, count, label),
-            style = MaterialTheme.typography.labelMedium,
-            color = if (hasCount) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-        )
+private fun TallyBreakdown(tally: SheetTally, expanded: Boolean, onToggle: () -> Unit) {
+    if (tally.intercepted <= 0) return
+    // Defensive: the tally already excludes zero counts, but a zero line would be meaningless
+    // here, so the renderer refuses to draw one even if the contract ever loosens.
+    val reasons = tally.reasons.filter { it.second > 0 }
+    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                // Only offer the toggle when there is a breakdown to open.
+                .then(
+                    if (reasons.isEmpty()) Modifier else Modifier.clickable(onClick = onToggle),
+                )
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(
+                    R.string.sheet_tally_summary,
+                    tally.intercepted,
+                    tally.downloadable,
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            if (reasons.isNotEmpty()) {
+                Text(
+                    text = stringResource(
+                        if (expanded) R.string.sheet_tally_collapse else R.string.sheet_tally_expand,
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        AnimatedVisibility(
+            visible = expanded && reasons.isNotEmpty(),
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(start = 2.dp, bottom = 4.dp)) {
+                reasons.forEach { (reason, count) ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Text(
+                            text = stringResource(reason.labelRes()),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.sheet_tally_reason_count, count),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
     }
+}
+
+/** Localized label for one breakdown line. */
+private fun SheetTallyReason.labelRes(): Int = when (this) {
+    SheetTallyReason.SEGMENTS -> R.string.sheet_tally_segments
+    SheetTallyReason.NON_MEDIA -> R.string.sheet_tally_non_media
+    SheetTallyReason.NON_SUCCESS -> R.string.sheet_tally_non_success
+    SheetTallyReason.DUPLICATES -> R.string.sheet_tally_duplicates
+    SheetTallyReason.STALE_DOCUMENT -> R.string.sheet_tally_stale_document
 }
 
 @Composable
 private fun SectionHeader(title: String, count: Int, modifier: Modifier = Modifier) {
     Row(
-        modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
+        modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -316,7 +572,7 @@ private fun SectionHeader(title: String, count: Int, modifier: Modifier = Modifi
 @Composable
 private fun EmptySheetState() {
     Column(
-        Modifier.fillMaxWidth().padding(vertical = 40.dp),
+        Modifier.fillMaxWidth().padding(vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(
@@ -335,163 +591,288 @@ private fun EmptySheetState() {
     }
 }
 
-@Composable
-private fun VideoGroupCard(
-    group: VideoGroup,
-    model: DownloadSheetModel,
-    state: DownloadSheetState,
-    saveForLaterSupported: Boolean,
-    revealed: Pair<String, String>?,
-    onSelectQuality: (String, String) -> Unit,
-    onDownloadNow: (String) -> Unit,
-    onSaveForLater: (String) -> Unit,
-    onReveal: (String, String) -> Unit,
-    onCopy: (String, String) -> Unit,
-    onHideReveal: () -> Unit,
-    previewSource: PreviewSource?,
-    onPreview: (videoId: String, qualityId: String) -> Unit,
-) {
-    val selected = group.qualities.firstOrNull()?.let { model.selectedQuality(state, group) }
-    val availability = group.availability
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
-            GroupHeader(group)
-
-            unavailableStatus(group)?.let { status ->
-                StatusNote(status.resolve(), isError = true)
-            }
-            if (group.sessionRequirement == SheetSessionRequirement.REQUIRED &&
-                availability == SheetAvailability.AVAILABLE
-            ) {
-                StatusNote(
-                    stringResource(R.string.sheet_session_required),
-                    isError = false,
-                )
-            }
-
-            if (group.tracks.isNotEmpty()) {
-                Text(
-                    stringResource(R.string.sheet_tracks),
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
-                )
-                TrackChips(group.tracks)
-            }
-
-            if (group.qualities.isNotEmpty()) {
-                Text(
-                    stringResource(R.string.sheet_quality),
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
-                )
-                QualityChips(
-                    qualities = group.qualities,
-                    selectedId = selected?.id,
-                    onSelect = { qualityId -> onSelectQuality(group.id, qualityId) },
-                )
-                selected?.let { quality ->
-                    Text(
-                        stringResource(
-                            R.string.sheet_selected,
-                            quality.resolution ?: quality.label,
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-            }
-
-            if (selected != null) {
-                val actions = model.actionsFor(state, group.id, selected.id, saveForLaterSupported)
-                val offer = previewOffer(
-                    previewSource = previewSource,
-                    selectedUrl = selected.url,
-                    availability = availability,
-                )
-                if (availability == SheetAvailability.AVAILABLE &&
-                    (actions.isNotEmpty() || offer != null)
-                ) {
-                    ActionRow(
-                        actions = actions,
-                        mediaUrl = selected.url,
-                        preview = if (offer == PreviewOffer.AVAILABLE) {
-                            { onPreview(group.id, selected.id) }
-                        } else {
-                            null
-                        },
-                        previewUnavailable = offer == PreviewOffer.UNAVAILABLE,
-                        onDownloadNow = onDownloadNow,
-                        onSaveForLater = onSaveForLater,
-                        onReveal = onReveal,
-                        onCopy = onCopy,
-                    )
-                }
-
-                if (revealed == (group.id to selected.id)) {
-                    RevealedUrlBlock(url = selected.url, onHide = onHideReveal)
-                }
-            }
-        }
-    }
+/** Orders quality rows by resolution height (or size) without mutating the model's defaults. */
+private fun sortQualities(qualities: List<QualityOption>, descending: Boolean): List<QualityOption> {
+    val comparator = compareBy<QualityOption>(
+        { it.height ?: it.resolution?.filter(Char::isDigit)?.toIntOrNull() ?: 0 },
+        { it.bandwidth ?: 0 },
+        { it.estimatedSizeBytes ?: 0L },
+    )
+    return if (descending) qualities.sortedWith(comparator.reversed()) else qualities.sortedWith(comparator)
 }
 
+/** Light label used only when several videos share the sheet. */
 @Composable
-private fun GroupHeader(group: VideoGroup) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            modifier = Modifier.size(36.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    Icons.Filled.Movie,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        }
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = group.displayName ?: group.hostLabel,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = groupSubtitle(group),
-                style = MaterialTheme.typography.data,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (group.isMain) {
-            Spacer(Modifier.width(8.dp))
-            MainBadge()
-        }
-    }
-}
-
-@Composable
-private fun MainBadge() {
-    Surface(
-        color = MaterialTheme.colorScheme.primaryContainer,
-        shape = MaterialTheme.shapes.extraSmall,
+private fun GroupLabel(group: VideoGroup) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            stringResource(R.string.sheet_main),
-            style = MaterialTheme.typography.dataLabel,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            text = group.displayName ?: stringResource(R.string.sheet_title_generic),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
+        Text(
+            text = groupSubtitle(group),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** One detected file row in the file-detector anatomy: icon + size column, then the details. */
+@Composable
+private fun QualityFileRow(
+    group: VideoGroup,
+    quality: QualityOption,
+    model: DownloadSheetModel,
+    sheetState: DownloadSheetState,
+    isSelected: Boolean,
+    canDownload: Boolean,
+    saveForLaterSupported: Boolean,
+    previewAvailable: Boolean,
+    revealed: Boolean,
+    onSelect: () -> Unit,
+    onDownloadNow: () -> Unit,
+    onSaveForLater: () -> Unit,
+    onPreview: () -> Unit,
+    onReveal: () -> Unit,
+    onCopy: () -> Unit,
+    onHideReveal: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val selectionState = stringResource(
+        if (isSelected) R.string.sheet_selected_state else R.string.sheet_not_selected_state,
+    )
+    Column(
+        Modifier
+            .fillMaxWidth()
+            // The selected row is tinted full-bleed, exactly like the detector's highlight.
+            .background(
+                if (isSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                else MaterialTheme.colorScheme.surface,
+            )
+            .selectable(
+                selected = isSelected,
+                role = Role.RadioButton,
+                onClick = onSelect,
+            )
+            .semantics { stateDescription = selectionState }
+            .padding(start = 10.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
+    ) {
+        Row(Modifier.fillMaxWidth()) {
+            // Leading column: file-type icon, size beneath it.
+            Column(
+                Modifier.width(74.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    Icons.Filled.Videocam,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(26.dp),
+                )
+                Text(
+                    text = rowSizeText(group, quality),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                Text(
+                    text = quality.label,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = model.redactedUrl(quality.url),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = model.fileNameFor(group, quality),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                resolutionText(quality)?.let { resolution ->
+                    DetailLine(stringResource(R.string.sheet_row_resolution, resolution))
+                }
+                qualityFormatLabel(quality)?.let { format ->
+                    DetailLine(stringResource(R.string.sheet_row_format, format))
+                }
+                group.durationMs?.takeIf { it > 0 }?.let { duration ->
+                    DetailLine(stringResource(R.string.sheet_row_duration, formatDurationLong(duration)))
+                }
+            }
+            Box(Modifier.width(40.dp)) {
+                IconButton(
+                    onClick = { menuOpen = true },
+                    enabled = canDownload,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        Icons.Filled.MoreVert,
+                        contentDescription = stringResource(R.string.sheet_more_actions),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                ) {
+                    // The row is named after the video title, so the original server-side name
+                    // stays available here as read-only information rather than as a third line.
+                    model.serverFileName(quality.url)?.let { serverName ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    stringResource(R.string.sheet_server_name, serverName),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Filled.Info,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            },
+                            enabled = false,
+                            onClick = {},
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.sheet_download_now)) },
+                        onClick = {
+                            menuOpen = false
+                            onDownloadNow()
+                        },
+                    )
+                    if (saveForLaterSupported) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.sheet_save_for_later)) },
+                            onClick = {
+                                menuOpen = false
+                                onSaveForLater()
+                            },
+                        )
+                    }
+                    if (previewAvailable) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.sheet_preview)) },
+                            onClick = {
+                                menuOpen = false
+                                onPreview()
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.sheet_reveal)) },
+                        onClick = {
+                            menuOpen = false
+                            onReveal()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.sheet_copy)) },
+                        onClick = {
+                            menuOpen = false
+                            onCopy()
+                        },
+                    )
+                }
+            }
+        }
+        if (revealed) {
+            RevealedUrlBlock(
+                url = quality.url,
+                onHide = onHideReveal,
+                modifier = Modifier.padding(start = 82.dp, top = 6.dp, end = 8.dp),
+            )
+        }
+        // Once a row is selected it also exposes the primary action inline, so the download can
+        // start without opening the menu.
+        if (isSelected && canDownload) {
+            val actions = model.actionsFor(sheetState, group.id, quality.id, saveForLaterSupported)
+            ActionRow(
+                actions = actions,
+                mediaUrl = quality.url,
+                preview = null,
+                previewUnavailable = false,
+                // This row is already the selected quality, so the id arguments are ignored here;
+                // the ids stay in the signature because ActionRow is shared with the group view.
+                onDownloadNow = { onDownloadNow() },
+                onSaveForLater = { onSaveForLater() },
+                onReveal = { _, _ -> onReveal() },
+                onCopy = { _, _ -> onCopy() },
+                modifier = Modifier.padding(start = 82.dp, end = 8.dp),
+            )
+        }
+    }
+}
+
+/** Small grey detail line, e.g. `Resolution: 3840x2160`. */
+@Composable
+private fun DetailLine(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun rowSizeText(group: VideoGroup, quality: QualityOption): String {
+    quality.estimatedSizeBytes?.takeIf { it > 0L }?.let {
+        return stringResource(R.string.sheet_fix_approx_size, formatSize(it))
+    }
+    group.contentLength?.takeIf { it > 0L }?.let { return formatSize(it) }
+    group.estimatedSizeBytes?.takeIf { it > 0L }?.let {
+        return stringResource(R.string.sheet_fix_approx_size, formatSize(it))
+    }
+    return stringResource(R.string.sheet_size_unknown)
+}
+
+private fun resolutionText(quality: QualityOption): String? {
+    val width = quality.width
+    val height = quality.height
+    if (width != null && height != null && width > 0 && height > 0) return "${width}x$height"
+    return quality.resolution?.trim()?.takeIf { it.isNotEmpty() }
+}
+
+/** Group-level notices, printed under the group's files rather than inside each row. */
+@Composable
+private fun GroupStatus(group: VideoGroup) {
+    val status = unavailableStatus(group) ?: return
+    if (group.availability == SheetAvailability.AVAILABLE) return
+    Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+        StatusNote(status.resolve(), isError = true)
+    }
+    if (group.sessionRequirement == SheetSessionRequirement.REQUIRED) {
+        StatusNote(stringResource(R.string.sheet_session_required), isError = false)
     }
 }
 
@@ -504,7 +885,7 @@ private fun StatusNote(text: String, isError: Boolean) {
     Surface(
         color = container,
         shape = MaterialTheme.shapes.small,
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
     ) {
         Row(
             Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -524,8 +905,9 @@ private fun StatusNote(text: String, isError: Boolean) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TrackChips(tracks: List<SheetTrack>) {
+private fun TrackStrip(tracks: List<SheetTrack>) {
     FlowRow(
+        Modifier.padding(start = 92.dp, end = 16.dp, bottom = 6.dp, top = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -535,7 +917,7 @@ private fun TrackChips(tracks: List<SheetTrack>) {
                 shape = MaterialTheme.shapes.small,
             ) {
                 Row(
-                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -543,69 +925,26 @@ private fun TrackChips(tracks: List<SheetTrack>) {
                         when (track.kind.lowercase()) {
                             "audio" -> Icons.Filled.MusicNote
                             "subtitles", "subtitle", "captions", "caption" ->
-                                Icons.Filled.Subtitles
-                            else -> Icons.Filled.ClosedCaption
+                                Icons.Filled.ClosedCaption
+                            else -> Icons.Filled.Subtitles
                         },
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(13.dp),
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
                         text = buildString {
                             append(track.label ?: track.kind)
-                            track.language?.let { append(" · ").append(it) }
+                            track.language?.let {
+                                append(stringResource(R.string.sheet_separator)).append(it)
+                            }
                         },
-                        style = MaterialTheme.typography.dataLabel,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun QualityChips(
-    qualities: List<QualityOption>,
-    selectedId: String?,
-    onSelect: (qualityId: String) -> Unit,
-) {
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        qualities.forEach { quality ->
-            val isSelected = quality.id == selectedId
-            val selectionState = stringResource(
-                if (isSelected) R.string.sheet_selected_state
-                else R.string.sheet_not_selected_state,
-            )
-            FilterChip(
-                selected = isSelected,
-                onClick = { onSelect(quality.id) },
-                label = {
-                    Text(
-                        quality.resolution ?: quality.label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                leadingIcon = if (isSelected) {
-                    {
-                        Icon(
-                            Icons.Filled.Check,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                } else {
-                    null
-                },
-                // Selection is announced as text and shown with a check icon, never colour only.
-                modifier = Modifier.semantics { stateDescription = selectionState },
-            )
         }
     }
 }
@@ -637,20 +976,21 @@ private fun ActionRow(
     onSaveForLater: (String) -> Unit,
     onReveal: (String, String) -> Unit,
     onCopy: (String, String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     // FlowRow wraps the row on narrow phones (360 dp) instead of clipping actions.
     FlowRow(
-        Modifier.fillMaxWidth().padding(top = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         preview?.let { onPreview ->
             OutlinedButton(
                 onClick = onPreview,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
             ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(stringResource(R.string.sheet_preview))
             }
         }
@@ -658,38 +998,38 @@ private fun ActionRow(
             when (action) {
                 is LinkAction.DownloadNow -> Button(
                     onClick = { onDownloadNow(action.videoId) },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 ) {
-                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(stringResource(R.string.sheet_download_now))
                 }
 
-                is LinkAction.SaveForLater -> OutlinedButton(
+                is LinkAction.SaveForLater -> TextButton(
                     onClick = { onSaveForLater(action.videoId) },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
-                    Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(stringResource(R.string.sheet_save_for_later))
                 }
 
                 is LinkAction.RevealUrl -> TextButton(
                     onClick = { onReveal(action.videoId, action.qualityId) },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
-                    Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(stringResource(R.string.sheet_reveal))
                 }
 
                 is LinkAction.CopyUrl -> {
                     TextButton(
                         onClick = { onCopy(action.videoId, action.qualityId) },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     ) {
-                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(stringResource(R.string.sheet_copy))
                     }
                     ShareMediaLinkButton(url = mediaUrl)
@@ -702,8 +1042,76 @@ private fun ActionRow(
                 stringResource(R.string.sheet_preview_unavailable_link),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 14.dp),
+                modifier = Modifier.padding(vertical = 10.dp),
             )
+        }
+    }
+}
+
+/** Footer bar in the file-detector pattern: CLEAR ALL, SORT and CLOSE as plain text actions. */
+@Composable
+private fun SheetFooter(
+    sortDescending: Boolean,
+    onClearAll: () -> Unit,
+    onSort: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FooterAction(
+                text = stringResource(R.string.sheet_clear_all),
+                onClick = onClearAll,
+            )
+            FooterAction(
+                text = stringResource(R.string.sheet_sort),
+                onClick = onSort,
+                trailingIcon = {
+                    Icon(
+                        if (sortDescending) Icons.Filled.ArrowDownward else Icons.Filled.ArrowUpward,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                },
+            )
+            FooterAction(
+                text = stringResource(R.string.sheet_footer_close),
+                onClick = onClose,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FooterAction(
+    text: String,
+    onClick: () -> Unit,
+    trailingIcon: (@Composable () -> Unit)? = null,
+) {
+    TextButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+        colors = ButtonDefaults.textButtonColors(
+            contentColor = MaterialTheme.colorScheme.primary,
+        ),
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.5.sp),
+            fontWeight = FontWeight.SemiBold,
+        )
+        trailingIcon?.let {
+            Spacer(Modifier.width(4.dp))
+            it()
         }
     }
 }
@@ -733,11 +1141,12 @@ private fun ShareMediaLinkButton(url: String) {
                 ).show()
             }
         },
-        modifier = Modifier.size(48.dp),
+        modifier = Modifier.size(40.dp),
     ) {
         Icon(
             Icons.Filled.Share,
             contentDescription = stringResource(R.string.sheet_share_content_description),
+            modifier = Modifier.size(18.dp),
         )
     }
 }
@@ -772,39 +1181,41 @@ private fun OpenMediaLinkButton(url: String) {
                 ).show()
             }
         },
-        modifier = Modifier.size(48.dp),
+        modifier = Modifier.size(40.dp),
     ) {
         Icon(
             Icons.Filled.OpenInBrowser,
             contentDescription = stringResource(R.string.sheet_open_content_description),
+            modifier = Modifier.size(18.dp),
         )
     }
 }
 
 @Composable
-private fun RevealedUrlBlock(url: String, onHide: () -> Unit) {
+private fun RevealedUrlBlock(url: String, onHide: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         shape = MaterialTheme.shapes.small,
-        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        modifier = modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(start = 12.dp, top = 6.dp, end = 6.dp, bottom = 10.dp)) {
+        Column(Modifier.padding(start = 10.dp, top = 4.dp, end = 4.dp, bottom = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     stringResource(R.string.sheet_full_media_url),
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = onHide, modifier = Modifier.size(48.dp)) {
+                IconButton(onClick = onHide, modifier = Modifier.size(40.dp)) {
                     Icon(
                         Icons.Filled.VisibilityOff,
                         contentDescription = stringResource(R.string.sheet_hide_full_url),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
             Text(
                 url,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier.fillMaxWidth().padding(end = 6.dp),
             )
@@ -813,60 +1224,55 @@ private fun RevealedUrlBlock(url: String, onHide: () -> Unit) {
 }
 
 @Composable
-private fun PossibleLinkCard(
+private fun PossibleLinkRow(
     group: VideoGroup,
     selected: Boolean,
     selectable: Boolean,
     onToggle: () -> Unit,
 ) {
     val label = group.displayName ?: group.hostLabel
-    Surface(
-        color = if (selected) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainer
-        },
-        shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(
+                if (selected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                else MaterialTheme.colorScheme.surface,
+            )
+            .toggleable(
+                value = selected,
+                enabled = selectable,
+                role = Role.Checkbox,
+                onValueChange = { onToggle() },
+            )
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .toggleable(
-                    value = selected,
-                    enabled = selectable,
-                    role = Role.Checkbox,
-                    onValueChange = { onToggle() },
-                )
-                .padding(12.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
+        Row(verticalAlignment = Alignment.Top) {
             Checkbox(checked = selected, enabled = selectable, onCheckedChange = null)
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(4.dp))
             Icon(
                 Icons.Filled.Search,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp).padding(top = 2.dp),
+                modifier = Modifier.size(18.dp).padding(top = 3.dp),
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     label,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     groupSubtitle(group),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
                     stringResource(R.string.sheet_possible_link_note),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
+                    modifier = Modifier.padding(top = 2.dp),
                 )
             }
         }
@@ -880,9 +1286,10 @@ private fun BatchBar(
     cap: Int,
     onConfirm: () -> Unit,
     onClear: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        Modifier.fillMaxWidth(),
+        modifier.fillMaxWidth().padding(bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -945,40 +1352,54 @@ fun VideoReadyBanner(onOpenSheet: () -> Unit, onDismiss: () -> Unit) {
     }
 }
 
-private fun headerSummary(
-    confirmedCount: Int,
-    possibleCount: Int,
-    hasConfirmedGroups: Boolean,
-): UiText = when {
-    confirmedCount > 0 && possibleCount > 0 ->
-        UiText.plural(R.plurals.sheet_possible_also, possibleCount, possibleCount)
+/** Fixed, redacted format token for a group, derived from its source type or content type. */
+@Composable
+private fun groupFormatLabel(group: VideoGroup): String? {
+    val base = group.qualities.firstOrNull()?.contentType
+        ?.substringBefore(';')?.trim()?.lowercase()
+    return when {
+        group.sourceType == SheetSourceType.HLS -> "HLS"
+        group.sourceType == SheetSourceType.DASH -> "DASH"
+        base == "video/mp4" -> "MP4"
+        base == "video/webm" -> "WebM"
+        base == "video/quicktime" -> "MOV"
+        base == "video/x-matroska" -> "MKV"
+        base == "video/ogg" -> "OGG"
+        base?.startsWith("audio/") == true -> "Audio"
+        else -> null
+    }
+}
 
-    confirmedCount > 0 -> UiText.of(R.string.sheet_choose_quality)
-    hasConfirmedGroups -> UiText.of(R.string.sheet_no_downloadable)
-    possibleCount > 0 -> UiText.of(R.string.sheet_no_confirmed)
-    else -> UiText.of(R.string.sheet_nothing_detected)
+/** Redacted format token for one quality row (container/stream kind, never a URL). */
+private fun qualityFormatLabel(quality: QualityOption): String? {
+    val base = quality.contentType?.substringBefore(';')?.trim()?.lowercase()
+    return when {
+        quality.sourceType == SheetSourceType.HLS ->
+            if (base?.startsWith("audio/") == true) "HLS (Audio)" else "HLS (MP4)"
+        quality.sourceType == SheetSourceType.DASH ->
+            if (base?.startsWith("audio/") == true) "DASH (Audio)" else "DASH (MP4)"
+        base == "video/mp4" -> "MP4"
+        base == "video/webm" -> "WebM"
+        base == "video/quicktime" -> "MOV"
+        base == "video/x-matroska" -> "MKV"
+        base == "video/ogg" -> "OGG"
+        base?.startsWith("audio/") == true -> "Audio"
+        base?.startsWith("image/") == true -> "Image"
+        else -> null
+    }
 }
 
 @Composable
 private fun groupSubtitle(group: VideoGroup): String {
+    val separator = stringResource(R.string.sheet_separator)
     val parts = mutableListOf(group.hostLabel)
-    val streamType = when (group.sourceType) {
-        SheetSourceType.HLS -> "HLS"
-        SheetSourceType.DASH -> "DASH"
-        else -> null
-    }
-    streamType?.let { parts += it }
+    groupFormatLabel(group)?.let { parts += it }
+    val size = group.contentLength?.let(::formatSize)
+        ?: group.estimatedSizeBytes?.takeIf { it > 0L }
+            ?.let { stringResource(R.string.sheet_fix_approx_size, formatSize(it)) }
+    size?.let { parts += it }
     group.durationMs?.let { parts += formatDuration(it) }
-    group.contentLength?.let { bytes ->
-        val size = formatSize(bytes)
-        // For streams the length is only the manifest's own Content-Length, so it is an estimate.
-        parts += if (streamType != null) {
-            stringResource(R.string.sheet_fix_approx_size, size)
-        } else {
-            size
-        }
-    }
-    return parts.joinToString(" · ")
+    return parts.joinToString(separator)
 }
 
 private fun unavailableStatus(group: VideoGroup): UiText? = when (group.availability) {
@@ -995,6 +1416,16 @@ private fun formatDuration(ms: Long): String {
     val seconds = totalSeconds % 60
     return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, seconds)
     else "%d:%02d".format(minutes, seconds)
+}
+
+/** Duration in the compact file-detector style, e.g. `10m08s` or `1h02m05s`. */
+private fun formatDurationLong(ms: Long): String {
+    val totalSeconds = ms / 1000
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) "${hours}h%02dm%02ds".format(minutes, seconds)
+    else "${minutes}m%02ds".format(seconds)
 }
 
 private fun formatSize(bytes: Long): String = when {

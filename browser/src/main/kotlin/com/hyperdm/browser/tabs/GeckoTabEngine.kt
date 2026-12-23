@@ -74,10 +74,16 @@ class GeckoTabEngine internal constructor(
 
     override fun reload() = session.reload()
 
+    override fun setMuted(muted: Boolean) = session.setMuted(muted)
+
+    override fun setDesktopMode(desktop: Boolean?) = session.setDesktopOverride(desktop)
+
     /** Idempotent: returns the renderer to the pool exactly once. */
     override fun close() {
         if (released) return
         released = true
+        // Never return a muted renderer to the pool for the next tab.
+        runCatching { session.setMuted(false) }
         forwarders.forEach(Job::cancel)
         attribute(null)
         onRelease(session)
@@ -179,6 +185,7 @@ class GeckoTabEngineFactory(
         //   - reset protection to Standard with no stale relaxation, blocks, approvals or notices.
         session.purgeHistory()
         session.loadUrl(ABOUT_BLANK)
+        session.setDesktopOverride(null)
         session.protection.close()
         synchronized(lock) { idle.addLast(session) }
     }

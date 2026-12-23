@@ -26,6 +26,51 @@
     <string name="browser_address_label">Address</string>
     <string name="browser_address_placeholder">Search or enter address</string>
     <string name="browser_go_to_address">Go to address</string>
+    <string name="browser_home">Home</string>
+    <string name="browser_back_history">Back history</string>
+    <string name="browser_history_empty">No page history</string>
+    <string name="browser_secure_connection">Secure connection</string>
+    <string name="browser_not_secure">Not secure</string>
+    <string name="browser_no_page_loaded">No page loaded</string>
+    <string name="browser_mute_tab">Mute tab</string>
+    <string name="browser_unmute_tab">Unmute tab</string>
+    <string name="browser_muted_indicator">Muted</string>
+    <string name="browser_desktop_site">Desktop site</string>
+    <string name="browser_mobile_site">Mobile site</string>
+    <string name="browser_copy_all_links">Copy all tab links</string>
+    <string name="browser_all_tab_links_copied">All tab links copied</string>
+    <string name="browser_recently_closed">Recently closed tabs</string>
+    <string name="browser_clear_browsing_data">Clear browsing data</string>
+    <string name="browser_translate_page">Translate page</string>
+    <string name="browser_video_overlay">Video overlay</string>
+    <string name="browser_cancel">Cancel</string>
+    <string name="browser_clone_dialog_title">Clone tab</string>
+    <string name="browser_clone_dialog_message">Choose how the cloned tab should render pages.</string>
+    <string name="browser_clone_mobile">Mobile site</string>
+    <string name="browser_clone_desktop">Desktop site</string>
+    <string name="browser_clone_confirm">Clone</string>
+    <string name="browser_swipe_tab_hint">Swipe the address bar to switch tabs</string>
+
+    <!-- Browser settings -->
+    <string name="browser_settings_title">Browser</string>
+    <string name="browser_settings_back">Back</string>
+    <string name="browser_settings_address_bar_section">Address bar</string>
+    <string name="browser_settings_address_bar_top">Top</string>
+    <string name="browser_settings_address_bar_bottom">Bottom</string>
+    <string name="browser_settings_one_hand_section">One-hand mode</string>
+    <string name="browser_settings_one_hand_off">Off</string>
+    <string name="browser_settings_one_hand_left">Left hand</string>
+    <string name="browser_settings_one_hand_right">Right hand</string>
+    <string name="browser_settings_display_section">Display</string>
+    <string name="browser_settings_desktop_default">Request desktop site by default</string>
+    <string name="browser_settings_desktop_default_summary">Use a desktop viewport and user agent for sites without their own choice.</string>
+    <string name="browser_settings_hide_strip">Hide fullscreen menu strip on scroll</string>
+    <string name="browser_settings_hide_strip_summary">Hide the strip when scrolling down; scroll up or pull down from the top edge to show it.</string>
+    <string name="browser_settings_site_overrides_section">Site desktop mode</string>
+    <string name="browser_settings_site_overrides_empty">No per-site desktop choices yet. Toggle “Desktop site” from the browser menu to add one.</string>
+    <string name="browser_settings_site_desktop_on">Desktop site</string>
+    <string name="browser_settings_site_desktop_off">Mobile site</string>
+    <string name="browser_settings_site_remove">Use default</string>
 
     <!-- Browser state messages -->
     <string name="browser_tab_limit_reached">Tab limit reached: %1$d tabs open.</string>
@@ -54,4 +99,10 @@
     <string name="start_shortcut_address">Address</string>
     <string name="start_add">Add</string>
     <string name="start_cancel">Cancel</string>
+
+    <!-- Address bar suggestions -->
+    <string name="search_with_engine">Search with %1$s</string>
+    <string name="search_engine_label">Search engine</string>
+    <string name="search_open_link">Open link</string>
+    <string name="search_suggestions_label">Address suggestions</string>
 </resources>

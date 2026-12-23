@@ -18,6 +18,9 @@ class SettingsHubModelTest {
         assertThat(groups).containsExactly(
             SettingsGroups.BROWSING,
             SettingsGroups.BROWSING,
+            SettingsGroups.BROWSING,
+            SettingsGroups.BROWSING,
+            SettingsGroups.BROWSING,
             SettingsGroups.DOWNLOADS,
             SettingsGroups.DOWNLOADS,
             SettingsGroups.ABOUT,
@@ -30,7 +33,7 @@ class SettingsHubModelTest {
         val ids = settingsItems().map { it.id }
 
         assertThat(ids).containsNoDuplicates()
-        assertThat(ids).hasSize(6)
+        assertThat(ids).hasSize(9)
     }
 
     @Test
@@ -67,7 +70,13 @@ class SettingsHubModelTest {
             .containsExactly(SettingsGroups.BROWSING, SettingsGroups.DOWNLOADS, SettingsGroups.ABOUT)
             .inOrder()
         assertThat(grouped.getValue(SettingsGroups.BROWSING).map { it.id })
-            .containsExactly(SettingsItemIds.AI_RANKING, SettingsItemIds.SITE_PROTECTION)
+            .containsExactly(
+                SettingsItemIds.AI_RANKING,
+                SettingsItemIds.SITE_PROTECTION,
+                SettingsItemIds.SEARCH_ENGINE,
+                SettingsItemIds.BROWSER_SETTINGS,
+                SettingsItemIds.MEDIA_DETECTION,
+            )
             .inOrder()
         assertThat(grouped.getValue(SettingsGroups.ABOUT).map { it.id })
             .containsExactly(SettingsItemIds.VERSION, SettingsItemIds.OPEN_SOURCE)

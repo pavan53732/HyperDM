@@ -26,7 +26,16 @@ data class ScheduledJob(
     val fileName: String?,
     val runAtEpochMs: Long,
     val createdAt: Long,
+    /** What happens when the alarm fires: start a download or open the link (2.19.4). */
+    val action: ScheduleAction = ScheduleAction.DOWNLOAD,
+    /** Per-schedule retry choice; null keeps the saved transfer preference (2.19.3). */
+    val retryOnFailure: Boolean? = null,
+    /** Per-schedule download limit; null keeps the saved concurrency (2.19.3). */
+    val maxConcurrent: Int? = null,
 )
+
+/** What the scheduler does when a job is due (2.19.4). */
+enum class ScheduleAction { DOWNLOAD, OPEN_URL }
 
 /**
  * Dedicated DataStore for scheduled jobs. It is a separate file from the shared `hyperdm_prefs`
@@ -60,9 +69,17 @@ class SchedulerStore @Inject constructor(
      * without a host, a pipe in the URL or file name, or a write failure. Userinfo and the URL
      * fragment are stripped before anything reaches disk.
      */
-    suspend fun add(url: String, fileName: String?, runAtEpochMs: Long): Boolean {
+    suspend fun add(
+        url: String,
+        fileName: String?,
+        runAtEpochMs: Long,
+        action: ScheduleAction = ScheduleAction.DOWNLOAD,
+        retryOnFailure: Boolean? = null,
+        maxConcurrent: Int? = null,
+    ): Boolean {
         val cleanUrl = normalizeUrl(url) ?: return false
         if (fileName?.contains(SEP) == true) return false
+        if (maxConcurrent != null && maxConcurrent !in 0..MAX_LIMIT) return false
         val name = fileName?.trim()?.takeIf { it.isNotEmpty() }
         val job = ScheduledJob(
             id = UUID.randomUUID().toString(),
@@ -70,6 +87,9 @@ class SchedulerStore @Inject constructor(
             fileName = name,
             runAtEpochMs = runAtEpochMs,
             createdAt = System.currentTimeMillis(),
+            action = action,
+            retryOnFailure = retryOnFailure,
+            maxConcurrent = maxConcurrent?.takeIf { it > 0 },
         )
         context.schedulerDataStore.edit { prefs ->
             prefs[jobsKey] = prefs[jobsKey].orEmpty() + encode(job)
@@ -100,6 +120,18 @@ class SchedulerStore @Inject constructor(
     }
 
     /**
+     * Re-registers the system alarm for every stored job. Called after boot or an app update
+     * (2.19.2, 2.19.4): AlarmManager forgets alarms on reboot, but DataStore keeps the jobs.
+     * A job whose time already passed is scheduled for the next moment so it still runs.
+     */
+    suspend fun rescheduleAll() {
+        val now = System.currentTimeMillis()
+        jobs.first().forEach { job ->
+            scheduleAlarm(context, job.copy(runAtEpochMs = maxOf(job.runAtEpochMs, now + 1_000L)))
+        }
+    }
+
+    /**
      * Validates [url] as an http(s) link with a host and returns a clean, DownloadJob-ready URL:
      * normalized scheme/host, no userinfo (credentials), no fragment, pipes rejected. Returns null
      * for blank, non-http(s), hostless, or pipe-containing input. The raw input is never logged.
@@ -113,40 +145,65 @@ class SchedulerStore @Inject constructor(
      */
     fun cleanUrl(url: String): String? = normalizeUrl(url)
 
-    private companion object {
+    internal companion object {
+        const val SEP = '|'
+        const val MAX_LIMIT = 10
+
+        /** Identifier of the alarm broadcast; the job id travels as the data URI. */
+        const val ALARM_ACTION = "com.hyperdm.app.scheduler.RUN"
+
         fun scheduleAlarm(context: Context, job: ScheduledJob) {
             val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
             val intent = Intent(context, SchedulerAlarmReceiver::class.java)
+                .setAction(ALARM_ACTION)
+                .setData(Uri.parse("hyperdm-schedule://job/${job.id}"))
+                .putExtra(SchedulerAlarmReceiver.EXTRA_JOB_ID, job.id)
             val pi = PendingIntent.getBroadcast(
                 context, job.id.hashCode(), intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            runCatching {
+            // Exact alarms need a user grant on Android 12+; fall back to an inexact alarm
+            // instead of losing the schedule when that grant is missing.
+            val exact = runCatching {
                 alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, job.runAtEpochMs, pi)
+                true
+            }.getOrDefault(false)
+            if (!exact) {
+                runCatching {
+                    alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, job.runAtEpochMs, pi)
+                }
             }
         }
-
-        const val SEP = '|'
 
         fun encode(job: ScheduledJob): String = buildString {
             append(job.id).append(SEP)
             append(job.url).append(SEP)
             append(job.fileName.orEmpty()).append(SEP)
             append(job.runAtEpochMs).append(SEP)
-            append(job.createdAt)
+            append(job.createdAt).append(SEP)
+            append(job.action.name).append(SEP)
+            append(job.retryOnFailure?.toString().orEmpty()).append(SEP)
+            append(job.maxConcurrent?.toString().orEmpty())
         }
 
+        /** Reads both the 5-field legacy rows and the 8-field rows with the new options. */
         fun decode(raw: String): ScheduledJob? {
             val parts = raw.split(SEP)
-            if (parts.size != 5) return null
+            if (parts.size != 5 && parts.size != 8) return null
             val runAt = parts[3].toLongOrNull() ?: return null
             val createdAt = parts[4].toLongOrNull() ?: return null
+            val action = parts.getOrNull(5)
+                ?.let { name -> ScheduleAction.entries.firstOrNull { it.name == name } }
+                ?: ScheduleAction.DOWNLOAD
             return ScheduledJob(
                 id = parts[0],
                 url = parts[1],
                 fileName = parts[2].takeIf { it.isNotEmpty() },
                 runAtEpochMs = runAt,
                 createdAt = createdAt,
+                action = action,
+                retryOnFailure = parts.getOrNull(6)?.toBooleanStrictOrNull(),
+                maxConcurrent = parts.getOrNull(7)?.toIntOrNull()?.takeIf { it > 0 },
             )
         }
 

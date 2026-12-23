@@ -13,6 +13,7 @@ import com.hyperdm.downloads.DownloadJob
 import com.hyperdm.downloads.DownloadJobRepository
 import com.hyperdm.downloads.DownloadQueue
 import com.hyperdm.downloads.DownloadState
+import com.hyperdm.downloads.HashComparison
 import com.hyperdm.downloads.TransferPreferencesEditor
 import com.hyperdm.downloads.TransferPreferencesModel
 import com.hyperdm.downloads.TransferPreferencesProvider
@@ -42,6 +43,7 @@ class DownloadsViewModel @Inject constructor(
     private val destinationStore: DownloadDestinationStore,
     private val preferences: TransferPreferencesProvider,
     private val preferencesEditor: TransferPreferencesEditor,
+    private val automationStore: DownloadAutomationStore,
 ) : AndroidViewModel(application) {
 
     // Eagerly: the DB observation is cheap and the screen, the rates and the bulk actions all
@@ -226,6 +228,7 @@ class DownloadsViewModel @Inject constructor(
         url: String,
         fileName: String?,
         referrer: String? = null,
+        moveAfterCompletion: Boolean = false,
     ): Boolean {
         val link = url.trim()
         if (!isSupportedLink(link)) return false
@@ -265,6 +268,7 @@ class DownloadsViewModel @Inject constructor(
             false
         }
         if (!enqueued) return false
+        if (moveAfterCompletion) automationStore.markJobForMove(job.id)
         // The job is queued even if the foreground service cannot start (e.g. a background
         // restriction), so a failure here must not surface as "could not add".
         try {
@@ -273,6 +277,37 @@ class DownloadsViewModel @Inject constructor(
             // The in-process queue continues; the notification is best effort.
         }
         return true
+    }
+
+    /**
+     * Adds every link from a batch import (2.9.3); the file name applies only when there is a
+     * single link. Returns how many links were queued.
+     */
+    suspend fun addLinks(
+        urls: List<String>,
+        fileName: String?,
+        referrer: String?,
+        moveAfterCompletion: Boolean,
+    ): Int {
+        var added = 0
+        for (url in urls) {
+            val name = if (urls.size == 1) fileName else null
+            if (addLink(url, name, referrer, moveAfterCompletion)) added++
+        }
+        return added
+    }
+
+    /**
+     * SHA-256 of the finished file behind [job.publishedUri], read through the resolver so it
+     * works for both MediaStore and SAF publications. Null when the file is not readable.
+     */
+    suspend fun sha256(job: DownloadJob): String? = withContext(Dispatchers.IO) {
+        val uri = job.publishedUri?.let(Uri::parse) ?: return@withContext null
+        runCatching {
+            application.contentResolver.openInputStream(uri)?.use { input ->
+                HashComparison.sha256(input)
+            }
+        }.getOrNull()
     }
 
     /** Re-downloads [job] from scratch with an optional new file name. */

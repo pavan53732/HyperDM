@@ -1,5 +1,17 @@
 <resources>
     <string name="sheet_title">Download</string>
+    <string name="sheet_files_detected">Files detected!</string>
+    <string name="sheet_select_any_file">Select any file to download</string>
+    <string name="sheet_reset">RESET</string>
+    <string name="sheet_sort">SORT</string>
+    <string name="sheet_clear_all">CLEAR ALL</string>
+    <string name="sheet_footer_close">CLOSE</string>
+    <string name="sheet_more_actions">More actions</string>
+    <string name="sheet_server_name">Server name: %1$s</string>
+    <string name="sheet_row_resolution">Resolution: %1$s</string>
+    <string name="sheet_row_format">Format: %1$s</string>
+    <string name="sheet_row_duration">Duration: %1$s</string>
+    <string name="sheet_size_unknown">Size unknown</string>
     <string name="sheet_ready">ready</string>
     <string name="sheet_close">Close download sheet</string>
     <string name="sheet_ready_header">Ready</string>
@@ -9,6 +21,11 @@
     <string name="sheet_tracks">Tracks</string>
     <string name="sheet_quality">Quality</string>
     <string name="sheet_selected">Selected: %1$s</string>
+    <string name="sheet_selected_with_size">Selected: %1$s · %2$s</string>
+    <string name="sheet_title_with_format">Video · %1$s</string>
+    <string name="sheet_title_generic">Video</string>
+    <!-- Quoted so aapt keeps the leading and trailing spaces around the dot. -->
+    <string name="sheet_separator">" · "</string>
     <string name="sheet_main">Main</string>
     <string name="sheet_selected_state">Selected</string>
     <string name="sheet_not_selected_state">Not selected</string>
@@ -30,6 +47,10 @@
     <string name="sheet_video_ready_subtitle">Open downloads to choose a quality</string>
     <string name="sheet_dismiss_video_ready">Dismiss video ready</string>
     <string name="sheet_count">%1$d %2$s</string>
+    <plurals name="sheet_files_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
     <plurals name="sheet_possible_also">
         <item quantity="one">%1$d possible link also detected.</item>
         <item quantity="other">%1$d possible links also detected.</item>
@@ -45,7 +66,32 @@
     <string name="sheet_close_preview">Close preview</string>
     <string name="sheet_preview_unavailable_body">This link can only be used once, or its reuse is unknown.</string>
     <string name="sheet_close_action">Close</string>
+    <!-- Why the page produced more responses than the rows in the sheet. Counts only. -->
+    <string name="sheet_tally_summary">%1$d intercepted · %2$d downloadable</string>
+    <string name="sheet_tally_expand">Show why</string>
+    <string name="sheet_tally_collapse">Hide why</string>
+    <string name="sheet_tally_segments">Streaming segments — parts of one video, not separate files</string>
+    <string name="sheet_tally_non_media">Not media — pages, scripts, images and other resources</string>
+    <string name="sheet_tally_non_success">Unsuccessful responses — redirects, errors and aborted requests</string>
+    <string name="sheet_tally_duplicates">Repeat requests for a file already listed</string>
+    <string name="sheet_tally_stale_document">Leftover requests from a page you already navigated away from</string>
+    <string name="sheet_tally_reason_count">%1$d</string>
     <string name="sheet_batch_counter">%1$d of %2$d selected</string>
     <string name="sheet_batch_clear">Clear</string>
     <string name="sheet_batch_confirm">Confirm selected</string>
+    <string name="sheet_filter_hint">Filter links</string>
+    <string name="sheet_filter_show">Show filters</string>
+    <string name="sheet_filter_hide">Hide filters</string>
+    <string name="sheet_filter_clear">Clear filters</string>
+    <string name="sheet_filter_clear_query">Clear filter text</string>
+    <string name="sheet_filter_kind_all">All</string>
+    <string name="sheet_filter_kind_video">Video</string>
+    <string name="sheet_filter_kind_audio">Audio</string>
+    <string name="sheet_filter_min_duration">Min duration (s)</string>
+    <string name="sheet_filter_max_duration">Max duration (s)</string>
+    <string name="sheet_filter_min_size">Min size (MB)</string>
+    <string name="sheet_filter_max_size">Max size (MB)</string>
+    <string name="sheet_filter_regex">Regular expression</string>
+    <string name="sheet_filter_invalid_regex">Invalid regular expression</string>
+    <string name="sheet_filter_no_results">No links match these filters</string>
 </resources>

@@ -14,6 +14,9 @@ data class MediaVariant(
     val resolution: String? = null,
     val codecs: String? = null,
     val bandwidth: Int? = null,
+    /** Pixel dimensions from the manifest declaration, when available (e.g. 3840 x 2160). */
+    val width: Int? = null,
+    val height: Int? = null,
 )
 
 data class MediaTrack(
@@ -43,4 +46,6 @@ data class MediaCandidate(
     val tracks: List<MediaTrack> = emptyList(),
     val sessionRequirement: SessionRequirement = SessionRequirement.UNKNOWN,
     val availability: Availability = Availability.AVAILABLE,
+    /** Ballpark size for manifests, derived from duration and bandwidth; never an exact length. */
+    val estimatedSizeBytes: Long? = null,
 )

@@ -3,7 +3,7 @@ package com.hyperdm.app.features.scheduler
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import dagger.hilt.android.AndroidEntryPoint
+import androidx.core.content.ContextCompat
 
 /**
  * Receives exact alarms scheduled by [SchedulerStore] and hands off to [SchedulerRunService],
@@ -11,6 +11,14 @@ import dagger.hilt.android.AndroidEntryPoint
  */
 class SchedulerAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        context.startForegroundService(Intent(context, SchedulerRunService::class.java))
+        ContextCompat.startForegroundService(
+            context,
+            Intent(context, SchedulerRunService::class.java)
+                .setAction(SchedulerRunService.ACTION_RUN_DUE),
+        )
+    }
+
+    companion object {
+        const val EXTRA_JOB_ID = "hyperdm.scheduler.job_id"
     }
 }

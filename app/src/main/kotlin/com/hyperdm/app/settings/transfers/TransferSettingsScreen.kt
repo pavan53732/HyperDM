@@ -109,6 +109,8 @@ fun TransferSettingsScreen(
                 onDecrease = viewModel::decreaseSegments,
                 onIncrease = viewModel::increaseSegments,
             )
+            SkipEditorCard(state = state, viewModel = viewModel)
+            NotificationsCard(state = state, viewModel = viewModel)
         }
     }
 }
@@ -258,6 +260,74 @@ private fun SegmentsCard(
             }
             Spacer(Modifier.weight(1f))
         }
+    }
+}
+
+/** Skip-editor options for website, image and captured-list downloads (2.9.8). */
+@Composable
+private fun SkipEditorCard(state: TransferPreferencesModel, viewModel: TransferSettingsViewModel) {
+    SettingsCard(
+        title = stringResource(R.string.settings_skip_editor_title),
+        icon = Icons.Filled.Speed,
+    ) {
+        ToggleRow(stringResource(R.string.settings_skip_editor_website), state.skipEditorWebsite, viewModel::setSkipEditorWebsite)
+        ToggleRow(stringResource(R.string.settings_skip_editor_image), state.skipEditorImage, viewModel::setSkipEditorImage)
+        ToggleRow(stringResource(R.string.settings_skip_editor_captured), state.skipEditorCaptured, viewModel::setSkipEditorCaptured)
+        ToggleRow(stringResource(R.string.settings_skip_editor_silent), state.skipEditorSilent, viewModel::setSkipEditorSilent)
+    }
+}
+
+/** Notification channels and lock-screen options (2.20.1, 2.20.3, 2.20.7). */
+@Composable
+private fun NotificationsCard(state: TransferPreferencesModel, viewModel: TransferSettingsViewModel) {
+    SettingsCard(
+        title = stringResource(R.string.settings_notifications_title),
+        icon = Icons.Filled.Wifi,
+    ) {
+        ToggleRow(
+            label = stringResource(R.string.settings_lock_screen),
+            checked = state.showOnLockScreen,
+            onChange = viewModel::setShowOnLockScreen,
+            description = stringResource(R.string.settings_lock_screen_desc),
+        )
+        ToggleRow(
+            label = stringResource(R.string.settings_per_job_actions),
+            checked = state.perJobActions,
+            onChange = viewModel::setPerJobActions,
+            description = stringResource(R.string.settings_per_job_actions_desc),
+        )
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    label: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    description: String? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            if (description != null) {
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            modifier = Modifier
+                .heightIn(min = TouchTarget)
+                .semantics { contentDescription = label },
+        )
     }
 }
 

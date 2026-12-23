@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,10 +60,11 @@ import androidx.compose.ui.unit.dp
 import com.hyperdm.app.R
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.app.ui.theme.data
+import com.hyperdm.downloads.DownloadFileTypes
+import com.hyperdm.downloads.LinkBatchParser
 import com.hyperdm.downloads.TransferPreferencesModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.net.URI
 import kotlin.math.roundToInt
 
 /**
@@ -83,11 +85,13 @@ fun AddLinkSheet(
     probe: suspend (String) -> LinkProbe?,
     onOptionsChange: (TransferPreferencesModel) -> Unit,
     onDismiss: () -> Unit,
-    onAdd: suspend (url: String, fileName: String?, referrer: String?) -> Boolean,
+    onAdd: suspend (urls: List<String>, fileName: String?, referrer: String?, moveAfter: Boolean) -> Boolean,
     initialUrl: String = "",
     initialFileName: String = "",
     initialReferrer: String = "",
     editing: Boolean = false,
+    moveAfterDownload: Boolean = false,
+    onMoveAfterDownloadChange: (Boolean) -> Unit = {},
 ) {
     // Deliberately not rememberSaveable: a typed URL must not survive process death.
     var url by remember { mutableStateOf(initialUrl) }
@@ -102,17 +106,23 @@ fun AddLinkSheet(
     val context = LocalContext.current
     // ModalBottomSheet measures content with unbounded height, so the scroll area is bounded
     // explicitly to keep the bottom action bar on screen at every display size.
-    val sheetHeight = (LocalConfiguration.current.screenHeightDp * 0.78f).dp
+    val sheetHeight = (LocalConfiguration.current.screenHeightDp * 0.88f).dp
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val valid = isSupported(url)
-    val showUrlError = url.isNotBlank() && !valid
+    // Text with two or more http(s) links becomes a batch: ADD adds every parsed link (2.9.3).
+    val parsedLinks = remember(url, editing) {
+        if (editing) emptyList() else LinkBatchParser.parse(url)
+    }
+    val batchMode = parsedLinks.size > 1
+    val singleValid = isSupported(url)
+    val valid = if (batchMode) true else singleValid
+    val showUrlError = !batchMode && url.isNotBlank() && !singleValid
     val referrerError = referrer.isNotBlank() && !isSupported(referrer)
 
     // Ask the server for the size and suggested name after the user pauses typing.
     LaunchedEffect(url) {
         val link = url.trim()
         connectionError = false
-        if (!isSupported(link)) {
+        if (batchMode || !isSupported(link)) {
             probeResult = null
             probedUrl = ""
             return@LaunchedEffect
@@ -127,41 +137,61 @@ fun AddLinkSheet(
         }
     }
 
-    val extension = remember(url, probeResult, fileName) {
-        detectExtension(fileName, probeResult?.suggestedFileName, url)
+    val suggestedName = probeResult?.suggestedFileName
+    val extension = remember(url, suggestedName, fileName, editing) {
+        if (editing) {
+            DownloadFileTypes.extensionFrom(fileName) ?: DownloadFileTypes.extensionFrom(url)
+        } else {
+            DownloadFileTypes.detectExtension(fileName, suggestedName, url)
+        }
     }
+    // The website gave no usable extension: offer the quick file-type picker (2.9.4).
+    val showExtensionPicker = !batchMode && valid &&
+        DownloadFileTypes.needsExtensionPicker(url, suggestedName)
     val detectedSize = remember(url, probeResult, probedUrl) {
         if (probedUrl != url.trim()) null else probeResult?.contentLength
     }
-    val probing = valid && probedUrl != url.trim()
+    val probing = !batchMode && singleValid && probedUrl != url.trim()
 
     fun resolvedFileName(): String? {
         val typed = fileName.trim().takeIf { it.isNotEmpty() } ?: return null
-        return if (extension != null && !typed.contains('.')) "$typed$extension" else typed
+        val picked = extension ?: return typed
+        return if (DownloadFileTypes.extensionFrom(typed) == null) "$typed$picked" else typed
+    }
+
+    fun applyPickedExtension(type: DownloadFileTypes.Type) {
+        val base = fileName.ifBlank {
+            suggestedName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+                ?: url.trim().substringBefore('#').substringBefore('?').substringAfterLast('/')
+                    .substringBeforeLast('.', "")
+                    .ifBlank { "download" }
+        }
+        fileName = DownloadFileTypes.applyExtension(base, type.extension)
     }
 
     fun submit(connectFirst: Boolean) {
         if (!valid || submitting || connecting || referrerError) return
         onOptionsChange(options)
+        val urls = if (batchMode) parsedLinks else listOf(url.trim())
         if (connectFirst) {
             connecting = true
             connectionError = false
             scope.launch {
-                val result = probe(url.trim())
+                val result = probe(urls.first())
                 connecting = false
                 if (result == null) {
                     connectionError = true
                     return@launch
                 }
                 submitting = true
-                if (!onAdd(url.trim(), resolvedFileName(), referrer.trim().takeIf { it.isNotEmpty() })) {
+                if (!onAdd(urls, resolvedFileName(), referrer.trim().takeIf { it.isNotEmpty() }, moveAfterDownload)) {
                     submitting = false
                 }
             }
         } else {
             submitting = true
             scope.launch {
-                if (!onAdd(url.trim(), resolvedFileName(), referrer.trim().takeIf { it.isNotEmpty() })) {
+                if (!onAdd(urls, resolvedFileName(), referrer.trim().takeIf { it.isNotEmpty() }, moveAfterDownload)) {
                     submitting = false
                 }
             }
@@ -197,7 +227,8 @@ fun AddLinkSheet(
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
-                    singleLine = true,
+                    singleLine = !batchMode,
+                    maxLines = if (batchMode) 5 else 1,
                     enabled = !editing,
                     isError = showUrlError,
                     keyboardOptions = KeyboardOptions(
@@ -213,11 +244,43 @@ fun AddLinkSheet(
                         color = HyperDMSemanticColors.error,
                     )
                 }
+                if (batchMode) {
+                    Text(
+                        stringResource(R.string.downloads_batch_detected, parsedLinks.size),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (!editing) {
+                        IconButton(
+                            onClick = {
+                                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                                val text = clipboard?.primaryClip
+                                    ?.takeIf { it.itemCount > 0 }
+                                    ?.getItemAt(0)
+                                    ?.coerceToText(context)
+                                    ?.toString()
+                                    ?.trim()
+                                    .orEmpty()
+                                if (text.isNotEmpty()) {
+                                    url = text
+                                } else {
+                                    Toast.makeText(context, R.string.downloads_clipboard_empty, Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.ContentPaste,
+                                contentDescription = stringResource(R.string.downloads_paste_action),
+                            )
+                        }
+                    }
                     val hasLink = url.isNotBlank()
                     IconButton(
                         onClick = {
@@ -264,6 +327,7 @@ fun AddLinkSheet(
                     Spacer(Modifier.weight(1f))
                     Text(
                         text = when {
+                            batchMode -> ""
                             probing -> stringResource(R.string.downloads_size_probing)
                             detectedSize != null -> stringResource(
                                 R.string.downloads_size_detected,
@@ -301,21 +365,45 @@ fun AddLinkSheet(
                     )
                 }
 
-                // --- Save as with extension --------------------------------------------
-                EditorLabel(
-                    if (extension != null) {
-                        stringResource(R.string.downloads_save_as_with_ext, extension)
-                    } else {
-                        stringResource(R.string.downloads_save_as_label)
-                    },
-                )
-                OutlinedTextField(
-                    value = fileName,
-                    onValueChange = { fileName = it },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                // --- Save as with extension (single link only) -------------------------
+                if (!batchMode) {
+                    EditorLabel(
+                        if (extension != null) {
+                            stringResource(R.string.downloads_save_as_with_ext, extension)
+                        } else {
+                            stringResource(R.string.downloads_save_as_label)
+                        },
+                    )
+                    OutlinedTextField(
+                        value = fileName,
+                        onValueChange = { fileName = it },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (showExtensionPicker) {
+                        EditorLabel(stringResource(R.string.downloads_file_type_label))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            DownloadFileTypes.PICKER.forEach { type ->
+                                val current = DownloadFileTypes.extensionFrom(fileName)
+                                FilterChip(
+                                    selected = current == type.extension,
+                                    onClick = { applyPickedExtension(type) },
+                                    label = { Text(type.extension.removePrefix(".").uppercase()) },
+                                    leadingIcon = if (current == type.extension) {
+                                        { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // --- Destination with inline free space ---------------------------------
                 StorageRow(destinationLabel = destinationLabel, storage = storage)
@@ -346,6 +434,12 @@ fun AddLinkSheet(
                         label = stringResource(R.string.downloads_option_advanced),
                         checked = options.advancedMethod,
                     ) { onOptionsChange(options.copy(advancedMethod = it)) }
+                    if (!editing) {
+                        OptionChip(
+                            label = stringResource(R.string.downloads_move_after),
+                            checked = moveAfterDownload,
+                        ) { onMoveAfterDownloadChange(it) }
+                    }
                 }
 
                 // --- Parts slider 1-32 --------------------------------------------------
@@ -552,16 +646,6 @@ private fun StorageRow(destinationLabel: String, storage: Pair<Long, Long>?) {
             maxLines = 2,
         )
     }
-}
-
-private fun detectExtension(fileName: String, suggested: String?, url: String): String? {
-    val fromFile = fileName.substringAfterLast('.', "")
-    if (fromFile.isNotBlank() && fromFile.length <= 5) return ".$fromFile"
-    val fromSuggested = suggested?.substringAfterLast('.', "").orEmpty()
-    if (fromSuggested.isNotBlank() && fromSuggested.length <= 5) return ".$fromSuggested"
-    val path = runCatching { URI(url.trim()).path }.getOrNull() ?: return null
-    val fromUrl = path.substringAfterLast('.', "")
-    return if (fromUrl.isNotBlank() && fromUrl.length <= 5 && !fromUrl.contains('/')) ".$fromUrl" else null
 }
 
 private fun formatSize(bytes: Long): String = when {

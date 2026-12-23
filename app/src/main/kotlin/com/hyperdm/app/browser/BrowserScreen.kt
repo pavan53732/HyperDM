@@ -5,24 +5,31 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -31,25 +38,32 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,6 +72,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,9 +81,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -78,6 +96,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,20 +111,35 @@ import com.hyperdm.app.downloads.DownloadSheetContent
 import com.hyperdm.app.downloads.MediaPreview
 import com.hyperdm.app.downloads.VideoReadyBanner
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
+import com.hyperdm.browser.chrome.MenuStripController
+import com.hyperdm.browser.chrome.MenuStripState
+import com.hyperdm.browser.chrome.TabSwipeDirection
+import com.hyperdm.browser.chrome.ToolbarLayout
+import com.hyperdm.browser.chrome.ToolbarSlot
+import com.hyperdm.browser.chrome.UrlStackEntry
+import com.hyperdm.browser.chrome.UrlStack
+import com.hyperdm.browser.chrome.resolveDesktopMode
+import com.hyperdm.browser.chrome.tabSwipeDirection
+import com.hyperdm.browser.chrome.toolbarLayout
+import com.hyperdm.browser.search.UrlDisplayFormatter
 import com.hyperdm.browser.session.PrivacyMode
+import com.hyperdm.browser.tabs.ClosedTab
 import com.hyperdm.browser.tabs.TabEvent
 import com.hyperdm.browser.tabs.TabLoadState
+import kotlinx.coroutines.flow.flowOf
 import org.mozilla.geckoview.GeckoView
 
 /**
- * The browsing surface: the adaptive toolbar and its chrome above the active GeckoView.
+ * The browsing surface: the adaptive toolbar and its chrome around the active GeckoView.
+ *
+ * The address bar can sit at the top or bottom (with one-hand alignment and reversed bottom-bar
+ * ordering). Swiping the address pill switches tabs, tapping the shown URL enters edit mode
+ * without selecting the URL text, and long-pressing Back opens the tab's URL stack history.
  *
  * Fullscreen is a user toggle in the toolbar overflow. While active it hides this screen's
- * chrome and the system bars, leaving the web
- * content plus a floating exit button. There is intentionally no scroll-to-hide: GeckoView's
- * scroll position is not exposed to this screen without changing [BrowserViewModel], so the
- * toggle is the only trigger. Back exits fullscreen first, and the system bars are restored
- * on exit and on dispose.
+ * chrome and the system bars, leaving the web content plus a menu strip that hides on scroll and
+ * is revealed by scrolling up, pulling down from the top edge, or swiping in from the right edge.
+ * Back exits fullscreen first, and the system bars are restored on exit and on dispose.
  *
  * [onFullscreenChange] reports the state to the host so it can hide its own chrome (the app's
  * bottom navigation lives in MainActivity's Scaffold). The default keeps existing call sites
@@ -147,6 +181,23 @@ fun BrowserScreen(
     val protection by viewModel.protectionState.collectAsStateWithLifecycle()
     val protectionOpen by viewModel.protectionPanelOpen.collectAsStateWithLifecycle()
     val aiRankingStatus by viewModel.aiRankingStatus.collectAsStateWithLifecycle()
+    val addressSuggestions by viewModel.addressSuggestions.collectAsStateWithLifecycle()
+    val searchPreferences by viewModel.searchPreferences.collectAsStateWithLifecycle()
+    val searchProfile by viewModel.activeSearchProfile.collectAsStateWithLifecycle()
+    val shellPreferences by viewModel.shellPreferences.collectAsStateWithLifecycle()
+    val recentlyClosed by viewModel.recentlyClosed.collectAsStateWithLifecycle()
+    val activeSearchSettings = searchPreferences.forProfile(searchProfile)
+    val layout = remember(shellPreferences.addressBarPosition, shellPreferences.oneHandMode) {
+        toolbarLayout(shellPreferences.addressBarPosition, shellPreferences.oneHandMode)
+    }
+    val urlStackFlow = remember(engine) { engine?.session?.urlStack ?: flowOf(UrlStack()) }
+    val urlStack by urlStackFlow.collectAsStateWithLifecycle(UrlStack())
+    val scrollYFlow = remember(engine) { engine?.session?.scrollY ?: flowOf(0) }
+    val scrollY by scrollYFlow.collectAsStateWithLifecycle(0)
+    val desktopSite = remember(selected?.url, selected?.desktopMode, shellPreferences) {
+        val url = selected?.url.orEmpty()
+        url.isNotBlank() && resolveDesktopMode(url, shellPreferences, selected?.desktopMode)
+    }
     // The sheet renders one preview at a time, so it follows the group whose quality the user
     // last selected; the main group is the initial choice.
     var previewGroupId by remember { mutableStateOf<String?>(null) }
@@ -164,6 +215,9 @@ fun BrowserScreen(
     val previewFactory = previewSource?.let { viewModel.previewDataSourceFactory(it) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
+    var menuStripState by remember { mutableStateOf(MenuStripState()) }
+    var showCloneDialog by remember { mutableStateOf(false) }
+    var showRecentlyClosedDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(protection?.relaxation?.expiresAtEpochMs) {
         while (protection?.relaxation != null) {
@@ -178,13 +232,15 @@ fun BrowserScreen(
     val protectionModel = protection?.let { panelModel(it, nowMs) }
 
     var address by remember { mutableStateOf("") }
+    var addressFocused by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
 
     fun submitAddress() {
         val input = address.ifBlank { selected?.url ?: "" }
-        if (input.isNotBlank()) viewModel.openUrl(normalize(input))
+        if (input.isNotBlank()) viewModel.submitAddress(input)
         address = ""
+        addressFocused = false
     }
 
     /** Shares the current page through the system chooser; the raw URL is never logged. */
@@ -285,6 +341,18 @@ fun BrowserScreen(
         // Never carry a half-typed address into a different tab.
         address = ""
     }
+    LaunchedEffect(fullscreen) {
+        menuStripState = MenuStripState(visible = true, lastScrollY = scrollY)
+    }
+    LaunchedEffect(scrollY, fullscreen, shellPreferences.hideMenuStripOnScroll) {
+        if (fullscreen) {
+            menuStripState = MenuStripController.onScroll(
+                state = menuStripState,
+                scrollY = scrollY,
+                hideOnScroll = shellPreferences.hideMenuStripOnScroll,
+            )
+        }
+    }
     LaunchedEffect(Unit) {
         viewModel.tabEvents.collect { event ->
             when (event) {
@@ -293,6 +361,158 @@ fun BrowserScreen(
                 )
                 is TabEvent.TabCrashed ->
                     snackbarHostState.showSnackbar(context.getString(R.string.browser_renderer_crashed))
+                is TabEvent.TabClosed -> {
+                    if (event.closed.isNotEmpty()) {
+                        val message = context.resources.getQuantityString(
+                            R.plurals.tabs_closed_snackbar,
+                            event.closed.size,
+                            event.closed.size,
+                        )
+                        val result = snackbarHostState.showSnackbar(
+                            message = message,
+                            actionLabel = context.getString(R.string.tabs_undo),
+                            duration = SnackbarDuration.Short,
+                        )
+                        if (result == SnackbarResult.ActionPerformed) viewModel.undoCloseTabs()
+                    }
+                }
+            }
+        }
+    }
+
+    val toolbarContent: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth()) {
+            if (layout.isBottom && addressFocused) {
+                AddressSuggestionsPanel(
+                    suggestions = addressSuggestions,
+                    engineId = activeSearchSettings.engineId,
+                    onSuggestionClick = { suggestion ->
+                        address = ""
+                        addressFocused = false
+                        focusManager.clearFocus()
+                        viewModel.applySuggestion(suggestion)
+                    },
+                    onEngineSelected = { engineId -> viewModel.selectSearchEngine(engineId) },
+                )
+            }
+            BrowserToolbar(
+                layout = layout,
+                address = address,
+                currentUrl = selected?.url ?: "",
+                focused = addressFocused,
+                onAddressChange = {
+                    address = it
+                    viewModel.onAddressQueryChanged(it)
+                },
+                onFocusChanged = { focused ->
+                    if (focused != addressFocused) {
+                        addressFocused = focused
+                        if (focused) {
+                            viewModel.onAddressQueryChanged(address)
+                            viewModel.refreshLocalSuggestions()
+                        } else {
+                            address = ""
+                            viewModel.clearAddressSuggestions()
+                        }
+                    }
+                },
+                onSubmit = {
+                    submitAddress()
+                    focusManager.clearFocus()
+                },
+                onSwipeTab = { direction -> viewModel.swipeTab(direction) },
+                tabCount = tabs.size,
+                onBack = { viewModel.goBack() },
+                onForward = { viewModel.goForward() },
+                onHome = { viewModel.goHome() },
+                onReload = { viewModel.reload() },
+                backEnabled = page?.canGoBack == true,
+                forwardEnabled = page?.canGoForward == true,
+                reloadEnabled = !page?.url.isNullOrBlank(),
+                history = urlStack.entries,
+                historyCurrentUrl = urlStack.current?.url ?: (selected?.url ?: ""),
+                onGoToHistory = { url -> viewModel.goToHistoryUrl(url) },
+                onDownload = { viewModel.openSheet() },
+                downloadCount = sheetState.videos.sumOf { it.qualities.size } +
+                    sheetState.possibleLinks.size,
+                selectedMuted = selected?.muted == true,
+                desktopSite = desktopSite,
+                hasTabLinks = tabs.any { it.url.isNotBlank() },
+                hasRecentlyClosed = recentlyClosed.isNotEmpty(),
+                onOpenTabs = onOpenTabs,
+                onNewTab = { viewModel.newTab(privateTab = false) },
+                onNewIncognitoTab = { viewModel.newTab(privateTab = true) },
+                onOpenDownloads = onOpenDownloads,
+                onOpenBookmarks = onOpenBookmarks,
+                onOpenHistory = onOpenHistory,
+                onOpenScheduler = onOpenScheduler,
+                onOpenClipboardLinks = onOpenClipboardLinks,
+                onOpenPageResources = {
+                    val pageUrl = selected?.url ?: ""
+                    val host = pageUrl.takeIf { it.isNotBlank() }
+                        ?.let { com.hyperdm.core.network.UrlRedaction.hostLabel(it) }
+                    val rows = buildList {
+                        host?.let {
+                            add(
+                                com.hyperdm.app.features.pageresources.PageResourceRow(
+                                    label = "Page", value = it,
+                                    kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.INFO,
+                                ),
+                            )
+                        }
+                        add(
+                            com.hyperdm.app.features.pageresources.PageResourceRow(
+                                label = "Security",
+                                value = if (pageUrl.startsWith("https://", ignoreCase = true)) {
+                                    "HTTPS"
+                                } else {
+                                    "Not secure"
+                                },
+                                kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.INFO,
+                            ),
+                        )
+                        protection?.recentBlocks?.take(20)?.forEach { event ->
+                            add(
+                                com.hyperdm.app.features.pageresources.PageResourceRow(
+                                    label = event.reason.name,
+                                    value = event.destinationHost,
+                                    kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.BLOCKED,
+                                ),
+                            )
+                        }
+                    }
+                    PendingPageResources.set(rows)
+                    onOpenPageResources()
+                },
+                onOpenQr = onOpenQr,
+                onOpenClearData = onOpenClearData,
+                onOpenPlayer = onOpenPlayer,
+                onTranslatePage = onTranslatePage,
+                onCloneTab = { showCloneDialog = true },
+                onSharePage = { sharePage() },
+                onProtection = { viewModel.openProtectionPanel() },
+                onToggleMute = { viewModel.toggleSelectedTabMuted() },
+                onToggleDesktopSite = { viewModel.toggleSiteDesktopMode() },
+                onCopyAllTabLinks = { viewModel.copyAllTabLinks() },
+                onOpenRecentlyClosed = { showRecentlyClosedDialog = true },
+                onToggleFullscreen = {
+                    focusManager.clearFocus()
+                    keyboard?.hide()
+                    fullscreen = true
+                },
+            )
+            if (!layout.isBottom && addressFocused) {
+                AddressSuggestionsPanel(
+                    suggestions = addressSuggestions,
+                    engineId = activeSearchSettings.engineId,
+                    onSuggestionClick = { suggestion ->
+                        address = ""
+                        addressFocused = false
+                        focusManager.clearFocus()
+                        viewModel.applySuggestion(suggestion)
+                    },
+                    onEngineSelected = { engineId -> viewModel.selectSearchEngine(engineId) },
+                )
             }
         }
     }
@@ -301,164 +521,113 @@ fun BrowserScreen(
         // The host no longer adds system-bar padding. The toolbar paints under the
         // status bar and pads only its own content into the safe area.
         contentWindowInsets = WindowInsets(0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                snackbarHostState,
+                modifier = Modifier.padding(
+                    bottom = if (layout.isBottom && !fullscreen) 64.dp else 0.dp,
+                ),
+            )
+        },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            // Kept as a stable slot so hiding it never re-creates the sibling web content
-            // (and with it the keyed GeckoView attachment to the current session).
+            if (!layout.isBottom) {
+                // Kept as a stable slot so hiding it never re-creates the sibling web content
+                // (and with it the keyed GeckoView attachment to the current session).
+                ChromeSlot(visible = !fullscreen) { toolbarContent() }
+            }
             ChromeSlot(visible = !fullscreen) {
-                BrowserToolbar(
-                    address = address,
-                    currentUrl = selected?.url ?: "",
-                    onAddressChange = { address = it },
-                    onSubmit = {
-                        submitAddress()
-                        focusManager.clearFocus()
-                    },
-                    tabCount = tabs.size,
-                    onBack = { viewModel.goBack() },
-                    onForward = { viewModel.goForward() },
-                    onReload = { viewModel.reload() },
-                    backEnabled = page?.canGoBack == true,
-                    forwardEnabled = page?.canGoForward == true,
-                    reloadEnabled = !page?.url.isNullOrBlank(),
-                    onDownload = { viewModel.openSheet() },
-                    downloadCount = sheetState.confirmedVideoCount,
-                    onOpenTabs = onOpenTabs,
-                    onNewTab = { viewModel.newTab(privateTab = false) },
-                    onNewIncognitoTab = { viewModel.newTab(privateTab = true) },
-                    onOpenDownloads = onOpenDownloads,
-                    onOpenBookmarks = onOpenBookmarks,
-                    onOpenHistory = onOpenHistory,
-                    onOpenScheduler = onOpenScheduler,
-                    onOpenClipboardLinks = onOpenClipboardLinks,
-                    onOpenPageResources = {
-                        val pageUrl = selected?.url ?: ""
-                        val host = pageUrl.takeIf { it.isNotBlank() }
-                            ?.let { com.hyperdm.core.network.UrlRedaction.hostLabel(it) }
-                        val rows = buildList {
-                            host?.let {
-                                add(
-                                    com.hyperdm.app.features.pageresources.PageResourceRow(
-                                        label = "Page", value = it,
-                                        kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.INFO,
-                                    ),
-                                )
+                Column(Modifier.fillMaxWidth()) {
+                    protectionModel?.let { model ->
+                        ProtectionRelaxedBar(model = model, onUndo = { viewModel.undoRelaxation() })
+                    }
+                    selected?.takeIf { it.state == TabLoadState.LOADING }?.let { loading ->
+                        val percent = loading.progress
+                        val loadingDescription =
+                            stringResource(R.string.browser_loading_page, percent)
+                        LinearProgressIndicator(
+                            progress = { percent / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { stateDescription = loadingDescription },
+                        )
+                    }
+                    ProtectionBannerColumn(
+                        banners = bannersFor(
+                            popupApproval = popupApproval,
+                            adNotice = adNotice,
+                            handoffHost = pendingHandoff?.destinationHost,
+                            externalHost = pendingExternalLaunch?.destinationHost,
+                        ),
+                        onPrimary = { banner ->
+                            when (banner.kind) {
+                                Kind.POPUP_APPROVAL -> viewModel.approvePopup()
+                                Kind.AD_NOTICE -> viewModel.proceedAdNotice()
+                                Kind.HANDOFF -> viewModel.approveHandoff()
+                                Kind.EXTERNAL_LAUNCH -> viewModel.confirmExternalLaunch()
                             }
-                            add(
-                                com.hyperdm.app.features.pageresources.PageResourceRow(
-                                    label = "Security",
-                                    value = if (pageUrl.startsWith("https://", ignoreCase = true)) {
-                                        "HTTPS"
-                                    } else {
-                                        "Not secure"
-                                    },
-                                    kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.INFO,
-                                ),
-                            )
-                            protection?.recentBlocks?.take(20)?.forEach { event ->
-                                add(
-                                    com.hyperdm.app.features.pageresources.PageResourceRow(
-                                        label = event.reason.name,
-                                        value = event.destinationHost,
-                                        kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.BLOCKED,
-                                    ),
-                                )
-                            }
-                        }
-                        PendingPageResources.set(rows)
-                        onOpenPageResources()
-                    },
-                    onOpenQr = onOpenQr,
-                    onOpenClearData = onOpenClearData,
-                    onOpenPlayer = onOpenPlayer,
-                    onTranslatePage = onTranslatePage,
-                    onCloneTab = { viewModel.cloneSelectedTab() },
-                    onSharePage = { sharePage() },
-                    onProtection = { viewModel.openProtectionPanel() },
-                    onToggleFullscreen = {
-                        focusManager.clearFocus()
-                        keyboard?.hide()
-                        fullscreen = true
-                    },
-                )
-                protectionModel?.let { model ->
-                    ProtectionRelaxedBar(model = model, onUndo = { viewModel.undoRelaxation() })
-                }
-                selected?.takeIf { it.state == TabLoadState.LOADING }?.let { loading ->
-                    val percent = loading.progress
-                    val loadingDescription =
-                        stringResource(R.string.browser_loading_page, percent)
-                    LinearProgressIndicator(
-                        progress = { percent / 100f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { stateDescription = loadingDescription },
-                    )
-                }
-                ProtectionBannerColumn(
-                    banners = bannersFor(
-                        popupApproval = popupApproval,
-                        adNotice = adNotice,
-                        handoffHost = pendingHandoff?.destinationHost,
-                        externalHost = pendingExternalLaunch?.destinationHost,
-                    ),
-                    onPrimary = { banner ->
-                        when (banner.kind) {
-                            Kind.POPUP_APPROVAL -> viewModel.approvePopup()
-                            Kind.AD_NOTICE -> viewModel.proceedAdNotice()
-                            Kind.HANDOFF -> viewModel.approveHandoff()
-                            Kind.EXTERNAL_LAUNCH -> viewModel.confirmExternalLaunch()
-                        }
-                    },
-                    onDismiss = { banner ->
-                        when (banner.kind) {
-                            Kind.POPUP_APPROVAL -> viewModel.dismissPopup()
-                            Kind.AD_NOTICE -> viewModel.dismissAdNotice()
-                            Kind.HANDOFF -> viewModel.dismissHandoff()
-                            Kind.EXTERNAL_LAUNCH -> viewModel.dismissExternalLaunch()
-                        }
-                    },
-                )
-                PermissionPromptBanner(
-                    prompt = permissionPrompt,
-                    onAllow = { id -> viewModel.allowPermission(id) },
-                    onDeny = { id -> viewModel.denyPermission(id) },
-                )
-                if (videoReady) {
-                    VideoReadyBanner(
-                        onOpenSheet = {
-                            viewModel.openSheet()
-                            viewModel.dismissVideoReady()
                         },
-                        onDismiss = { viewModel.dismissVideoReady() },
+                        onDismiss = { banner ->
+                            when (banner.kind) {
+                                Kind.POPUP_APPROVAL -> viewModel.dismissPopup()
+                                Kind.AD_NOTICE -> viewModel.dismissAdNotice()
+                                Kind.HANDOFF -> viewModel.dismissHandoff()
+                                Kind.EXTERNAL_LAUNCH -> viewModel.dismissExternalLaunch()
+                            }
+                        },
                     )
-                }
-                selected?.takeIf { it.state == TabLoadState.FAILED }?.let { failed ->
-                    Surface(color = MaterialTheme.colorScheme.errorContainer) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = failed.lastError ?: stringResource(R.string.browser_tab_failed),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = { viewModel.retryTab(failed.tabId) }) {
-                                Text(stringResource(R.string.browser_retry))
+                    PermissionPromptBanner(
+                        prompt = permissionPrompt,
+                        onAllow = { id -> viewModel.allowPermission(id) },
+                        onDeny = { id -> viewModel.denyPermission(id) },
+                    )
+                    if (videoReady) {
+                        VideoReadyBanner(
+                            onOpenSheet = {
+                                viewModel.openSheet()
+                                viewModel.dismissVideoReady()
+                            },
+                            onDismiss = { viewModel.dismissVideoReady() },
+                        )
+                    }
+                    selected?.takeIf { it.state == TabLoadState.FAILED }?.let { failed ->
+                        Surface(color = MaterialTheme.colorScheme.errorContainer) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = failed.lastError ?: stringResource(R.string.browser_tab_failed),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { viewModel.retryTab(failed.tabId) }) {
+                                    Text(stringResource(R.string.browser_retry))
+                                }
                             }
                         }
                     }
                 }
             }
-            Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxWidth().weight(1f)) {
                 val current = engine
-                if (current == null && tabs.isEmpty()) {
+                val showStartPage = selected == null || selected?.url.isNullOrBlank()
+                if (showStartPage) {
                     StartPage(
                         onOpenUrl = { viewModel.openUrl(it) },
                         onOpenDownloads = onOpenDownloads,
+                        searchEngineId = activeSearchSettings.engineId,
+                        suggestions = addressSuggestions,
+                        onQueryChanged = { query -> viewModel.onAddressQueryChanged(query) },
+                        onSearchFocused = {
+                            viewModel.refreshLocalSuggestions()
+                        },
+                        onSubmitInput = { input -> viewModel.submitAddress(input) },
+                        onSuggestionSelected = { suggestion ->
+                            viewModel.applySuggestion(suggestion)
+                        },
+                        onEngineSelected = { engineId -> viewModel.selectSearchEngine(engineId) },
                     )
                 } else if (current == null) {
                     Text(
@@ -501,16 +670,131 @@ fun BrowserScreen(
                     )
                 }
                 if (fullscreen) {
-                    FullscreenExitButton(
-                        onClick = { fullscreen = false },
+                    // Pull down at the top edge to reveal the hidden menu strip.
+                    Box(
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .windowInsetsPadding(WindowInsets.safeDrawing)
-                            .padding(12.dp),
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .pointerInput(Unit) {
+                                var total = 0f
+                                detectVerticalDragGestures(
+                                    onDragStart = { total = 0f },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        total += dragAmount
+                                    },
+                                    onDragEnd = {
+                                        if (total > EDGE_REVEAL_PX) {
+                                            menuStripState = MenuStripController.reveal(menuStripState)
+                                        }
+                                    },
+                                    onDragCancel = { total = 0f },
+                                )
+                            },
                     )
+                    // Swipe in from the left edge to open the tab list.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .fillMaxHeight()
+                            .width(20.dp)
+                            .pointerInput(Unit) {
+                                var total = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { total = 0f },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        total += dragAmount
+                                    },
+                                    onDragEnd = {
+                                        if (total > EDGE_SWIPE_PX) onOpenTabs()
+                                    },
+                                    onDragCancel = { total = 0f },
+                                )
+                            },
+                    )
+                    // Swipe in from the right edge to reveal the menu strip.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .width(20.dp)
+                            .pointerInput(Unit) {
+                                var total = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { total = 0f },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        total += dragAmount
+                                    },
+                                    onDragEnd = {
+                                        if (total < -EDGE_SWIPE_PX) {
+                                            menuStripState = MenuStripController.reveal(menuStripState)
+                                        }
+                                    },
+                                    onDragCancel = { total = 0f },
+                                )
+                            },
+                    )
+                    if (menuStripState.visible) {
+                        FullscreenMenuStrip(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .windowInsetsPadding(
+                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top),
+                                ),
+                            tabCount = tabs.size,
+                            backEnabled = page?.canGoBack == true,
+                            forwardEnabled = page?.canGoForward == true,
+                            reloadEnabled = !page?.url.isNullOrBlank(),
+                            onBack = { viewModel.goBack() },
+                            onForward = { viewModel.goForward() },
+                            onHome = { viewModel.goHome() },
+                            onReload = { viewModel.reload() },
+                            onOpenTabs = onOpenTabs,
+                            onExit = { fullscreen = false },
+                        )
+                    } else {
+                        FullscreenExitButton(
+                            onClick = { fullscreen = false },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .windowInsetsPadding(WindowInsets.safeDrawing)
+                                .padding(12.dp),
+                        )
+                    }
                 }
             }
+            if (layout.isBottom) {
+                ChromeSlot(visible = !fullscreen) { toolbarContent() }
+            }
         }
+    }
+
+    if (showCloneDialog) {
+        CloneTabDialog(
+            onDismiss = { showCloneDialog = false },
+            onClone = { desktop ->
+                showCloneDialog = false
+                viewModel.cloneSelectedTab(desktopMode = desktop)
+            },
+        )
+    }
+
+    if (showRecentlyClosedDialog) {
+        RecentlyClosedTabsDialog(
+            closed = recentlyClosed,
+            onDismiss = { showRecentlyClosedDialog = false },
+            onOpen = { tabId ->
+                viewModel.restoreClosedTab(tabId)
+                showRecentlyClosedDialog = false
+            },
+            onClear = {
+                viewModel.clearRecentlyClosed()
+                showRecentlyClosedDialog = false
+            },
+        )
     }
 
     if (sheetOpen) {
@@ -537,6 +821,7 @@ fun BrowserScreen(
             onToggleBatch = { viewModel.toggleBatchLink(it) },
             onConfirmBatch = { viewModel.confirmBatchLinks() },
             onClearBatch = { viewModel.clearBatchLinks() },
+            onResetSelection = { viewModel.resetSheetSelection() },
         )
     }
 
@@ -592,23 +877,32 @@ fun BrowserScreen(
 
 /**
  * One compact 1DM toolbar: navigation icons, the address pill (TLS status, URL field and
- * reload), the tab-count chip, the media download entry and the overflow. There is no second
- * URL row - submitting happens from the pill. Every icon button is a 48 dp target.
+ * reload), the tab-count chip, the media download entry and the overflow. Slot order and
+ * alignment follow [layout] (top/bottom bar and one-hand mode). Every icon button is a 48 dp
+ * target.
  */
 @Composable
 private fun BrowserToolbar(
+    layout: ToolbarLayout,
     address: String,
     currentUrl: String,
+    focused: Boolean,
     onAddressChange: (String) -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
     onSubmit: () -> Unit,
+    onSwipeTab: (TabSwipeDirection) -> Unit,
     tabCount: Int,
     downloadCount: Int,
     onBack: () -> Unit,
     onForward: () -> Unit,
+    onHome: () -> Unit,
     onReload: () -> Unit,
     backEnabled: Boolean,
     forwardEnabled: Boolean,
     reloadEnabled: Boolean,
+    history: List<UrlStackEntry>,
+    historyCurrentUrl: String,
+    onGoToHistory: (String) -> Unit,
     onDownload: () -> Unit,
     onOpenTabs: () -> Unit,
     onNewTab: () -> Unit,
@@ -626,6 +920,14 @@ private fun BrowserToolbar(
     onCloneTab: () -> Unit,
     onSharePage: () -> Unit,
     onProtection: () -> Unit,
+    onToggleMute: () -> Unit,
+    onToggleDesktopSite: () -> Unit,
+    onCopyAllTabLinks: () -> Unit,
+    onOpenRecentlyClosed: () -> Unit,
+    selectedMuted: Boolean,
+    desktopSite: Boolean,
+    hasTabLinks: Boolean,
+    hasRecentlyClosed: Boolean,
     onToggleFullscreen: () -> Unit,
 ) {
     Surface(
@@ -640,66 +942,193 @@ private fun BrowserToolbar(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                    .then(
+                        if (layout.isBottom) {
+                            Modifier
+                        } else {
+                            Modifier.windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Top),
+                            )
+                        },
+                    )
                     .heightIn(min = 56.dp)
                     .padding(horizontal = 4.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ToolbarIconButton(
-                    onClick = onBack,
-                    enabled = backEnabled,
-                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.browser_back),
+                layout.slots.forEach { slot ->
+                    when (slot) {
+                        ToolbarSlot.NAVIGATION -> {
+                            BackHistoryButton(
+                                enabled = backEnabled,
+                                history = history,
+                                currentUrl = historyCurrentUrl,
+                                onBack = onBack,
+                                onSelectHistory = onGoToHistory,
+                            )
+                            ToolbarIconButton(
+                                onClick = onForward,
+                                enabled = forwardEnabled,
+                                icon = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = stringResource(R.string.browser_forward),
+                            )
+                            ToolbarIconButton(
+                                onClick = onHome,
+                                icon = Icons.Filled.Home,
+                                contentDescription = stringResource(R.string.browser_home),
+                            )
+                        }
+                        ToolbarSlot.ADDRESS -> {
+                            AddressPill(
+                                address = address,
+                                currentUrl = currentUrl,
+                                focused = focused,
+                                onAddressChange = onAddressChange,
+                                onFocusChanged = onFocusChanged,
+                                onSubmit = onSubmit,
+                                onReload = onReload,
+                                reloadEnabled = reloadEnabled,
+                                onSwipeTab = onSwipeTab,
+                                modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                            )
+                        }
+                        ToolbarSlot.ACTIONS -> {
+                            if (showTabChip) {
+                                TabCountChip(
+                                    count = tabCount,
+                                    onClick = onOpenTabs,
+                                    onLongClick = onNewTab,
+                                )
+                            }
+                            ToolbarIconButton(
+                                onClick = onDownload,
+                                icon = Icons.Filled.Download,
+                                contentDescription = stringResource(
+                                    R.string.browser_download_media,
+                                    downloadCount,
+                                ),
+                                badgeCount = downloadCount,
+                            )
+                            BrowserOverflowMenu(
+                                reloadEnabled = reloadEnabled,
+                                shareEnabled = currentUrl.isNotBlank(),
+                                tabCount = tabCount,
+                                showTabsItem = !showTabChip,
+                                currentUrl = currentUrl,
+                                selectedMuted = selectedMuted,
+                                desktopSite = desktopSite,
+                                hasTabLinks = hasTabLinks,
+                                hasRecentlyClosed = hasRecentlyClosed,
+                                onNewTab = onNewTab,
+                                onNewIncognitoTab = onNewIncognitoTab,
+                                onOpenDownloads = onOpenDownloads,
+                                onOpenBookmarks = onOpenBookmarks,
+                                onOpenHistory = onOpenHistory,
+                                onOpenScheduler = onOpenScheduler,
+                                onOpenClipboardLinks = onOpenClipboardLinks,
+                                onOpenPageResources = onOpenPageResources,
+                                onOpenQr = onOpenQr,
+                                onOpenClearData = onOpenClearData,
+                                onOpenPlayer = onOpenPlayer,
+                                onTranslatePage = onTranslatePage,
+                                onCloneTab = onCloneTab,
+                                onReload = onReload,
+                                onSharePage = onSharePage,
+                                onProtection = onProtection,
+                                onToggleMute = onToggleMute,
+                                onToggleDesktopSite = onToggleDesktopSite,
+                                onCopyAllTabLinks = onCopyAllTabLinks,
+                                onOpenRecentlyClosed = onOpenRecentlyClosed,
+                                onOpenTabs = onOpenTabs,
+                                onToggleFullscreen = onToggleFullscreen,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Back action with a long-press URL stack menu: the current tab's committed URLs newest first,
+ * with the current page marked. Tapping an entry navigates to it.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BackHistoryButton(
+    enabled: Boolean,
+    history: List<UrlStackEntry>,
+    currentUrl: String,
+    onBack: () -> Unit,
+    onSelectHistory: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val backLabel = stringResource(R.string.browser_back)
+    Box {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = { if (enabled) onBack() },
+                    onLongClick = { expanded = true },
                 )
-                ToolbarIconButton(
-                    onClick = onForward,
-                    enabled = forwardEnabled,
-                    icon = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = stringResource(R.string.browser_forward),
+                .semantics { contentDescription = backLabel },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = null,
+                tint = if (enabled) {
+                    HyperDMSemanticColors.onToolbar
+                } else {
+                    HyperDMSemanticColors.onToolbar.copy(alpha = 0.38f)
+                },
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            val newestFirst = history.asReversed()
+            if (newestFirst.isEmpty()) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.browser_history_empty)) },
+                    onClick = {},
+                    enabled = false,
                 )
-                AddressPill(
-                    address = address,
-                    currentUrl = currentUrl,
-                    onAddressChange = onAddressChange,
-                    onSubmit = onSubmit,
-                    onReload = onReload,
-                    reloadEnabled = reloadEnabled,
-                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-                )
-                if (showTabChip) TabCountChip(count = tabCount, onClick = onOpenTabs)
-                ToolbarIconButton(
-                    onClick = onDownload,
-                    icon = Icons.Filled.Download,
-                    contentDescription = stringResource(
-                        R.string.browser_download_media,
-                        downloadCount,
-                    ),
-                )
-                BrowserOverflowMenu(
-                    reloadEnabled = reloadEnabled,
-                    shareEnabled = currentUrl.isNotBlank(),
-                    tabCount = tabCount,
-                    showTabsItem = !showTabChip,
-                    currentUrl = currentUrl,
-                    onNewTab = onNewTab,
-                    onNewIncognitoTab = onNewIncognitoTab,
-                    onOpenDownloads = onOpenDownloads,
-                    onOpenBookmarks = onOpenBookmarks,
-                    onOpenHistory = onOpenHistory,
-                    onOpenScheduler = onOpenScheduler,
-                    onOpenClipboardLinks = onOpenClipboardLinks,
-                    onOpenPageResources = onOpenPageResources,
-                    onOpenQr = onOpenQr,
-                    onOpenClearData = onOpenClearData,
-                    onOpenPlayer = onOpenPlayer,
-                    onTranslatePage = onTranslatePage,
-                    onCloneTab = onCloneTab,
-                    onReload = onReload,
-                    onSharePage = onSharePage,
-                    onProtection = onProtection,
-                    onOpenTabs = onOpenTabs,
-                    onToggleFullscreen = onToggleFullscreen,
-                )
+            } else {
+                newestFirst.take(MAX_HISTORY_MENU_ENTRIES).forEach { entry ->
+                    val isCurrent = entry.url == currentUrl
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(
+                                    text = UrlDisplayFormatter.format(entry.url),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (entry.title.isNotBlank()) {
+                                    Text(
+                                        text = entry.title,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        },
+                        trailingIcon = if (isCurrent) {
+                            { Icon(Icons.Filled.Check, contentDescription = null) }
+                        } else {
+                            null
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelectHistory(entry.url)
+                        },
+                    )
+                }
             }
         }
     }
@@ -712,6 +1141,7 @@ private fun ToolbarIconButton(
     icon: ImageVector,
     contentDescription: String,
     enabled: Boolean = true,
+    badgeCount: Int = 0,
 ) {
     IconButton(
         onClick = onClick,
@@ -722,20 +1152,45 @@ private fun ToolbarIconButton(
             disabledContentColor = HyperDMSemanticColors.onToolbar.copy(alpha = 0.38f),
         ),
     ) {
-        Icon(icon, contentDescription = contentDescription)
+        if (badgeCount > 0) {
+            BadgedBox(
+                badge = {
+                    Badge(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ) {
+                        Text(
+                            text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                },
+            ) {
+                Icon(icon, contentDescription = contentDescription)
+            }
+        } else {
+            Icon(icon, contentDescription = contentDescription)
+        }
     }
 }
 
-/** The open-tab count as a compact chip on the toolbar. */
+/** The open-tab count as a compact chip on the toolbar; long-press opens a new tab. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TabCountChip(count: Int, onClick: () -> Unit) {
+private fun TabCountChip(count: Int, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val chipDescription = stringResource(R.string.browser_tabs_count, count)
     Surface(
         shape = RoundedCornerShape(percent = 50),
         color = HyperDMSemanticColors.onToolbar.copy(alpha = 0.18f),
         contentColor = HyperDMSemanticColors.onToolbar,
         modifier = Modifier
             .padding(end = 4.dp)
-            .clickable(role = Role.Button, onClick = onClick),
+            .combinedClickable(
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .semantics { contentDescription = chipDescription },
     ) {
         Row(
             Modifier.heightIn(min = 32.dp).padding(horizontal = 8.dp),
@@ -743,7 +1198,7 @@ private fun TabCountChip(count: Int, onClick: () -> Unit) {
         ) {
             Icon(
                 Icons.Filled.Tab,
-                contentDescription = stringResource(R.string.browser_tabs_count, count),
+                contentDescription = null,
                 modifier = Modifier.size(14.dp),
             )
             Spacer(Modifier.width(4.dp))
@@ -756,22 +1211,36 @@ private fun TabCountChip(count: Int, onClick: () -> Unit) {
 }
 
 /**
- * The 1DM address pill: TLS status, the editable URL field and reload, inside one rounded
- * surface. While editing, the field holds only what the user typed; the current URL
- * reappears when the field loses focus instead of being edited in place.
+ * The 1DM address pill: TLS status, the shown URL / editable field and reload, inside one rounded
+ * surface. While not editing, the URL is plain text: tapping enters edit mode without selecting
+ * the URL text, and a horizontal swipe switches tabs. While editing, the field holds only what
+ * the user typed; when not editing, the current URL is shown in 1DM's display form (no
+ * http/https scheme, no leading www.).
  */
 @Composable
 private fun AddressPill(
     address: String,
     currentUrl: String,
+    focused: Boolean,
     onAddressChange: (String) -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
     onSubmit: () -> Unit,
     onReload: () -> Unit,
     reloadEnabled: Boolean,
+    onSwipeTab: (TabSwipeDirection) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var focused by remember { mutableStateOf(false) }
     val addressLabel = stringResource(R.string.browser_address_label)
+    val shown = if (focused) address else UrlDisplayFormatter.format(currentUrl)
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var swipeDx by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(focused) {
+        if (focused) {
+            runCatching { focusRequester.requestFocus() }
+            keyboard?.show()
+        }
+    }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(percent = 50),
@@ -784,41 +1253,82 @@ private fun AddressPill(
         ) {
             SslStatusIcon(url = currentUrl)
             Spacer(Modifier.width(8.dp))
-            BasicTextField(
-                value = address.ifEmpty { if (focused) "" else currentUrl },
-                onValueChange = onAddressChange,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    color = MaterialTheme.colorScheme.onSurface,
-                ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier
-                    .weight(1f)
-                    // An empty BasicTextField measures to zero width inside a wrap-content
-                    // Row, which leaves the pill with no visible, tappable field on a fresh
-                    // launch. The old OutlinedTextField carried an intrinsic minimum; this
-                    // one does not, so the floor is set here.
-                    .defaultMinSize(minWidth = 120.dp)
-                    .onFocusChanged { focused = it.isFocused }
-                    .semantics { contentDescription = addressLabel },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { onSubmit() }),
-                decorationBox = { innerTextField ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        val shown = address.ifEmpty { if (focused) "" else currentUrl }
-                        if (shown.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.browser_address_placeholder),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+            if (focused) {
+                BasicTextField(
+                    value = shown,
+                    onValueChange = { value -> if (focused) onAddressChange(value) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .weight(1f)
+                        // An empty BasicTextField measures to zero width inside a wrap-content
+                        // Row, which leaves the pill with no visible, tappable field on a fresh
+                        // launch. The old OutlinedTextField carried an intrinsic minimum; this
+                        // one does not, so the floor is set here.
+                        .defaultMinSize(minWidth = 96.dp)
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { state ->
+                            if (state.isFocused != focused) onFocusChanged(state.isFocused)
                         }
-                        innerTextField()
-                    }
-                },
-            )
+                        .semantics { contentDescription = addressLabel },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { onSubmit() }),
+                    decorationBox = { innerTextField ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (shown.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.browser_address_placeholder),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minWidth = 96.dp)
+                        .pointerInput(focused) {
+                            if (!focused) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { swipeDx = 0f },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        swipeDx += dragAmount
+                                    },
+                                    onDragEnd = {
+                                        tabSwipeDirection(swipeDx)?.let(onSwipeTab)
+                                        swipeDx = 0f
+                                    },
+                                    onDragCancel = { swipeDx = 0f },
+                                )
+                            }
+                        }
+                        .clickable(role = Role.Button) { onFocusChanged(true) }
+                        .semantics { contentDescription = addressLabel },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = shown.ifEmpty { stringResource(R.string.browser_address_placeholder) },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (shown.isEmpty()) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             IconButton(
                 onClick = onReload,
                 enabled = reloadEnabled,
@@ -850,11 +1360,13 @@ private fun SslStatusIcon(url: String) {
             hasPage -> Icons.Filled.Warning
             else -> Icons.Filled.Info
         },
-        contentDescription = when {
-            secure -> "Secure connection"
-            hasPage -> "Not secure"
-            else -> "No page loaded"
-        },
+        contentDescription = stringResource(
+            when {
+                secure -> R.string.browser_secure_connection
+                hasPage -> R.string.browser_not_secure
+                else -> R.string.browser_no_page_loaded
+            },
+        ),
         tint = when {
             secure -> HyperDMSemanticColors.tlsValid
             hasPage -> HyperDMSemanticColors.tlsNone
@@ -875,6 +1387,10 @@ private fun BrowserOverflowMenu(
     tabCount: Int,
     showTabsItem: Boolean,
     currentUrl: String,
+    selectedMuted: Boolean,
+    desktopSite: Boolean,
+    hasTabLinks: Boolean,
+    hasRecentlyClosed: Boolean,
     onNewTab: () -> Unit,
     onNewIncognitoTab: () -> Unit,
     onOpenDownloads: () -> Unit,
@@ -891,6 +1407,10 @@ private fun BrowserOverflowMenu(
     onReload: () -> Unit,
     onSharePage: () -> Unit,
     onProtection: () -> Unit,
+    onToggleMute: () -> Unit,
+    onToggleDesktopSite: () -> Unit,
+    onCopyAllTabLinks: () -> Unit,
+    onOpenRecentlyClosed: () -> Unit,
     onOpenTabs: () -> Unit,
     onToggleFullscreen: () -> Unit,
 ) {
@@ -942,15 +1462,43 @@ private fun BrowserOverflowMenu(
                 expanded = false
                 onCloneTab()
             }
-            OverflowItem("Clear browsing data") {
+            OverflowItem(
+                stringResource(
+                    if (selectedMuted) R.string.browser_unmute_tab else R.string.browser_mute_tab,
+                ),
+            ) {
+                expanded = false
+                onToggleMute()
+            }
+            OverflowItem(
+                stringResource(
+                    if (desktopSite) R.string.browser_mobile_site else R.string.browser_desktop_site,
+                ),
+                enabled = currentUrl.isNotBlank(),
+            ) {
+                expanded = false
+                onToggleDesktopSite()
+            }
+            OverflowItem(stringResource(R.string.browser_copy_all_links), enabled = hasTabLinks) {
+                expanded = false
+                onCopyAllTabLinks()
+            }
+            OverflowItem(
+                stringResource(R.string.browser_recently_closed),
+                enabled = hasRecentlyClosed,
+            ) {
+                expanded = false
+                onOpenRecentlyClosed()
+            }
+            OverflowItem(stringResource(R.string.browser_clear_browsing_data)) {
                 expanded = false
                 onOpenClearData()
             }
-            OverflowItem("Translate page", enabled = currentUrl.isNotBlank()) {
+            OverflowItem(stringResource(R.string.browser_translate_page), enabled = currentUrl.isNotBlank()) {
                 expanded = false
                 onTranslatePage(currentUrl)
             }
-            OverflowItem("Video overlay", enabled = currentUrl.isNotBlank()) {
+            OverflowItem(stringResource(R.string.browser_video_overlay), enabled = currentUrl.isNotBlank()) {
                 expanded = false
                 onOpenPlayer(currentUrl)
             }
@@ -1000,8 +1548,197 @@ private fun ChromeSlot(visible: Boolean, content: @Composable () -> Unit) {
 }
 
 /**
- * The only control left on screen in fullscreen. A 48 dp target with an explicit content
- * description; Back on the keyboard or gesture also leaves fullscreen.
+ * The fullscreen menu strip: navigation and tab actions over the page. It hides on scroll-down
+ * and is revealed by scrolling up, pulling down from the top edge, or swiping in from the right
+ * edge.
+ */
+@Composable
+private fun FullscreenMenuStrip(
+    modifier: Modifier = Modifier,
+    tabCount: Int,
+    backEnabled: Boolean,
+    forwardEnabled: Boolean,
+    reloadEnabled: Boolean,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onHome: () -> Unit,
+    onReload: () -> Unit,
+    onOpenTabs: () -> Unit,
+    onExit: () -> Unit,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = HyperDMSemanticColors.toolbar.copy(alpha = 0.94f),
+        contentColor = HyperDMSemanticColors.onToolbar,
+        tonalElevation = 3.dp,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ToolbarIconButton(
+                onClick = onBack,
+                enabled = backEnabled,
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = stringResource(R.string.browser_back),
+            )
+            ToolbarIconButton(
+                onClick = onForward,
+                enabled = forwardEnabled,
+                icon = Icons.AutoMirrored.Filled.ArrowForward,
+                contentDescription = stringResource(R.string.browser_forward),
+            )
+            ToolbarIconButton(
+                onClick = onHome,
+                icon = Icons.Filled.Home,
+                contentDescription = stringResource(R.string.browser_home),
+            )
+            ToolbarIconButton(
+                onClick = onReload,
+                enabled = reloadEnabled,
+                icon = Icons.Filled.Refresh,
+                contentDescription = stringResource(R.string.browser_reload),
+            )
+            Spacer(Modifier.weight(1f))
+            ToolbarIconButton(
+                onClick = onOpenTabs,
+                icon = Icons.Filled.Tab,
+                contentDescription = stringResource(R.string.browser_tabs_count, tabCount),
+            )
+            ToolbarIconButton(
+                onClick = onExit,
+                icon = Icons.Filled.FullscreenExit,
+                contentDescription = stringResource(R.string.browser_exit_fullscreen),
+            )
+        }
+    }
+}
+
+/** Clone dialog: pick mobile or desktop rendering for the duplicated tab. */
+@Composable
+private fun CloneTabDialog(
+    onDismiss: () -> Unit,
+    onClone: (desktop: Boolean) -> Unit,
+) {
+    var desktop by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.browser_clone_dialog_title)) },
+        text = {
+            Column {
+                Text(
+                    text = stringResource(R.string.browser_clone_dialog_message),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(8.dp))
+                CloneChoiceRow(
+                    label = stringResource(R.string.browser_clone_mobile),
+                    selected = !desktop,
+                    onClick = { desktop = false },
+                )
+                CloneChoiceRow(
+                    label = stringResource(R.string.browser_clone_desktop),
+                    selected = desktop,
+                    onClick = { desktop = true },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onClone(desktop) }) {
+                Text(stringResource(R.string.browser_clone_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.browser_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun CloneChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(start = 8.dp),
+        )
+    }
+}
+
+/** Recently closed tabs list with open and clear actions. */
+@Composable
+private fun RecentlyClosedTabsDialog(
+    closed: List<ClosedTab>,
+    onDismiss: () -> Unit,
+    onOpen: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.tabs_recently_closed_title)) },
+        text = {
+            if (closed.isEmpty()) {
+                Text(stringResource(R.string.tabs_recently_closed_empty))
+            } else {
+                Column {
+                    closed.take(8).forEach { tab ->
+                        val host = runCatching { java.net.URI(tab.url).host }
+                            .getOrNull()
+                            ?.takeIf { it.isNotBlank() }
+                        val label = tab.title.ifBlank { host ?: stringResource(R.string.tabs_untitled) }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(role = Role.Button) { onOpen(tab.tabId) }
+                                .padding(vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            host?.takeIf { it != label }?.let { hostLabel ->
+                                Text(
+                                    text = hostLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.tabs_recently_closed_close))
+            }
+        },
+        dismissButton = {
+            if (closed.isNotEmpty()) {
+                TextButton(onClick = onClear) {
+                    Text(stringResource(R.string.tabs_recently_closed_clear))
+                }
+            }
+        },
+    )
+}
+
+/**
+ * The only control left on screen when the fullscreen strip is hidden. A 48 dp target with an
+ * explicit content description; Back on the keyboard or gesture also leaves fullscreen.
  */
 @Composable
 private fun FullscreenExitButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -1066,9 +1803,11 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
  */
 private val TAB_CHIP_MIN_WIDTH = 420.dp
 
-private fun normalize(input: String): String = when {
-    input.startsWith("http://") || input.startsWith("https://") -> input
-    input.contains(' ') -> "https://www.google.com/search?q=${input.replace(' ', '+')}"
-    input.contains('.') -> "https://$input"
-    else -> "https://www.google.com/search?q=$input"
-}
+/** Pull-down distance needed to reveal the hidden fullscreen strip, in pixels. */
+private const val EDGE_REVEAL_PX = 24f
+
+/** Edge swipe distance needed to trigger a fullscreen gesture, in pixels. */
+private const val EDGE_SWIPE_PX = 48f
+
+/** Maximum number of URLs listed in the Back long-press history menu. */
+private const val MAX_HISTORY_MENU_ENTRIES = 12

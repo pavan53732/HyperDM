@@ -64,6 +64,14 @@ object DashAnalyzer {
     }
 
     /**
+     * Selects the representation at [index] in the same document order used by
+     * [com.hyperdm.media.manifest.ManifestResolver] when it built the sheet's variant list, so
+     * a quality chosen in the download sheet maps back to the exact same rendition.
+     */
+    fun selectionAt(mpd: DashMpd, index: Int): DashSelection? =
+        representations(mpd).getOrNull(index)?.let { DashSelection(it, exceededCap = false) }
+
+    /**
      * Builds the transfer plan for a selected representation. Returns an unsupported signal for
      * unsupported codecs or for a representation without usable, explicitly numbered segment
      * sources. Call only on an MPD returned as [DashAnalysisResult.MpdReady] — authorization

@@ -24,10 +24,26 @@ data class TransferPreferencesModel(
     val downloadLimitKbps: Int = 0,
     /** Upload rate limit in KiB/s; `0` means unlimited. */
     val uploadLimitKbps: Int = 0,
+    /** Download diagnostics logging (off by default). */
+    val diagnosticsEnabled: Boolean = false,
+    /** Start website-initiated downloads without showing the editor (2.9.8). */
+    val skipEditorWebsite: Boolean = false,
+    /** Start "Download image" actions without showing the editor (2.9.8). */
+    val skipEditorImage: Boolean = false,
+    /** Start captured-list downloads without showing the editor (2.9.8). */
+    val skipEditorCaptured: Boolean = false,
+    /** Skip-editor mode: no toast and no vibration feedback (2.9.8). */
+    val skipEditorSilent: Boolean = false,
+    /** Show download notifications on the lock screen (off by default, 2.20.7). */
+    val showOnLockScreen: Boolean = false,
+    /** Show Pause/Resume/Cancel buttons on per-job notifications (2.20.3). */
+    val perJobActions: Boolean = true,
 ) {
     companion object {
         const val MIN_SEGMENTS = 1
         const val MAX_SEGMENTS = 32
+        /** Maximum simultaneous downloads supported by the engine. */
+        const val MAX_CONCURRENT = 10
     }
 }
 

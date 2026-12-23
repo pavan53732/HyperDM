@@ -14,6 +14,16 @@ object FilenameSanitizer {
     /** Characters that are unsafe in file names on Android media volumes and Windows-style paths. */
     private val FORBIDDEN_CHARS = charArrayOf('\\', '/', ':', '*', '?', '"', '<', '>', '|')
 
+    /** Invisible / bidirectional-control characters stripped so they cannot disguise an extension. */
+    private val HIDDEN_CHARS: Set<Char> = setOf(
+        '\u00AD', '\u034F', '\u061C', '\u115F', '\u1160', '\u17B4', '\u17B5',
+        '\u180E', '\u200B', '\u200C', '\u200D', '\u200E', '\u200F',
+        '\u202A', '\u202B', '\u202C', '\u202D', '\u202E',
+        '\u2060', '\u2061', '\u2062', '\u2063', '\u2064', '\u2066', '\u2067', '\u2068', '\u2069',
+        '\u206A', '\u206B', '\u206C', '\u206D', '\u206E', '\u206F',
+        '\u3164', '\uFEFF', '\uFFA0',
+    )
+
     /** A file name is limited to 255 bytes on common Android/media filesystems. */
     private const val MAX_NAME_BYTES = 255
 
@@ -24,7 +34,10 @@ object FilenameSanitizer {
      * bytes while keeping the final extension.
      */
     fun sanitize(raw: String, fallback: String = "video.mp4"): String {
-        val cleaned = raw
+        // Strip zero-width / bidirectional / other invisible characters that can disguise
+        // a file extension (e.g. "photo\u202Egpj.exe" rendering as "photoexe.jpg").
+        val withoutHidden = raw.filterNot { it in HIDDEN_CHARS }
+        val cleaned = withoutHidden
             .map { c -> if (c in FORBIDDEN_CHARS || c.isISOControl()) ' ' else c }
             .joinToString("")
             .replace(Regex("\\s+"), " ")

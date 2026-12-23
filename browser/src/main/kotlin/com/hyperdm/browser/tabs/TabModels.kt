@@ -41,6 +41,13 @@ data class TabEntry(
     /** True when the last successful load was observed (marker or progress) at least once. */
     val everLoaded: Boolean = false,
     val lastActivityAtEpochMs: Long = 0L,
+    /** True while the tab's audio is muted. */
+    val muted: Boolean = false,
+    /**
+     * Per-tab desktop-mode override: true = desktop, false = mobile, null = follow the durable
+     * per-site override or the global desktop default.
+     */
+    val desktopMode: Boolean? = null,
 ) {
     val isPrivate: Boolean get() = privacyMode == PrivacyMode.PRIVATE
 
@@ -85,6 +92,9 @@ sealed interface TabEvent {
 
     /** The renderer for [tabId] died; the entry stays and can be retried. */
     data class TabCrashed(val tabId: String) : TabEvent
+
+    /** One or more tabs were closed; the UI offers Undo and the recently-closed list. */
+    data class TabClosed(val closed: List<ClosedTab>) : TabEvent
 }
 
 /**
@@ -102,6 +112,12 @@ interface TabEngine {
     fun goForward()
     fun reload()
     fun close()
+
+    /** Applies the tab's mute state; engines without audio support keep the default no-op. */
+    fun setMuted(muted: Boolean) {}
+
+    /** Applies the tab's desktop-mode override (null = follow site/global preference). */
+    fun setDesktopMode(desktop: Boolean?) {}
 }
 
 /** Engine state reduced to what scheduling needs. */

@@ -36,11 +36,10 @@ import java.nio.file.StandardCopyOption
  * APIs and require a real device or emulator to execute. The JVM test suite cannot exercise
  * them, so correctness here is verified by compilation and by the existing pure unit tests.
  */
-class MediaMuxerAssembler private constructor(
-    private val http: HttpClient,
+class MediaMuxerAssembler constructor(
+    private val http: HttpClient = HttpClient(),
+    private val referrer: String? = null,
 ) : MediaAssembler {
-
-    constructor() : this(HttpClient())
 
     override suspend fun assemble(
         plan: AssemblyPlan,
@@ -110,10 +109,13 @@ class MediaMuxerAssembler private constructor(
             muxer.start()
             started = true
             var totalDone = 0L
-            val totalEstimate = plan.streams.sumOf { stream ->
+            val rangedEstimate = plan.streams.sumOf { stream ->
                 (stream.init?.byteRange?.length ?: 0L) +
                     stream.segments.sumOf { it.byteRange?.length ?: 0L }
             }
+            // Segments fetched as whole resources have no byte range; fall back to the planner's
+            // expected byte estimate so progress reports a real total instead of zero.
+            val totalEstimate = rangedEstimate.takeIf { it > 0L } ?: plan.expectedBytes ?: 0L
             var lastProgressMs = System.currentTimeMillis()
             val progressThrottleMs = 250L
             for (job in trackJobs) {
@@ -183,7 +185,7 @@ class MediaMuxerAssembler private constructor(
         out: OutputStream,
     ) {
         http.withTransferResponse(
-            RequestContext(uri),
+            RequestContext(uri, referrer = referrer),
             offset = offset ?: 0,
             rangeLength = length,
             consume = { response ->

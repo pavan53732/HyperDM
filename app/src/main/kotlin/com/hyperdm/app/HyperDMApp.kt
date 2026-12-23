@@ -11,6 +11,8 @@ import com.hyperdm.app.browser.TabMemoryPressure
 import com.hyperdm.app.downloads.DownloadForegroundService
 import com.hyperdm.browser.manage.SiteControlStore
 import com.hyperdm.downloads.DownloadQueue
+import com.hyperdm.storage.preferences.DataStoreDetectionPreferences
+import com.hyperdm.storage.preferences.DataStoreSearchPreferences
 import com.hyperdm.storage.preferences.DataStoreTransferPreferences
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +29,12 @@ class HyperDMApp : Application() {
 
     @Inject
     lateinit var transferPreferences: DataStoreTransferPreferences
+
+    @Inject
+    lateinit var searchPreferences: DataStoreSearchPreferences
+
+    @Inject
+    lateinit var detectionPreferences: DataStoreDetectionPreferences
 
     @Inject
     lateinit var siteControls: SiteControlStore
@@ -46,6 +54,8 @@ class HyperDMApp : Application() {
                 transferPreferences.load()
                 queue.reloadPreferences()
             }
+            runCatching { searchPreferences.load() }
+            runCatching { detectionPreferences.load() }
             // Recovery still runs if hydration failed.
             runCatching { queue.recover() }
         }

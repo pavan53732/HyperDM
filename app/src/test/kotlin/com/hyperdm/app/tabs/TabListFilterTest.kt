@@ -126,4 +126,44 @@ class TabListFilterTest {
 
         assertThat(result.map { it.tabId }).containsExactly("tab-1", "tab-2").inOrder()
     }
+
+    @Test
+    fun `reverse flips the drawer order for bottom bar mode`() {
+        val tabs = listOf(tab("a"), tab("b"), tab("c"))
+
+        val result = filterAndSort(tabs, query = "", keepSelectedFirst = false, reverse = true)
+
+        assertThat(result.map { it.tabId }).containsExactly("c", "b", "a").inOrder()
+    }
+
+    @Test
+    fun `reverse still filters and keeps the selected tab first when asked`() {
+        val tabs = listOf(
+            tab("a", title = "match"),
+            tab("b", title = "match", selected = true),
+            tab("c", title = "other"),
+        )
+
+        val result = filterAndSort(tabs, query = "match", keepSelectedFirst = true, reverse = true)
+
+        assertThat(result.map { it.tabId }).containsExactly("b", "a").inOrder()
+    }
+
+    @Test
+    fun `display and manager indexes round trip in both orders`() {
+        assertThat(displayIndexToManagerIndex(0, 5, reversed = false)).isEqualTo(0)
+        assertThat(displayIndexToManagerIndex(4, 5, reversed = false)).isEqualTo(4)
+        assertThat(displayIndexToManagerIndex(0, 5, reversed = true)).isEqualTo(4)
+        assertThat(displayIndexToManagerIndex(4, 5, reversed = true)).isEqualTo(0)
+        assertThat(managerIndexToDisplayIndex(4, 5, reversed = true)).isEqualTo(0)
+        assertThat(managerIndexToDisplayIndex(0, 5, reversed = true)).isEqualTo(4)
+        for (total in 1..10) {
+            for (index in 0 until total) {
+                for (reversed in listOf(false, true)) {
+                    val display = managerIndexToDisplayIndex(index, total, reversed)
+                    assertThat(displayIndexToManagerIndex(display, total, reversed)).isEqualTo(index)
+                }
+            }
+        }
+    }
 }

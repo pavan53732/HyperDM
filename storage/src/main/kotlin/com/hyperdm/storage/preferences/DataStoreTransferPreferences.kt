@@ -26,6 +26,12 @@ class DataStoreTransferPreferences(private val context: Context) :
     private val advancedKey = booleanPreferencesKey("advanced_method")
     private val downloadLimitKey = intPreferencesKey("download_limit_kbps")
     private val uploadLimitKey = intPreferencesKey("upload_limit_kbps")
+    private val skipWebsiteKey = booleanPreferencesKey("skip_editor_website")
+    private val skipImageKey = booleanPreferencesKey("skip_editor_image")
+    private val skipCapturedKey = booleanPreferencesKey("skip_editor_captured")
+    private val skipSilentKey = booleanPreferencesKey("skip_editor_silent")
+    private val lockScreenKey = booleanPreferencesKey("show_on_lock_screen")
+    private val perJobActionsKey = booleanPreferencesKey("per_job_actions")
 
     /** Serializes [load] and [update] so a stale disk read cannot overwrite a fresh write. */
     private val cacheLock = Mutex()
@@ -47,6 +53,12 @@ class DataStoreTransferPreferences(private val context: Context) :
             advancedMethod = prefs[advancedKey] ?: false,
             downloadLimitKbps = (prefs[downloadLimitKey] ?: 0).coerceAtLeast(0),
             uploadLimitKbps = (prefs[uploadLimitKey] ?: 0).coerceAtLeast(0),
+            skipEditorWebsite = prefs[skipWebsiteKey] ?: false,
+            skipEditorImage = prefs[skipImageKey] ?: false,
+            skipEditorCaptured = prefs[skipCapturedKey] ?: false,
+            skipEditorSilent = prefs[skipSilentKey] ?: false,
+            showOnLockScreen = prefs[lockScreenKey] ?: false,
+            perJobActions = prefs[perJobActionsKey] ?: true,
         )
     }
 
@@ -89,6 +101,12 @@ class DataStoreTransferPreferences(private val context: Context) :
                 prefs[advancedKey] = clamped.advancedMethod
                 prefs[downloadLimitKey] = clamped.downloadLimitKbps
                 prefs[uploadLimitKey] = clamped.uploadLimitKbps
+                prefs[skipWebsiteKey] = clamped.skipEditorWebsite
+                prefs[skipImageKey] = clamped.skipEditorImage
+                prefs[skipCapturedKey] = clamped.skipEditorCaptured
+                prefs[skipSilentKey] = clamped.skipEditorSilent
+                prefs[lockScreenKey] = clamped.showOnLockScreen
+                prefs[perJobActionsKey] = clamped.perJobActions
             }
             cached = clamped
         }

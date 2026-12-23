@@ -76,8 +76,19 @@
             android:name=".features.scheduler.SchedulerAlarmReceiver"
             android:exported="false" />
 
+        <receiver
+            android:name=".features.scheduler.SchedulerBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".features.scheduler.SchedulerRunService"
+            android:foregroundServiceType="dataSync"
             android:exported="false" />
 
         <service

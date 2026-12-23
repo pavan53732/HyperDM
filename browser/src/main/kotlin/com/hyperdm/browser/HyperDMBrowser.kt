@@ -31,6 +31,7 @@ class HyperDMBrowser(
         { _, _ -> false },
     private val protectionLevel: SiteProtectionLevelSource =
         SiteProtectionLevelSource { ProtectionLevel.STANDARD },
+    private val desktopModeForUrl: (String) -> Boolean = { false },
 ) {
 
     private val _observations = MutableSharedFlow<com.hyperdm.core.media.MediaObservation>(
@@ -66,6 +67,13 @@ class HyperDMBrowser(
     private val observerReady = CompletableDeferred<Unit>()
     private var installationStarted = false
 
+    /** Extension background port used to push per-tab mute commands to page scripts. */
+    private val extensionLock = Any()
+    private var extensionPort: WebExtension.Port? = null
+
+    /** URLs currently muted by a tab; re-sent when the extension background reconnects. */
+    private val mutedUrls = ConcurrentHashMap<String, Boolean>()
+
     fun start() {
         if (installationStarted) return
         installationStarted = true
@@ -79,6 +87,21 @@ class HyperDMBrowser(
                 }
                 Log.d(TAG, "Media observer ready")
                 ext.setMessageDelegate(object : WebExtension.MessageDelegate {
+                    override fun onConnect(port: WebExtension.Port) {
+                        synchronized(extensionLock) { extensionPort = port }
+                        port.setDelegate(object : WebExtension.PortDelegate {
+                            override fun onDisconnect(port: WebExtension.Port) {
+                                synchronized(extensionLock) {
+                                    if (extensionPort === port) extensionPort = null
+                                }
+                            }
+                        })
+                        // Re-assert active mute state after an extension background restart.
+                        mutedUrls.forEach { (url, muted) ->
+                            if (muted) postMute(url, muted = true)
+                        }
+                    }
+
                     override fun onMessage(
                         nativeApp: String,
                         message: Any,
@@ -167,6 +190,8 @@ class HyperDMBrowser(
             navigationAdRules = navigationAdRules,
             popupExceptionAllowed = popupExceptionAllowed,
             protectionLevel = protectionLevel,
+            desktopModeForUrl = desktopModeForUrl,
+            onMuteChanged = { url, muted -> setUrlMuted(url, muted) },
         )
         try {
             session.open(runtime)
@@ -178,24 +203,49 @@ class HyperDMBrowser(
         return browserSession
     }
 
+    /**
+     * Pushes a mute state for [url] to the page scripts through the extension background.
+     *
+     * Only the URL's Java hash code travels over the bridge; the page script computes the same
+     * hash of its own location and applies the state, so no raw page URL crosses the boundary.
+     */
+    fun setUrlMuted(url: String, muted: Boolean) {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return
+        if (muted) {
+            mutedUrls[trimmed] = true
+        } else {
+            mutedUrls.remove(trimmed)
+        }
+        postMute(trimmed, muted)
+    }
+
+    private fun postMute(url: String, muted: Boolean) {
+        val port = synchronized(extensionLock) { extensionPort } ?: return
+        val message = JSONObject()
+            .put("kind", "setMuted")
+            .put("key", url.hashCode().toString())
+            .put("muted", muted)
+        runCatching { port.postMessage(message) }
+    }
+
     private fun toObservation(
         message: JSONObject,
         tabId: String?,
-    ): com.hyperdm.core.media.MediaObservation? {
-        if (message.opt("kind") != "media") return null
-        val url = message.opt("url") as? String ?: return null
-        if (android.net.Uri.parse(url).scheme !in listOf("http", "https")) return null
-        return com.hyperdm.core.media.MediaObservation(
-            url = url,
-            contentType = message.opt("contentType") as? String,
-            statusCode = (message.opt("statusCode") as? Number)?.toInt() ?: return null,
-            tabId = tabId,
-            documentId = message.opt("documentId") as? String,
-            contentLength = (message.opt("contentLength") as? Number)?.toLong(),
-            contentDisposition = message.opt("contentDisposition") as? String,
-            resourceType = message.opt("resourceType") as? String,
-        )
-    }
+    ): com.hyperdm.core.media.MediaObservation? = com.hyperdm.browser.observation.MediaObservationMapper.map(
+        kind = message.opt("kind") as? String,
+        url = message.opt("url") as? String,
+        contentType = message.opt("contentType") as? String,
+        statusCode = (message.opt("statusCode") as? Number)?.toInt(),
+        tabId = tabId,
+        documentId = message.opt("documentId") as? String,
+        contentLength = (message.opt("contentLength") as? Number)?.toLong(),
+        contentRange = message.opt("contentRange") as? String,
+        totalLength = (message.opt("totalLength") as? Number)?.toLong(),
+        isSegment = message.optBoolean("isSegment", false),
+        contentDisposition = message.opt("contentDisposition") as? String,
+        resourceType = message.opt("resourceType") as? String,
+    )
 
     /**
      * Parses a `pageMedia` message from the extension into an unconfirmed observation.

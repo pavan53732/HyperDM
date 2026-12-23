@@ -1,7 +1,9 @@
 package com.hyperdm.app.settings.transfers
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hyperdm.app.downloads.NotificationChannels
 import com.hyperdm.downloads.DownloadQueue
 import com.hyperdm.downloads.TransferPreferencesEditor
 import com.hyperdm.downloads.TransferPreferencesModel
@@ -12,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 
 /** State adapter for the transfer settings screen over the shared preference store. */
@@ -20,6 +23,7 @@ class TransferSettingsViewModel @Inject constructor(
     private val preferences: TransferPreferencesProvider,
     private val editor: TransferPreferencesEditor,
     private val queue: DownloadQueue,
+    @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
     private val _ui = MutableStateFlow(preferences.current())
@@ -47,34 +51,44 @@ class TransferSettingsViewModel @Inject constructor(
 
     fun decreaseSegments() = save(segments = _ui.value.segments - 1)
 
+    // Skip-editor options (2.9.8) and notification options (2.20.3, 2.20.7).
+    fun setSkipEditorWebsite(enabled: Boolean) = update { it.copy(skipEditorWebsite = enabled) }
+
+    fun setSkipEditorImage(enabled: Boolean) = update { it.copy(skipEditorImage = enabled) }
+
+    fun setSkipEditorCaptured(enabled: Boolean) = update { it.copy(skipEditorCaptured = enabled) }
+
+    fun setSkipEditorSilent(enabled: Boolean) = update { it.copy(skipEditorSilent = enabled) }
+
+    fun setShowOnLockScreen(enabled: Boolean) = update { it.copy(showOnLockScreen = enabled) }
+
+    fun setPerJobActions(enabled: Boolean) = update { it.copy(perJobActions = enabled) }
+
     private fun save(
         wifiOnly: Boolean? = null,
         maxConcurrent: Int? = null,
         segments: Int? = null,
-    ) {
-        // Merge into the latest saved values so changing one control never overwrites another
-        // with a pre-hydration default.
-        val base = preferences.current()
-        val next = base.copy(
+    ) = update { base ->
+        base.copy(
             wifiOnly = wifiOnly ?: base.wifiOnly,
             maxConcurrent = (maxConcurrent ?: base.maxConcurrent)
                 .coerceIn(MIN_CONCURRENT, MAX_CONCURRENT),
             segments = (segments ?: base.segments).coerceIn(MIN_SEGMENTS, MAX_SEGMENTS),
-            // Keep the extended add-link options intact when a scheduling field changes.
-            retryOnFailure = base.retryOnFailure,
-            useProxy = base.useProxy,
-            hiddenFile = base.hiddenFile,
-            advancedMethod = base.advancedMethod,
-            downloadLimitKbps = base.downloadLimitKbps,
-            uploadLimitKbps = base.uploadLimitKbps,
         )
+    }
+
+    private fun update(transform: (TransferPreferencesModel) -> TransferPreferencesModel) {
+        // Merge into the latest saved values so changing one control never overwrites another
+        // with a pre-hydration default.
+        val next = transform(preferences.current())
         _ui.value = next
         viewModelScope.launch {
             try {
-                editor.update(next.maxConcurrent, next.wifiOnly, next.segments)
+                editor.save(next)
                 // Applying at once: parked Wi-Fi-only jobs start if the choice now allows them,
                 // and the concurrency gate reads the new limit on its next acquisition.
                 queue.reloadPreferences()
+                NotificationChannels.syncLockScreenVisibility(context, next.showOnLockScreen)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

@@ -72,6 +72,7 @@ import com.hyperdm.app.manage.ManageViewModel
 import com.hyperdm.app.manage.PendingShare
 import com.hyperdm.app.settings.SettingsHubScreen
 import com.hyperdm.app.settings.ai.AiRankingScreen
+import com.hyperdm.app.settings.browser.BrowserSettingsScreen
 import com.hyperdm.app.settings.site.SiteControlsScreen
 import com.hyperdm.app.settings.site.SiteControlsViewModel
 import com.hyperdm.app.settings.transfers.TransferSettingsScreen
@@ -351,6 +352,9 @@ private fun AppNav(
                     onOpenSiteProtection = { openDetail(ROUTE_SITE_CONTROLS) },
                     onOpenTransfers = { openDetail(ROUTE_TRANSFERS) },
                     onOpenAbout = { openDetail(ROUTE_ABOUT) },
+                    onOpenSearchEngine = { openDetail(ROUTE_SEARCH_ENGINE) },
+                    onOpenBrowserSettings = { openDetail(ROUTE_BROWSER_SETTINGS) },
+                    onOpenMediaDetection = { openDetail(ROUTE_MEDIA_DETECTION) },
                     versionLabel = "${stringResource(R.string.app_name)} ${BuildConfig.VERSION_NAME}",
                 )
             }
@@ -380,6 +384,19 @@ private fun AppNav(
             }
             composable(ROUTE_TRANSFERS) {
                 TransferSettingsScreen(onBack = { navController.popBackStack() })
+            }
+            composable(ROUTE_SEARCH_ENGINE) {
+                com.hyperdm.app.settings.search.SearchSettingsScreen(
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(ROUTE_BROWSER_SETTINGS) {
+                BrowserSettingsScreen(onBack = { navController.popBackStack() })
+            }
+            composable(ROUTE_MEDIA_DETECTION) {
+                com.hyperdm.app.settings.media.MediaDetectionSettingsScreen(
+                    onBack = { navController.popBackStack() },
+                )
             }
             composable(ROUTE_AI_RANKING) {
                 AiRankingScreen()
@@ -483,7 +500,15 @@ private fun AppNav(
 
 /** Routes that are pushed on top of the Settings hub. */
 private val DETAIL_ROUTES =
-    setOf(ROUTE_AI_RANKING, ROUTE_SITE_CONTROLS, ROUTE_TRANSFERS, ROUTE_ABOUT)
+    setOf(
+        ROUTE_AI_RANKING,
+        ROUTE_SITE_CONTROLS,
+        ROUTE_TRANSFERS,
+        ROUTE_SEARCH_ENGINE,
+        ROUTE_BROWSER_SETTINGS,
+        ROUTE_MEDIA_DETECTION,
+        ROUTE_ABOUT,
+    )
 
 /**
  * Routes that cover the whole screen. The app bottom navigation is hidden on these screens so
@@ -589,6 +614,9 @@ private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_AI_RANKING = "settings/ai-ranking"
 private const val ROUTE_SITE_CONTROLS = "settings/site-controls"
 private const val ROUTE_TRANSFERS = "settings/transfers"
+private const val ROUTE_SEARCH_ENGINE = "settings/search-engine"
+private const val ROUTE_BROWSER_SETTINGS = "settings/browser"
+private const val ROUTE_MEDIA_DETECTION = "settings/media-detection"
 private const val ROUTE_ABOUT = "settings/about"
 private const val ROUTE_MANAGE = "manage"
 private const val ROUTE_BOOKMARKS = "feature/bookmarks"

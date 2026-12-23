@@ -57,4 +57,39 @@
     <string name="about_privacy_line_3">Bookmarks and the history of ordinary visits are kept in the local database. Private browsing records no history.</string>
     <string name="about_privacy_line_4">AI ranking settings (Base URL, Model ID, enable flag) are stored in app preferences. The API key is encrypted with an Android Keystore key and kept in no-backup storage.</string>
     <string name="about_privacy_ranking_note">When AI ranking is enabled, requests contain candidate IDs and fixed media metadata only - never addresses, page text, cookies or headers.</string>
+
+    <!-- Search engine settings -->
+    <string name="settings_search_engine_title">Search engine</string>
+    <string name="settings_search_engine_subtitle">Engine, suggestions, and suggestion sources for normal and incognito tabs.</string>
+    <string name="settings_browser_title">Browser</string>
+    <string name="settings_browser_subtitle">Address bar position, one-hand mode, desktop mode and fullscreen.</string>
+    <string name="search_settings_title">Search engine</string>
+    <string name="search_settings_back">Back</string>
+    <string name="search_settings_profile_normal">Normal</string>
+    <string name="search_settings_profile_incognito">Incognito</string>
+    <string name="search_settings_engine_section">Search engine</string>
+    <string name="search_settings_engine_summary">Used for address-bar searches and the start page.</string>
+    <string name="search_settings_suggestions_section">Suggestions</string>
+    <string name="search_settings_auto_suggest">Engine auto-suggestions</string>
+    <string name="search_settings_auto_suggest_summary">Send the typed query to the engine for suggestions.</string>
+    <string name="search_settings_history">History suggestions</string>
+    <string name="search_settings_history_summary">Show matching pages from local history.</string>
+    <string name="search_settings_bookmarks">Bookmark suggestions</string>
+    <string name="search_settings_bookmarks_summary">Show matching bookmarks with their title and URL.</string>
+    <!-- Media detection settings -->
+    <string name="settings_media_detection_title">Media detection</string>
+    <string name="settings_media_detection_subtitle">Skip rules for the link sniffer and how captured pages are displayed.</string>
+    <string name="detection_settings_title">Media detection</string>
+    <string name="detection_settings_back">Back</string>
+    <string name="detection_settings_page_title">Show webpage title</string>
+    <string name="detection_settings_page_title_summary">Use the page title as the name of its main video in the download sheet.</string>
+    <string name="detection_settings_skip_section">Sniffer skips</string>
+    <string name="detection_settings_skip_summary">Responses whose URL extension or content type matches are ignored before the download sheet. Prefix an entry with ! to never skip it.</string>
+    <string name="detection_settings_skip_extensions">Skipped extensions</string>
+    <string name="detection_settings_skip_extensions_hint">jpg, png, css (comma separated)</string>
+    <string name="detection_settings_skip_content_types">Skipped content types</string>
+    <string name="detection_settings_skip_content_types_hint">image/*, text/css (comma separated)</string>
+    <string name="detection_settings_save">Save skip rules</string>
+    <string name="detection_settings_saved">Skip rules saved</string>
+    <string name="detection_settings_reset">Reset to defaults</string>
 </resources>

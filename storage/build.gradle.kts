@@ -27,6 +27,7 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":browser"))
     implementation(project(":downloads"))
+    implementation(project(":media"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.room.runtime)

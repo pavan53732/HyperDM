@@ -7,6 +7,8 @@ import com.hyperdm.downloads.DownloadJob
 import com.hyperdm.downloads.DownloadJobRepository
 import com.hyperdm.downloads.DownloadQueue
 import com.hyperdm.downloads.DownloadState
+import com.hyperdm.downloads.MANIFEST_VARIANT_MARKER
+import com.hyperdm.downloads.ManifestTransferOutcome
 import com.hyperdm.downloads.NetworkStatus
 import com.hyperdm.downloads.OutputPublisher
 import com.hyperdm.downloads.TransferPreferencesModel
@@ -126,6 +128,7 @@ class DownloadQueueTest {
         prefs: FakePrefs = FakePrefs(),
         networkStatus: NetworkStatus = NetworkStatus { true },
         folder: String = "queue",
+        manifestTransferHook: (suspend (DownloadJob, String, suspend (Long, Long) -> Unit) -> ManifestTransferOutcome?)? = null,
     ) = DownloadQueue(
         repo,
         publisher,
@@ -135,7 +138,64 @@ class DownloadQueueTest {
         scope,
         policy,
         networkStatus = networkStatus,
+        manifestTransferHook = manifestTransferHook,
     )
+
+    // ---------- manifest-backed (HLS/DASH) transfer ----------
+
+    @Test
+    fun `manifest hook assembles a playable file and publishes it`() = runTest {
+        val repo = FakeRepository()
+        val publisher = FakePublisher()
+        val transfer = ScriptedTransfer() // must never be called for a manifest job
+        val assembled = tmp.newFile("assembled.mp4").apply { writeText("MP4") }
+        val queue = queue(
+            this, repo, publisher, transfer,
+            manifestTransferHook = { _, target, onProgress ->
+                onProgress(100L, 100L)
+                ManifestTransferOutcome.Completed(assembled.absolutePath)
+            },
+        )
+        val manifestJob = job().copy(url = "https://cdn.example/hls/master.m3u8${MANIFEST_VARIANT_MARKER}5")
+
+        queue.enqueue(manifestJob)
+        testScheduler.advanceUntilIdle()
+
+        assertThat(transfer.calls).isEqualTo(0)
+        assertThat(repo.get("job1")!!.state).isEqualTo(DownloadState.COMPLETED)
+        assertThat(repo.get("job1")!!.totalBytes).isEqualTo(assembled.length())
+        assertThat(publisher.publishCount).isEqualTo(1)
+    }
+
+    @Test
+    fun `manifest hook failure surfaces a redacted reason and skips direct transfer`() = runTest {
+        val repo = FakeRepository()
+        val transfer = ScriptedTransfer()
+        val queue = queue(
+            this, repo, FakePublisher(), transfer,
+            manifestTransferHook = { _, _, _ -> ManifestTransferOutcome.Failed("The selected quality could not be assembled") },
+        )
+
+        queue.enqueue(job().copy(url = "https://cdn.example/hls/master.m3u8${MANIFEST_VARIANT_MARKER}0"))
+        testScheduler.advanceUntilIdle()
+
+        assertThat(transfer.calls).isEqualTo(0)
+        assertThat(repo.get("job1")!!.state).isEqualTo(DownloadState.FAILED)
+        assertThat(repo.get("job1")!!.errorReason).isEqualTo("The selected quality could not be assembled")
+    }
+
+    @Test
+    fun `manifest hook returning null falls back to direct transfer`() = runTest {
+        val repo = FakeRepository()
+        val transfer = ScriptedTransfer(mutableListOf({ _, _ -> TransferResult.Completed(100) }))
+        val queue = queue(this, repo, FakePublisher(), transfer, manifestTransferHook = { _, _, _ -> null })
+
+        queue.enqueue(job())
+        testScheduler.advanceUntilIdle()
+
+        assertThat(transfer.calls).isEqualTo(1)
+        assertThat(repo.get("job1")!!.state).isEqualTo(DownloadState.COMPLETED)
+    }
 
     // ---------- basic lifecycle ----------
 

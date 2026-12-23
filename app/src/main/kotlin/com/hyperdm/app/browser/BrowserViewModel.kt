@@ -17,11 +17,21 @@ import com.hyperdm.app.downloads.PreviewSource
 import com.hyperdm.app.downloads.VideoReadyGate
 import com.hyperdm.app.downloads.previewDataSourceFactory as corePreviewDataSourceFactory
 import com.hyperdm.app.downloads.toSheetCandidate
+import com.hyperdm.app.downloads.toSheetTally
+import com.hyperdm.browser.chrome.BrowserPreferences
+import com.hyperdm.browser.chrome.BrowserPreferencesEditor
+import com.hyperdm.browser.chrome.BrowserPreferencesProvider
+import com.hyperdm.browser.chrome.TabSwipeDirection
+import com.hyperdm.browser.chrome.adjacentTabId
+import com.hyperdm.browser.chrome.resolveDesktopMode
+import com.hyperdm.browser.chrome.siteKeyForUrl
 import com.hyperdm.browser.context.ContextMenuAction
 import com.hyperdm.browser.context.ContextMenuActionId
 import com.hyperdm.browser.context.ContextMenuTarget
 import com.hyperdm.browser.geckoview.HandoffApproval
 import com.hyperdm.browser.geckoview.PendingExternalLaunch
+import com.hyperdm.browser.manage.BookmarkPersistence
+import com.hyperdm.browser.manage.HistoryPersistence
 import com.hyperdm.browser.manage.PrivateDownloadGate
 import com.hyperdm.browser.navigation.popup.AdNoticeState
 import com.hyperdm.browser.navigation.popup.ApprovalChipState
@@ -30,16 +40,34 @@ import com.hyperdm.browser.permissions.PermissionPrompt
 import com.hyperdm.browser.navigation.redirect.DefaultSiteKeyProvider
 import com.hyperdm.browser.protection.SiteKey
 import com.hyperdm.browser.protection.TabProtectionState
+import com.hyperdm.browser.search.AddressInputResolver
+import com.hyperdm.browser.search.AddressSuggestion
+import com.hyperdm.browser.search.AddressSuggestionEngine
+import com.hyperdm.browser.search.LocalSuggestionIndex
+import com.hyperdm.browser.search.RemoteSuggestClient
+import com.hyperdm.browser.search.ResolvedAddress
+import com.hyperdm.browser.search.SearchEngineCatalog
+import com.hyperdm.browser.search.SearchPreferences
+import com.hyperdm.browser.search.SearchPreferencesEditor
+import com.hyperdm.browser.search.SearchPreferencesProvider
+import com.hyperdm.browser.search.SearchProfile
+import com.hyperdm.browser.search.SuggestFetcher
+import com.hyperdm.browser.search.SuggestionAction
 import com.hyperdm.browser.session.PrivacyMode
+import com.hyperdm.browser.tabs.ClosedTab
 import com.hyperdm.browser.tabs.GeckoTabEngine
 import com.hyperdm.browser.tabs.OpenResult
 import com.hyperdm.browser.tabs.TabEntry
 import com.hyperdm.browser.tabs.TabEvent
 import com.hyperdm.browser.tabs.TabLimits
 import com.hyperdm.browser.tabs.TabManager
+import com.hyperdm.browser.tabs.tabLinksText
 import com.hyperdm.core.preferences.AiRankingPreferencesProvider
 import com.hyperdm.downloads.DownloadJob
 import com.hyperdm.downloads.DownloadQueue
+import com.hyperdm.downloads.EditorLaunch
+import com.hyperdm.downloads.EditorSkipPolicy
+import com.hyperdm.downloads.TransferPreferencesProvider
 import com.hyperdm.downloads.DownloadState
 import com.hyperdm.downloads.sheet.DownloadSheetModel
 import com.hyperdm.downloads.sheet.DownloadSheetState
@@ -50,6 +78,8 @@ import com.hyperdm.downloads.sheet.SheetSourceType
 import com.hyperdm.downloads.sheet.VideoGroup
 import com.hyperdm.media.MediaCandidate
 import com.hyperdm.media.MediaCatalogRegistry
+import com.hyperdm.media.detection.DetectionPreferencesProvider
+import com.hyperdm.media.detection.SnifferSkipRules
 import com.hyperdm.media.ranking.CandidateSnapshot
 import com.hyperdm.media.ranking.LiveRankingConfig
 import com.hyperdm.media.ranking.LiveRankingCoordinator
@@ -70,11 +100,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.mozilla.geckoview.GeckoView
 import java.util.UUID
@@ -92,6 +125,15 @@ class BrowserViewModel @Inject constructor(
     private val http: com.hyperdm.core.network.HttpClient,
     private val downloadGate: PrivateDownloadGate,
     private val siteControls: com.hyperdm.browser.manage.SiteControlStore,
+    private val searchPrefs: SearchPreferencesProvider,
+    private val searchPrefsEditor: SearchPreferencesEditor,
+    private val historyPersistence: HistoryPersistence,
+    private val bookmarkPersistence: BookmarkPersistence,
+    private val suggestFetcher: SuggestFetcher,
+    private val browserPreferences: BrowserPreferencesProvider,
+    private val browserPreferencesEditor: BrowserPreferencesEditor,
+    private val transferPreferences: TransferPreferencesProvider,
+    private val detectionPrefs: DetectionPreferencesProvider,
 ) : AndroidViewModel(application) {
 
     private val discovery = com.hyperdm.media.discovery.DiscoveryStore()
@@ -110,11 +152,13 @@ class BrowserViewModel @Inject constructor(
     /** HLS/DASH manifest details by candidate id, merged into the sheet. */
     private data class Enrichment(
         val tabId: String,
+        val documentId: String?,
         val manifest: com.hyperdm.media.manifest.EnrichedManifest,
     )
 
     private val enrichments = HashMap<String, Enrichment>()
     private val enrichJobs = mutableMapOf<String, Job>()
+    private val enrichingTabs = mutableSetOf<String>()
 
     private val lastDocumentByTab = HashMap<String, String?>()
     private val probeJobs = mutableMapOf<String, Job>()
@@ -124,6 +168,42 @@ class BrowserViewModel @Inject constructor(
 
     /** The tab the browser is showing. */
     val selectedTab: StateFlow<TabEntry?> = tabManager.selected
+
+    /** Recently closed tabs kept in memory for Undo and the recently-closed menu. */
+    val recentlyClosed: StateFlow<List<ClosedTab>> = tabManager.recentlyClosedTabs
+
+    /** Browser shell preferences (address bar position, one-hand mode, desktop mode). */
+    val shellPreferences: StateFlow<BrowserPreferences> = browserPreferences.changes
+        .stateIn(viewModelScope, SharingStarted.Eagerly, browserPreferences.current())
+
+    /** Search engine and suggestion settings, kept separate for normal and incognito tabs. */
+    val searchPreferences: StateFlow<SearchPreferences> = searchPrefs.changes
+        .stateIn(viewModelScope, SharingStarted.Eagerly, searchPrefs.current())
+
+    /** Profile whose search settings apply to the selected tab. */
+    val activeSearchProfile: StateFlow<SearchProfile> = selectedTab
+        .map { tab ->
+            if (tab?.privacyMode == PrivacyMode.PRIVATE) {
+                SearchProfile.INCOGNITO
+            } else {
+                SearchProfile.NORMAL
+            }
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SearchProfile.NORMAL)
+
+    private val _addressSuggestions = MutableStateFlow<List<AddressSuggestion>>(emptyList())
+
+    /** Ranked address-bar rows for the current input; empty when the bar is not editing. */
+    val addressSuggestions: StateFlow<List<AddressSuggestion>> = _addressSuggestions.asStateFlow()
+
+    private var addressQuery: String = ""
+    private var localIndex = LocalSuggestionIndex()
+    private var lastRemoteSuggestions: List<String> = emptyList()
+    private var suggestJob: Job? = null
+    private val suggestionEngine = AddressSuggestionEngine()
+    private val suggestClient = RemoteSuggestClient(suggestFetcher)
+    private val addressResolver = AddressInputResolver()
 
     /** Limit and crash notifications for the UI. */
     val tabEvents: SharedFlow<TabEvent> = tabManager.events
@@ -226,6 +306,27 @@ class BrowserViewModel @Inject constructor(
         TabMemoryPressure.attach(tabManager)
         // Restore persisted ordinary tabs (metadata only) now that an Activity owns Gecko.
         viewModelScope.launch { tabManager.restoreSaved() }
+        // Skip rules and the page-title toggle apply to the next capture/sheet refresh.
+        viewModelScope.launch {
+            detectionPrefs.changes.drop(1).collect { refreshSheet(scheduleRanking = false) }
+        }
+        // Re-rank suggestions when the selected profile or its search settings change.
+        viewModelScope.launch {
+            combine(activeSearchProfile, searchPreferences) { profile, prefs ->
+                prefs.forProfile(profile)
+            }
+                .distinctUntilChanged()
+                .collect { settings ->
+                    if (addressQuery.isNotBlank()) {
+                        _addressSuggestions.value = suggestionEngine.suggestions(
+                            query = addressQuery,
+                            settings = settings,
+                            index = localIndex,
+                            remoteSuggestions = lastRemoteSuggestions,
+                        )
+                    }
+                }
+        }
         // The tab switcher drives which engine is attached; a selected tab that has to
         // reload gets a fresh engine, so key on both identity and residency.
         viewModelScope.launch {
@@ -266,6 +367,7 @@ class BrowserViewModel @Inject constructor(
                 // those to the tab the user is looking at rather than dropping the media.
                 val selectedId = tabManager.selected.value?.tabId
                 val tabId = observation.tabId ?: selectedId ?: return@collect
+                if (snifferShouldSkip(observation.url, observation.contentType)) return@collect
                 catalogs.observe(observation.copy(tabId = tabId))
                 val documentId = observation.documentId
                 if (documentId != null && lastDocumentByTab[tabId] != documentId) {
@@ -274,6 +376,7 @@ class BrowserViewModel @Inject constructor(
                     discovery.beginDocument(tabId, documentId)
                     probeJobs.remove(tabId)?.cancel()
                     enrichJobs.remove(tabId)?.cancel()
+                    enrichingTabs.remove(tabId)
                     enrichments.entries.removeAll { it.value.tabId == tabId }
                     // The selected rows belong to the old document; drop them. A background
                     // tab's navigation must not clear the sheet the user is looking at.
@@ -294,6 +397,7 @@ class BrowserViewModel @Inject constructor(
             browser.declaredMedia.collect { observation ->
                 val selectedId = tabManager.selected.value?.tabId
                 val tabId = observation.tabId ?: selectedId ?: return@collect
+                if (snifferShouldSkip(observation.url, observation.contentType)) return@collect
                 catalogs.catalogFor(tabId).observeDeclared(observation.copy(tabId = tabId))
                 if (tabId == selectedId) refreshSheet()
             }
@@ -309,6 +413,14 @@ class BrowserViewModel @Inject constructor(
                 }
         }
         viewModelScope.launch {
+            // The page title names the main video and the downloaded file, so a late title
+            // update refreshes the sheet's labels without re-running ranking.
+            tabManager.selected
+                .map { it?.title.orEmpty() }
+                .distinctUntilChanged()
+                .collect { refreshSheet(scheduleRanking = false) }
+        }
+        viewModelScope.launch {
             // Bounded catalogs: drop media and job state of tabs that no longer exist.
             var previous = emptySet<String>()
             tabManager.entries
@@ -318,6 +430,7 @@ class BrowserViewModel @Inject constructor(
                     (previous - ids).forEach { gone ->
                         probeJobs.remove(gone)?.cancel()
                         enrichJobs.remove(gone)?.cancel()
+                        enrichingTabs.remove(gone)
                         lastDocumentByTab.remove(gone)
                         enrichments.entries.removeAll { it.value.tabId == gone }
                     }
@@ -329,13 +442,120 @@ class BrowserViewModel @Inject constructor(
 
     // ------------------------------------------------------------------------------- tabs
 
-    /** Opens a new tab for [url] (the address bar never replaces what the user is reading). */
+    /** Opens a new tab for [url] next to the current tab and selects it. */
     fun openUrl(url: String) {
         viewModelScope.launch {
+            val parent = tabManager.selected.value?.tabId
             // A URL entered by the user is what they want to see: switch to the new tab.
-            tabManager.openTab(url)?.let { tabManager.select(it) }
+            tabManager.openTab(url, afterTabId = parent)?.let { tabManager.select(it) }
         }
     }
+
+    // ------------------------------------------------------------------ address & search
+
+    /**
+     * Updates the address-bar suggestion list for [query]. Local history/bookmark matches
+     * publish immediately; remote engine suggestions arrive after a short debounce when the
+     * active profile has auto-suggest enabled.
+     */
+    fun onAddressQueryChanged(query: String) {
+        addressQuery = query
+        lastRemoteSuggestions = emptyList()
+        suggestJob?.cancel()
+        val settings = currentSearchSettings()
+        _addressSuggestions.value = suggestionEngine.suggestions(
+            query = query,
+            settings = settings,
+            index = localIndex,
+        )
+        val trimmed = query.trim()
+        if (!settings.autoSuggest || trimmed.length < MIN_AUTO_SUGGEST_CHARS) return
+        val profile = activeSearchProfile.value
+        val engineId = settings.engineId
+        suggestJob = viewModelScope.launch {
+            delay(REMOTE_SUGGEST_DEBOUNCE_MS)
+            val remote = suggestClient.suggest(engineId, trimmed)
+            if (addressQuery != query || activeSearchProfile.value != profile) return@launch
+            val latest = currentSearchSettings()
+            if (!latest.autoSuggest || latest.engineId != engineId) return@launch
+            lastRemoteSuggestions = remote
+            _addressSuggestions.value = suggestionEngine.suggestions(
+                query = query,
+                settings = latest,
+                index = localIndex,
+                remoteSuggestions = remote,
+            )
+        }
+    }
+
+    /** Loads history and bookmarks off the main thread for address-bar suggestions. */
+    fun refreshLocalSuggestions() {
+        viewModelScope.launch {
+            val (history, bookmarks) = withContext(Dispatchers.IO) {
+                val loadedHistory = runCatching { historyPersistence.loadAll() }
+                    .getOrDefault(emptyList())
+                val loadedBookmarks = runCatching { bookmarkPersistence.loadAll() }
+                    .getOrDefault(emptyList())
+                loadedHistory to loadedBookmarks
+            }
+            localIndex = LocalSuggestionIndex.from(history, bookmarks)
+            _addressSuggestions.value = suggestionEngine.suggestions(
+                query = addressQuery,
+                settings = currentSearchSettings(),
+                index = localIndex,
+                remoteSuggestions = lastRemoteSuggestions,
+            )
+        }
+    }
+
+    /** Clears editing state after the address bar submits or loses focus. */
+    fun clearAddressSuggestions() {
+        addressQuery = ""
+        lastRemoteSuggestions = emptyList()
+        suggestJob?.cancel()
+        _addressSuggestions.value = emptyList()
+    }
+
+    /** Resolves address-bar text into a URL or engine search and opens it in a new tab. */
+    fun submitAddress(input: String) {
+        val settings = currentSearchSettings()
+        when (val resolved = addressResolver.resolve(input, settings.engineId)) {
+            is ResolvedAddress.Url -> openUrl(resolved.url)
+            is ResolvedAddress.Search -> openUrl(resolved.url)
+            null -> Unit
+        }
+        clearAddressSuggestions()
+    }
+
+    /** Opens the page or runs the search attached to a suggestion row. */
+    fun applySuggestion(suggestion: AddressSuggestion) {
+        when (val action = suggestion.action) {
+            is SuggestionAction.OpenUrl -> openUrl(action.url)
+            is SuggestionAction.Search -> openUrl(
+                SearchEngineCatalog.searchUrl(action.engineId, action.query),
+            )
+        }
+        clearAddressSuggestions()
+    }
+
+    /** Switches the active profile's search engine and refreshes suggestions in place. */
+    fun selectSearchEngine(engineId: String) {
+        val profile = activeSearchProfile.value
+        viewModelScope.launch {
+            searchPrefsEditor.setEngine(profile, engineId)
+            if (addressQuery.isNotBlank()) {
+                _addressSuggestions.value = suggestionEngine.suggestions(
+                    query = addressQuery,
+                    settings = currentSearchSettings(),
+                    index = localIndex,
+                    remoteSuggestions = lastRemoteSuggestions,
+                )
+            }
+        }
+    }
+
+    private fun currentSearchSettings() =
+        searchPreferences.value.forProfile(activeSearchProfile.value)
 
     /** Opens [count] copies of [url] in one burst (used by the debug stress harness). */
     suspend fun openBurst(urls: List<String>): OpenResult = tabManager.openTabs(urls)
@@ -351,37 +571,135 @@ class BrowserViewModel @Inject constructor(
         }
     }
 
-    /** Duplicates the selected tab into a new one with the same URL and privacy mode. */
-    fun cloneSelectedTab() {
+    /**
+     * Duplicates the selected tab into a new one next to it with the same URL and privacy mode.
+     *
+     * [desktopMode] is the clone dialog's desktop/mobile choice: true or false pins the new
+     * tab's viewport; null follows the per-site/global preference like the original tab.
+     */
+    fun cloneSelectedTab(desktopMode: Boolean? = null) {
         viewModelScope.launch {
             val current = tabManager.selected.value ?: return@launch
-            tabManager.openTab(current.url, current.privacyMode)
+            val cloneId = tabManager.openTab(
+                url = current.url,
+                privacyMode = current.privacyMode,
+                afterTabId = current.tabId,
+                desktopMode = desktopMode,
+            ) ?: return@launch
+            tabManager.select(cloneId)
         }
     }
 
-    /** Opens a blank tab and selects it — the browser overflow's New tab actions. */
+    /** Opens a blank tab (the start page) and selects it — Home and the New tab actions. */
     fun newTab(privateTab: Boolean = false) {
         viewModelScope.launch {
             val mode = if (privateTab) PrivacyMode.PRIVATE else PrivacyMode.NORMAL
-            val tabId = tabManager.openTab("", mode) ?: return@launch
+            val parent = tabManager.selected.value?.tabId
+            val tabId = tabManager.openTab("", mode, afterTabId = parent) ?: return@launch
             tabManager.select(tabId)
         }
     }
+
+    /** Home toolbar action: a fresh start-page tab. */
+    fun goHome() = newTab(privateTab = false)
 
     fun selectTab(tabId: String) {
         viewModelScope.launch { tabManager.select(tabId) }
     }
 
+    /** Address-bar swipe: selects the next/previous tab, wrapping around the strip. */
+    fun swipeTab(direction: TabSwipeDirection) {
+        val target = adjacentTabId(tabs.value, selectedTab.value?.tabId, direction) ?: return
+        selectTab(target)
+    }
+
     fun closeTab(tabId: String) {
-        viewModelScope.launch { tabManager.close(tabId) }
+        viewModelScope.launch { tabManager.closeTabs(listOf(tabId)) }
+    }
+
+    fun closeTabs(tabIds: Collection<String>) {
+        if (tabIds.isEmpty()) return
+        viewModelScope.launch { tabManager.closeTabs(tabIds) }
     }
 
     fun closeAllTabs() {
         viewModelScope.launch { tabManager.closeAll() }
     }
 
+    /** Restores the last closed tab batch (Undo snackbar action). */
+    fun undoCloseTabs() {
+        viewModelScope.launch { tabManager.undoLastClose() }
+    }
+
+    /** Restores one recently closed tab by id and selects it. */
+    fun restoreClosedTab(tabId: String) {
+        viewModelScope.launch { tabManager.restoreClosed(tabId) }
+    }
+
+    fun clearRecentlyClosed() {
+        tabManager.clearRecentlyClosed()
+    }
+
     fun retryTab(tabId: String) {
         viewModelScope.launch { tabManager.retry(tabId) }
+    }
+
+    /** Reloads each tab in [tabIds] (multi-select refresh in the tab drawer). */
+    fun reloadTabs(tabIds: Collection<String>) {
+        if (tabIds.isEmpty()) return
+        val ids = tabIds.toList()
+        viewModelScope.launch { ids.forEach { tabManager.reload(it) } }
+    }
+
+    /** Mutes or unmutes one tab's audio. */
+    fun setTabMuted(tabId: String, muted: Boolean) {
+        viewModelScope.launch { tabManager.setMuted(tabId, muted) }
+    }
+
+    /** Toggles the selected tab's mute state. */
+    fun toggleSelectedTabMuted() {
+        val tab = tabManager.selected.value ?: return
+        setTabMuted(tab.tabId, !tab.muted)
+    }
+
+    /** Copies every non-blank open tab URL to the clipboard, one per line. */
+    fun copyAllTabLinks() {
+        val text = tabLinksText(tabManager.entries.value)
+        if (text.isEmpty()) return
+        val clipboard = getApplication<Application>()
+            .getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("tab links", text))
+        Toast.makeText(getApplication(), R.string.browser_all_tab_links_copied, Toast.LENGTH_SHORT)
+            .show()
+    }
+
+    /**
+     * Toggles the desktop/mobile override for the selected tab's site and reloads the page so
+     * the new viewport and user agent take effect.
+     */
+    fun toggleSiteDesktopMode() {
+        val url = selectedTab.value?.url?.takeIf { it.isNotBlank() } ?: return
+        val siteKey = siteKeyForUrl(url) ?: return
+        val prefs = browserPreferences.current()
+        val tabOverride = selectedTab.value?.desktopMode
+        val currentDesktop = resolveDesktopMode(url, prefs, tabOverride)
+        viewModelScope.launch {
+            browserPreferencesEditor.setSiteDesktopMode(siteKey, !currentDesktop)
+            selectedEngine.value?.session?.loadUrl(url)
+        }
+    }
+
+    /** True when the selected page's site currently resolves to desktop mode. */
+    fun isCurrentSiteDesktop(): Boolean {
+        val tab = selectedTab.value ?: return false
+        val url = tab.url.takeIf { it.isNotBlank() } ?: return false
+        return resolveDesktopMode(url, browserPreferences.current(), tab.desktopMode)
+    }
+
+    /** Loads one entry from the Back long-press URL stack in the selected tab. */
+    fun goToHistoryUrl(url: String) {
+        if (url.isBlank()) return
+        selectedEngine.value?.session?.loadUrl(url)
     }
 
     /** Memory pressure entry point: releases renderers of every tab except the selected one. */
@@ -424,8 +742,8 @@ class BrowserViewModel @Inject constructor(
     fun performContextMenuAction(action: ContextMenuAction) {
         dismissContextMenu()
         when (action.id) {
-            ContextMenuActionId.DOWNLOAD -> openDownloadSheetFor(action.uri)
-            ContextMenuActionId.DOWNLOAD_IMAGE -> openDownloadSheetFor(action.uri, "image/*")
+            ContextMenuActionId.DOWNLOAD -> openOrSkipDownload(action.uri, EditorLaunch.WEBSITE)
+            ContextMenuActionId.DOWNLOAD_IMAGE -> openOrSkipDownload(action.uri, EditorLaunch.IMAGE)
             ContextMenuActionId.OPEN_IN_NEW_TAB -> openContextUri(action.uri, select = true)
             ContextMenuActionId.OPEN_IN_BACKGROUND_TAB -> openContextUri(action.uri, select = false)
             ContextMenuActionId.OPEN_IN_INCOGNITO_TAB -> openContextUri(
@@ -456,6 +774,44 @@ class BrowserViewModel @Inject constructor(
         _sheetOpen.value = true
         // The long-pressed row is not ranked: only the page's own catalog is.
         refreshSheet(scheduleRanking = false)
+    }
+
+    /**
+     * Skip-editor gate (2.9.8): when the matching option is on, queue the link at once and show
+     * a short toast; when silent mode is on, no toast is shown. Otherwise open the editor sheet.
+     */
+    private fun openOrSkipDownload(url: String, launch: EditorLaunch) {
+        if (url.isBlank()) return
+        val prefs = transferPreferences.current()
+        if (EditorSkipPolicy.shouldSkip(prefs, launch)) {
+            val contentType = if (launch == EditorLaunch.IMAGE) "image/*" else null
+            val group = contextSheetGroupFor(url, contentType)
+            val quality = group.qualities.firstOrNull() ?: return
+            val job = buildJob(group, quality, DownloadState.QUEUED)
+            val app = getApplication<Application>()
+            viewModelScope.launch {
+                val queued = runCatching {
+                    queue.enqueue(job)
+                    DownloadForegroundService.start(app)
+                    true
+                }.getOrDefault(false)
+                if (!EditorSkipPolicy.isSilent(prefs, launch)) {
+                    val messageRes = when (launch) {
+                        EditorLaunch.WEBSITE -> R.string.skip_toast_website
+                        EditorLaunch.IMAGE -> R.string.skip_toast_image
+                        EditorLaunch.CAPTURED_LIST -> R.string.skip_toast_captured
+                    }
+                    val message = if (queued) {
+                        app.getString(messageRes, job.fileName)
+                    } else {
+                        app.getString(R.string.downloads_add_failed)
+                    }
+                    Toast.makeText(app, message, Toast.LENGTH_SHORT).show()
+                }
+            }
+        } else {
+            openDownloadSheetFor(url, if (launch == EditorLaunch.IMAGE) "image/*" else null)
+        }
     }
 
     /**
@@ -512,7 +868,8 @@ class BrowserViewModel @Inject constructor(
             PrivacyMode.NORMAL
         }
         viewModelScope.launch {
-            val tabId = tabManager.openTab(url, privacy) ?: return@launch
+            val parent = tabManager.selected.value?.tabId
+            val tabId = tabManager.openTab(url, privacy, afterTabId = parent) ?: return@launch
             if (select) tabManager.select(tabId)
         }
     }
@@ -781,6 +1138,14 @@ class BrowserViewModel @Inject constructor(
 
     fun clearReveal() { _revealed.value = null }
 
+    /** Resets the sheet: clears quality choices, revealed URLs and possible-link checks. */
+    fun resetSheetSelection() {
+        _revealed.value = null
+        batchSelection.clear()
+        _batchSelected.value = emptySet()
+        _sheetState.value = sheetModel.withSelectionsCleared(_sheetState.value)
+    }
+
     /** Explicit user action: copy the full media URL to the clipboard. */
     fun copyUrl(videoId: String, qualityId: String) {
         val quality = resolveQuality(videoId, qualityId) ?: return
@@ -856,50 +1221,99 @@ class BrowserViewModel @Inject constructor(
 
     /**
      * Resolves HLS/DASH manifests for the tab's candidates so the sheet can offer their
-     * renditions and tracks. Bounded to the newest four candidates, re-run on change.
+     * renditions and tracks. Bounded to [MAX_ENRICHMENTS_PER_BATCH], re-run on change; already
+     * enriched candidates for the current document are not fetched again. A resolved VOD manifest
+     * promotes its catalog candidate to confirmed/available so it leaves Possible links.
      */
     private fun scheduleEnrichment(tabId: String, documentId: String?) {
-        enrichJobs[tabId]?.cancel()
-        enrichJobs[tabId] = viewModelScope.launch {
-            val catalog = catalogs.active(tabId) ?: return@launch
-            catalog.candidates.value
-                .filter { it.sourceType == com.hyperdm.media.SourceType.HLS || it.sourceType == com.hyperdm.media.SourceType.DASH }
-                .take(MAX_ENRICHMENTS_PER_BATCH)
-                .forEach { candidate ->
-                    val context = com.hyperdm.core.network.RequestContext(
-                        url = candidate.url,
-                        tabId = tabId,
-                        documentId = documentId,
-                    )
-                    enricher.enrich(candidate, context)?.let {
-                        enrichments[candidate.id] = Enrichment(tabId, it)
+        // A burst of segment observations must not cancel an in-flight manifest enrichment on
+        // every message; the running job loops until no new manifest remains for this document.
+        if (!enrichingTabs.add(tabId)) return
+        val job = viewModelScope.launch {
+            try {
+                val catalog = catalogs.active(tabId) ?: return@launch
+                var rounds = 0
+                while (isActive && rounds < MAX_ENRICHMENT_ROUNDS) {
+                    rounds++
+                    val pending = catalog.candidates.value
+                        .filter { it.sourceType == com.hyperdm.media.SourceType.HLS || it.sourceType == com.hyperdm.media.SourceType.DASH }
+                        .filter { candidate ->
+                            val stored = enrichments[candidate.id]
+                            stored == null || stored.tabId != tabId ||
+                                (documentId != null && stored.documentId != documentId)
+                        }
+                        .take(MAX_ENRICHMENTS_PER_BATCH)
+                    if (pending.isEmpty()) break
+                    for (candidate in pending) {
+                        if (!isActive) return@launch
+                        val context = com.hyperdm.core.network.RequestContext(
+                            url = candidate.url,
+                            tabId = tabId,
+                            documentId = documentId,
+                        )
+                        val enriched = enricher.enrich(candidate, context) ?: continue
+                        // Stale-document cleanup: never apply an enrichment after a navigation.
+                        if (catalog.candidates.value.none { current ->
+                                current.id == candidate.id &&
+                                    (documentId == null || current.documentId == documentId)
+                            }
+                        ) continue
+                        enrichments[candidate.id] = Enrichment(tabId, documentId, enriched)
+                        catalog.applyEnrichment(candidate.id, enriched)
                     }
+                    refreshSheet()
                 }
-            refreshSheet()
+            } finally {
+                if (enrichJobs[tabId] == coroutineContext[Job]) enrichingTabs.remove(tabId)
+            }
         }
+        enrichJobs[tabId] = job
     }
 
     /**
      * Rebuilds the sheet from the selected tab's own catalog. Tab switches therefore keep
      * each tab's media, and one tab's document change never clears another tab's list.
      */
+    private fun snifferShouldSkip(url: String, contentType: String?): Boolean =
+        SnifferSkipRules(detectionPrefs.current()).shouldSkip(url, contentType)
+
     private fun refreshSheet(scheduleRanking: Boolean = true) {
-        val catalogList = tabManager.selected.value?.tabId
+        val selectedTabId = tabManager.selected.value?.tabId
+        val catalogList = selectedTabId
             ?.let { catalogs.active(it)?.candidates?.value }
             ?: emptyList()
+        // The tally is read from the same catalog as the candidates, so the header's explanation
+        // and the rows below it describe one snapshot of one tab.
+        val catalogTally = selectedTabId
+            ?.let { catalogs.active(it)?.tally?.value }
+            ?: com.hyperdm.media.MediaTally.EMPTY
         val catalogCandidates = catalogList.map { candidate ->
                 val sheet = candidate.toSheetCandidate()
-                val enriched = enrichments[candidate.id]?.manifest
-                if (enriched != null && sheet.variants.isEmpty()) {
+                val enriched = enrichments[candidate.id]?.takeIf { it.tabId == selectedTabId }?.manifest
+                if (enriched == null) {
+                    sheet
+                } else {
+                    val availability = enriched.availability.toSheetAvailability()
+                    val canDownload = availability == SheetAvailability.AVAILABLE &&
+                        enriched.variants.isNotEmpty()
                     sheet.copy(
-                        variants = enriched.variants.mapIndexed { index, variant ->
-                            com.hyperdm.downloads.sheet.SheetVariant(
-                                // Distinct urls keep the sheet from merging renditions.
-                                url = variant.url + "#r" + (variant.resolution ?: index),
-                                resolution = variant.resolution,
-                                codecs = variant.codecs,
-                                bandwidth = variant.bandwidth,
-                            )
+                        confirmed = sheet.confirmed || canDownload,
+                        // Enriched variants all carry the manifest URL as their internal source;
+                        // give each a distinct synthetic key so the sheet keeps every rendition
+                        // instead of deduplicating them into one.
+                        variants = if (enriched.variants.isNotEmpty()) {
+                            enriched.variants.mapIndexed { index, variant ->
+                                com.hyperdm.downloads.sheet.SheetVariant(
+                                    url = variant.url + "#r" + index,
+                                    resolution = variant.resolution,
+                                    codecs = variant.codecs,
+                                    bandwidth = variant.bandwidth,
+                                    width = variant.width,
+                                    height = variant.height,
+                                )
+                            }
+                        } else {
+                            sheet.variants
                         },
                         tracks = enriched.tracks.map { track ->
                             com.hyperdm.downloads.sheet.SheetTrack(
@@ -909,18 +1323,24 @@ class BrowserViewModel @Inject constructor(
                                 language = track.language,
                             )
                         },
-                        availability = when (enriched.availability) {
-                            com.hyperdm.media.Availability.AVAILABLE -> com.hyperdm.downloads.sheet.SheetAvailability.AVAILABLE
-                            com.hyperdm.media.Availability.LIVE -> com.hyperdm.downloads.sheet.SheetAvailability.LIVE
-                            com.hyperdm.media.Availability.DRM -> com.hyperdm.downloads.sheet.SheetAvailability.DRM
-                            com.hyperdm.media.Availability.UNSUPPORTED -> com.hyperdm.downloads.sheet.SheetAvailability.UNSUPPORTED
-                        },
+                        durationMs = enriched.durationMs ?: sheet.durationMs,
+                        estimatedSizeBytes = enriched.estimatedSizeBytes ?: sheet.estimatedSizeBytes,
+                        availability = availability,
                     )
-                } else {
-                    sheet
                 }
         }
-        val fromCatalog = sheetModel.build(catalogCandidates)
+        // The selected tab's document title is the main video's human name when the media
+        // response carried no Content-Disposition name of its own.
+        val pageTitle = if (detectionPrefs.current().showPageTitle) {
+            selectedPage.value?.title?.takeIf { it.isNotBlank() }
+                ?: tabManager.selected.value?.title?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        val pageUrl = selectedPage.value?.url?.takeIf { it.isNotBlank() }
+            ?: tabManager.selected.value?.url?.takeIf { it.isNotBlank() }
+        val pageHostLabel = pageUrl?.let { com.hyperdm.core.network.UrlRedaction.hostLabel(it) }
+        val fromCatalog = sheetModel.build(catalogCandidates, pageTitle, pageHostLabel)
         // A long-pressed URL is offered beside the page's own candidates, never instead of them.
         val built = contextSheetGroup?.let { group ->
             fromCatalog.copy(
@@ -932,7 +1352,13 @@ class BrowserViewModel @Inject constructor(
         val kept = _sheetState.value.selectedQualities.filterKeys { id ->
             built.videos.any { it.id == id }
         }
-        _sheetState.value = built.copy(selectedQualities = kept)
+        // The explanation is measured against the same row count the header shows, so the two
+        // numbers can never disagree.
+        val detectedRows = sheetModel.detectedFileCount(built)
+        _sheetState.value = built.copy(
+            selectedQualities = kept,
+            tally = catalogTally.toSheetTally(downloadable = detectedRows),
+        )
         // The batch selection follows the visible Possible rows: a tab switch, a confirmed row,
         // or a document change drops ids that no longer exist instead of showing a phantom
         // "N of 20 selected" or blocking new selections at the cap.
@@ -952,6 +1378,14 @@ class BrowserViewModel @Inject constructor(
         }
         if (scheduleRanking) scheduleRanking()
     }
+
+    private fun com.hyperdm.media.Availability.toSheetAvailability(): SheetAvailability =
+        when (this) {
+            com.hyperdm.media.Availability.AVAILABLE -> SheetAvailability.AVAILABLE
+            com.hyperdm.media.Availability.LIVE -> SheetAvailability.LIVE
+            com.hyperdm.media.Availability.DRM -> SheetAvailability.DRM
+            com.hyperdm.media.Availability.UNSUPPORTED -> SheetAvailability.UNSUPPORTED
+        }
 
     /**
      * Debounced optional ranking of the selected tab's catalog. Every refresh restarts the
@@ -1031,7 +1465,7 @@ class BrowserViewModel @Inject constructor(
             id = UUID.randomUUID().toString(),
             url = quality.url,
             hostLabel = group.hostLabel,
-            fileName = ensureExtension(group.displayName, quality.contentType),
+            fileName = sheetModel.fileNameFor(group, quality),
             state = state,
             totalBytes = group.contentLength ?: 0L,
             downloadedBytes = 0L,
@@ -1051,30 +1485,25 @@ class BrowserViewModel @Inject constructor(
         )
     }
 
-    private fun ensureExtension(displayName: String?, contentType: String?): String {
-        val base = displayName?.takeIf { it.isNotBlank() } ?: "video-${now()}"
-        val ext = when {
-            contentType?.contains("webm") == true -> "webm"
-            contentType?.contains("ogg") == true -> "ogg"
-            contentType?.contains("quicktime") == true -> "mov"
-            contentType?.startsWith("image/") == true ->
-                contentType?.substringAfter('/')?.substringBefore(';')
-                    ?.takeIf { it.isNotBlank() && it != "*" } ?: "jpg"
-            else -> "mp4"
-        }
-        return if (base.contains('.')) base else "$base.$ext"
-    }
-
     private fun now(): Long = System.currentTimeMillis()
 
     private companion object {
         /** Quiet period before an optional ranking request, so a page's bursts coalesce. */
         const val RANKING_DEBOUNCE_MS = 700L
 
+        /** Quiet period before asking the engine for auto-suggestions while typing. */
+        const val REMOTE_SUGGEST_DEBOUNCE_MS = 180L
+
+        /** Shortest address-bar query sent to engine auto-suggest. */
+        const val MIN_AUTO_SUGGEST_CHARS = 2
+
         /** Bounded probes per observation batch; duplicates are suppressed by the store. */
         const val MAX_PROBES_PER_BATCH = 8
 
         /** Manifest resolutions per observation batch (each is one bounded fetch). */
         const val MAX_ENRICHMENTS_PER_BATCH = 4
+
+        /** Upper bound on enrichment rounds per job so a burst cannot loop forever. */
+        const val MAX_ENRICHMENT_ROUNDS = 8
     }
 }

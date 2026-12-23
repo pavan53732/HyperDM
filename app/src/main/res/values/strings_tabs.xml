@@ -38,4 +38,25 @@
     <string name="tabs_state_suspended">Suspended</string>
     <string name="tabs_state_failed">Failed</string>
     <string name="tabs_new_tab_host">New tab</string>
+    <string name="tabs_title_current_of_total">%1$d / %2$d tabs</string>
+    <string name="tabs_recently_closed">Recently closed</string>
+    <string name="tabs_recently_closed_title">Recently closed tabs</string>
+    <string name="tabs_recently_closed_empty">No recently closed tabs.</string>
+    <string name="tabs_recently_closed_clear">Clear</string>
+    <string name="tabs_recently_closed_close">Close</string>
+    <string name="tabs_reload_selected">Reload</string>
+    <string name="tabs_close_selected_title">Close selected tabs?</string>
+    <plurals name="tabs_close_selected_message">
+        <item quantity="one">This closes %1$d tab and releases its renderer.</item>
+        <item quantity="other">This closes %1$d tabs and releases their renderers.</item>
+    </plurals>
+    <string name="tabs_undo">Undo</string>
+    <plurals name="tabs_closed_snackbar">
+        <item quantity="one">Tab closed.</item>
+        <item quantity="other">%1$d tabs closed.</item>
+    </plurals>
+    <string name="tabs_mute_label">Mute %1$s</string>
+    <string name="tabs_unmute_label">Unmute %1$s</string>
+    <string name="tabs_muted_indicator">Muted</string>
+    <string name="tabs_drag_label">Drag to reorder %1$s</string>
 </resources>

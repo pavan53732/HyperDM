@@ -15,6 +15,9 @@ data class SheetVariant(
     val resolution: String? = null,
     val codecs: String? = null,
     val bandwidth: Int? = null,
+    /** Pixel dimensions from the manifest declaration, when available. */
+    val width: Int? = null,
+    val height: Int? = null,
 )
 
 /** An associated track (subtitle/audio) that can be linked to the video. */
@@ -48,4 +51,6 @@ data class SheetCandidate(
     val tracks: List<SheetTrack> = emptyList(),
     val sessionRequirement: SheetSessionRequirement = SheetSessionRequirement.UNKNOWN,
     val availability: SheetAvailability = SheetAvailability.AVAILABLE,
+    /** Ballpark size for manifests (~ duration × bandwidth / 8), never an exact byte count. */
+    val estimatedSizeBytes: Long? = null,
 )

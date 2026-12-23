@@ -28,6 +28,28 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** Marker appended to a manifest quality URL carrying the chosen 0-based variant index. */
+const val MANIFEST_VARIANT_MARKER = "#r"
+
+/**
+ * Per-run overrides for one enqueued job (scheduler retry and download-limit options, 2.19.3).
+ * Null fields keep the saved transfer preferences.
+ */
+data class JobRunOptions(
+    val retryOnFailure: Boolean? = null,
+    /** Maximum simultaneous transfers while this job is in the queue; null or 0 = app default. */
+    val maxConcurrent: Int? = null,
+)
+
+/** Outcome of a manifest-backed (HLS/DASH) assembly, kept free of `:media` types. */
+sealed interface ManifestTransferOutcome {
+    /** The assembled playable file is at [outputFile]. */
+    data class Completed(val outputFile: String) : ManifestTransferOutcome
+
+    /** A redacted, user-safe reason; never carries a URL, query string or credential. */
+    data class Failed(val reason: String) : ManifestTransferOutcome
+}
+
 /**
  * Owns transfer runners independently of the browser screen.
  *
@@ -64,14 +86,27 @@ class DownloadQueue(
      * [onProgress] reports (doneBytes, totalBytes). Returns the final file path or null.
      */
     private val remuxHook: (suspend (DownloadJob, SegmentedTransferPlan, String, suspend (Long, Long) -> Unit) -> String?)? = null,
+    /**
+     * Assembles a manifest-backed (HLS/DASH) download into a playable file at `target`.
+     * Returns null when the job is not a manifest job, so the queue falls back to the normal
+     * direct/segmented transfer. The hook body lives in `:app` so `:downloads` stays free of
+     * `:media`; no raw URL or credential is ever included in [ManifestTransferOutcome.Failed].
+     */
+    private val manifestTransferHook: (suspend (DownloadJob, String, suspend (Long, Long) -> Unit) -> ManifestTransferOutcome?)? = null,
     /** Network state for the Wi-Fi-only preference; the default always allows transfers. */
     private val networkStatus: NetworkStatus = NetworkStatus { true },
+    /**
+     * Runs after a job reaches COMPLETED (post-completion automation: move, rename, remove link).
+     * Failures are swallowed so a finished download always stays completed in the list.
+     */
+    private val onCompleted: (suspend (DownloadJob) -> Unit)? = null,
 ) {
     private val _activeCount = MutableStateFlow(0)
     val activeCount: StateFlow<Int> = _activeCount.asStateFlow()
 
     private val controls = Mutex()
-    private val slots = ConcurrencyGate { prefs.current().maxConcurrent }
+    private val perJobOptions = mutableMapOf<String, JobRunOptions>()
+    private val slots = ConcurrencyGate { effectiveConcurrency() }
     private val running = mutableMapOf<String, Job>()
     private val retryScheduler = RetryScheduler(retryPolicy)
 
@@ -107,15 +142,34 @@ class DownloadQueue(
 
     /**
      * Enqueues a job for the next eligible slot. HELD jobs are persisted but never started;
-     * use [promoteHeld] to start them explicitly.
+     * use [promoteHeld] to start them explicitly. [options] carries per-job scheduler retry
+     * and concurrency overrides for this run only.
      */
-    suspend fun enqueue(job: DownloadJob) = controls.withLock {
+    suspend fun enqueue(job: DownloadJob, options: JobRunOptions = JobRunOptions()) = controls.withLock {
+        if (options != JobRunOptions()) {
+            perJobOptions[job.id] = options
+            slots.signal()
+        }
         recoverLocked()
         if (repo.get(job.id) == null) {
             if (job.state == DownloadState.HELD) repo.upsert(job)
             else startLocked(job)
         }
     }
+
+    /** Concurrency limit for the queue: the saved value, capped by any per-job override. */
+    private fun effectiveConcurrency(): Int {
+        val saved = prefs.current().maxConcurrent.coerceAtLeast(1)
+        val overrideLimit = perJobOptions.values
+            .mapNotNull { it.maxConcurrent }
+            .filter { it > 0 }
+            .minOrNull()
+        return if (overrideLimit != null) minOf(saved, overrideLimit) else saved
+    }
+
+    /** Retry choice for [jobId]: the per-job scheduler override, else the saved preference. */
+    private fun retryEnabledFor(jobId: String): Boolean =
+        perJobOptions[jobId]?.retryOnFailure ?: prefs.current().retryOnFailure
 
     /**
      * Public held-job entry point (Assignment 11's **Save for later** action). Persists the
@@ -303,13 +357,40 @@ class DownloadQueue(
 
     private fun forgetLocked(id: String) {
         running.remove(id)
+        val cleared = perJobOptions.remove(id)?.maxConcurrent != null
         _activeCount.value = running.size
+        if (cleared) slots.signal()
     }
 
     private suspend fun execute(job: DownloadJob) {
         val file = partial(job.id)
         var current = job.transition(DownloadState.RUNNING).copy(downloadedBytes = file.length())
         repo.upsert(current)
+        if (manifestTransferHook != null) {
+            var lastProgress = 0L
+            val outcome = manifestTransferHook(current, file.absolutePath) { bytes, total ->
+                val now = System.nanoTime()
+                if (lastProgress == 0L || now - lastProgress >= 250_000_000L) {
+                    lastProgress = now
+                    current = current.copy(
+                        downloadedBytes = bytes,
+                        totalBytes = total,
+                        updatedAt = System.currentTimeMillis(),
+                    )
+                    repo.upsert(current)
+                }
+            }
+            when (outcome) {
+                is ManifestTransferOutcome.Completed -> {
+                    currentCoroutineContext().ensureActive()
+                    val finalFile = File(outcome.outputFile)
+                    finalize(current, finalFile, finalFile.length())
+                }
+                is ManifestTransferOutcome.Failed -> fail(current, file, DownloadState.FAILED, outcome.reason)
+                null -> Unit // Not a manifest job; continue with the normal transfer below.
+            }
+            if (outcome != null) return
+        }
         while (true) {
             var lastProgress = 0L
             val (result, plan) = runTransfer(current, file) { bytes, total ->
@@ -346,7 +427,7 @@ class DownloadQueue(
                 is TransferResult.Failed -> {
                     val done = attempts[job.id] ?: 0
                     if (result.retryable &&
-                        prefs.current().retryOnFailure &&
+                        retryEnabledFor(job.id) &&
                         retryScheduler.shouldRetry(done, FailureClass.TRANSIENT)
                     ) {
                         attempts[job.id] = done + 1
@@ -468,8 +549,18 @@ class DownloadQueue(
             )
             return@withContext
         }
-        repo.upsert(fin.transition(DownloadState.COMPLETED).copy(publishedUri = uri, tempPath = null))
+        val completed = fin.transition(DownloadState.COMPLETED).copy(publishedUri = uri, tempPath = null)
+        repo.upsert(completed)
         removePartial(fin.id)
+        if (onCompleted != null) {
+            try {
+                onCompleted.invoke(completed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Automation is best effort; the file stays published and completed.
+            }
+        }
     }
 
     private suspend fun fail(job: DownloadJob, file: File, state: DownloadState, reason: String) {
