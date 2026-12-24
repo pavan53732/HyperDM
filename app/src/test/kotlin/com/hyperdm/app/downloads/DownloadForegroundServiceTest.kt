@@ -201,10 +201,13 @@ class DownloadForegroundServiceRobolectricTest {
             assertThat(channel.importance).isEqualTo(NotificationManager.IMPORTANCE_LOW)
 
             val actions = requireNotNull(notification.actions)
-            assertThat(actions.map { it.title.toString() }).containsExactly("Pause", "Cancel").inOrder()
+            assertThat(actions.map { it.title.toString() }).containsExactly("Start all", "Pause all", "Stop all").inOrder()
 
-            val pauseIntent = requireNotNull(actions[0].actionIntent)
-            val cancelIntent = requireNotNull(actions[1].actionIntent)
+            val startIntent = requireNotNull(actions[0].actionIntent)
+            val pauseIntent = requireNotNull(actions[1].actionIntent)
+            val cancelIntent = requireNotNull(actions[2].actionIntent)
+            assertThat(shadowOf(startIntent).savedIntent.action)
+                .isEqualTo(serviceConstant<String>("ACTION_START"))
             assertThat(shadowOf(pauseIntent).savedIntent.action)
                 .isEqualTo(serviceConstant<String>("ACTION_PAUSE"))
             assertThat(shadowOf(pauseIntent).savedIntent.component?.className)
@@ -401,6 +404,7 @@ class DownloadForegroundServiceRobolectricTest {
         val service = Robolectric.buildService(DownloadForegroundService::class.java).get()
         injectField(service, "queue", queue)
         injectField(service, "repo", repo)
+        injectField(service, "scope", CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher()))
         return service
     }
 
@@ -413,6 +417,7 @@ class DownloadForegroundServiceRobolectricTest {
         val service = controller.get()
         injectField(service, "queue", queue)
         injectField(service, "repo", repo)
+        injectField(service, "scope", CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher()))
         skipHiltInjection(service)
         controller.create()
         return controller

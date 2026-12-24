@@ -14,6 +14,12 @@ data class SiteControlEntity(
     val javascript: String,
     val cookies: String,
     val notifications: String,
+    val saveDataEnabled: Boolean? = null,
+    val webRtcBlocked: Boolean? = null,
+    val cameraPermission: String? = null,
+    val microphonePermission: String? = null,
+    val locationPermission: String? = null,
+    val externalAppPermission: String? = null,
 )
 
 /** Durable trusted-activation popup exception keyed by its exact source/destination pair. */

@@ -7,7 +7,7 @@ class FilenameSanitizerTest {
 
     @Test
     fun `control characters are removed`() {
-        assertThat(FilenameSanitizer.sanitize("video\u0000\u0001name.mp4")).isEqualTo("video name.mp4")
+        assertThat(FilenameSanitizer.sanitize("video\u0000\u0001name.mp4")).isEqualTo("videoname.mp4")
     }
 
     @Test

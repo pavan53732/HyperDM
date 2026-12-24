@@ -9,6 +9,14 @@ import java.io.IOException
  */
 class DestinationUnavailableException(message: String) : IOException(message)
 
+data class DownloadConflict(val fileName: String, val sizeBytes: Long, val handle: String)
+
+class DuplicateFileException(val conflict: DownloadConflict) :
+    IOException("A file named ${conflict.fileName} already exists")
+
+class OversizeFileException(message: String) : IOException(message)
+
+
 /** Publication port. `:downloads` owns the lifecycle; `:storage` implements the destination. */
 interface OutputPublisher {
     /** Records the destination before making the file visible. */
@@ -22,4 +30,13 @@ interface OutputPublisher {
      * COMPLETED and deletes the intact partial file.
      */
     suspend fun recover(uri: String, expectedBytes: Long): Boolean
+
+    /** Existing visible files that would collide with this job, in its snapshotted destination. */
+    suspend fun findConflicts(job: DownloadJob): List<DownloadConflict> = emptyList()
+
+    /** Rejects known destination limits before a multi-gigabyte transfer or publication. */
+    suspend fun validate(job: DownloadJob, expectedBytes: Long) = Unit
+
+    /** Deletes a published file on an explicit user deletion request. */
+    suspend fun delete(uri: String): Boolean = false
 }

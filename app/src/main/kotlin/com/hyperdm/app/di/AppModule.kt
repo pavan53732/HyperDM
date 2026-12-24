@@ -3,10 +3,14 @@ package com.hyperdm.app.di
 import android.content.Context
 import com.hyperdm.app.settings.ai.AiRankingConnectionTester
 import com.hyperdm.app.settings.ai.AiRankingTester
+import com.hyperdm.app.browser.HttpSuggestFetcher
 import com.hyperdm.app.downloads.AndroidNetworkStatus
 import com.hyperdm.app.settings.ai.DefaultAiEndpointCaller
 import com.hyperdm.browser.GeckoRuntimeProvider
 import com.hyperdm.browser.HyperDMBrowser
+import com.hyperdm.browser.chrome.BrowserPreferencesEditor
+import com.hyperdm.browser.chrome.BrowserPreferencesProvider
+import com.hyperdm.browser.chrome.resolveDesktopMode
 import com.hyperdm.browser.manage.BookmarkPersistence
 import com.hyperdm.browser.manage.ProtectionLevelHook
 import com.hyperdm.browser.manage.SiteControlStore
@@ -14,6 +18,11 @@ import com.hyperdm.browser.manage.SiteProtectionLevelSource
 import com.hyperdm.browser.manage.HistoryPersistence
 import com.hyperdm.browser.manage.PrivateDownloadGate
 import com.hyperdm.browser.protection.SiteKey
+import com.hyperdm.browser.search.SearchPreferencesEditor
+import com.hyperdm.browser.search.SearchPreferencesProvider
+import com.hyperdm.media.detection.DetectionPreferencesEditor
+import com.hyperdm.media.detection.DetectionPreferencesProvider
+import com.hyperdm.browser.search.SuggestFetcher
 import com.hyperdm.browser.session.TabRegistry
 import com.hyperdm.browser.session.TabStore
 import com.hyperdm.browser.tabs.GeckoTabEngineFactory
@@ -23,6 +32,7 @@ import com.hyperdm.core.network.HttpClient
 import com.hyperdm.core.preferences.AiRankingPreferencesProvider
 import com.hyperdm.core.preferences.CredentialFingerprinter
 import com.hyperdm.downloads.DirectTransfer
+import com.hyperdm.downloads.DownloadDiagnostics
 import com.hyperdm.downloads.DownloadJobRepository
 import com.hyperdm.downloads.DownloadQueue
 import com.hyperdm.downloads.NetworkStatus
@@ -40,7 +50,11 @@ import com.hyperdm.storage.database.RoomSiteControlRepository
 import com.hyperdm.storage.files.RoutingOutputPublisher
 import com.hyperdm.storage.tabs.FileTabStore
 import com.hyperdm.storage.preferences.DataStoreAiRankingPreferences
+import com.hyperdm.storage.preferences.DataStoreBrowserPreferences
+import com.hyperdm.storage.preferences.DataStoreDetectionPreferences
+import com.hyperdm.storage.preferences.DataStoreSearchPreferences
 import com.hyperdm.storage.preferences.DataStoreTransferPreferences
+import com.hyperdm.storage.preferences.FileDownloadDiagnostics
 import com.hyperdm.storage.security.KeystoreSecretCipher
 import dagger.Module
 import dagger.Provides
@@ -70,6 +84,11 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun downloadDiagnostics(@ApplicationContext context: Context): DownloadDiagnostics =
+        FileDownloadDiagnostics(context)
+
+    @Provides
+    @Singleton
     fun geckoRuntime(@ApplicationContext context: Context): GeckoRuntime =
         GeckoRuntimeProvider.get(context)
 
@@ -80,6 +99,7 @@ object AppModule {
         siteControls: SiteControlStore,
         filterEngine: FilterEngineAdapter,
         protectionLevel: SiteProtectionLevelSource,
+        browserPreferences: BrowserPreferencesProvider,
     ): HyperDMBrowser = HyperDMBrowser(
         runtime = runtime,
         adRules = filterEngine,
@@ -88,6 +108,7 @@ object AppModule {
             siteControls.isPopupExceptionAllowed(SiteKey(sourceSite), destinationOrigin)
         },
         protectionLevel = protectionLevel,
+        desktopModeForUrl = { url -> resolveDesktopMode(url, browserPreferences.current()) },
     ).also { it.start() }
 
     /**
@@ -210,6 +231,62 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun browserPreferencesStore(
+        @ApplicationContext context: Context,
+    ): DataStoreBrowserPreferences = DataStoreBrowserPreferences(context).also { store ->
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { store.load() }
+    }
+
+    @Provides
+    @Singleton
+    fun browserPreferencesProvider(
+        store: DataStoreBrowserPreferences,
+    ): BrowserPreferencesProvider = store
+
+    @Provides
+    @Singleton
+    fun browserPreferencesEditor(
+        store: DataStoreBrowserPreferences,
+    ): BrowserPreferencesEditor = store
+
+    @Provides
+    @Singleton
+    fun searchPreferencesStore(
+        @ApplicationContext context: Context,
+    ): DataStoreSearchPreferences = DataStoreSearchPreferences(context)
+
+    @Provides
+    @Singleton
+    fun searchPreferencesProvider(store: DataStoreSearchPreferences): SearchPreferencesProvider =
+        store
+
+    @Provides
+    @Singleton
+    fun searchPreferencesEditor(store: DataStoreSearchPreferences): SearchPreferencesEditor =
+        store
+
+    @Provides
+    @Singleton
+    fun detectionPreferencesStore(
+        @ApplicationContext context: Context,
+    ): DataStoreDetectionPreferences = DataStoreDetectionPreferences(context)
+
+    @Provides
+    @Singleton
+    fun detectionPreferencesProvider(store: DataStoreDetectionPreferences): DetectionPreferencesProvider =
+        store
+
+    @Provides
+    @Singleton
+    fun detectionPreferencesEditor(store: DataStoreDetectionPreferences): DetectionPreferencesEditor =
+        store
+
+    @Provides
+    @Singleton
+    fun suggestFetcher(http: HttpClient): SuggestFetcher = HttpSuggestFetcher(http)
+
+    @Provides
+    @Singleton
     fun networkStatus(@ApplicationContext context: Context): NetworkStatus =
         AndroidNetworkStatus(context)
 
@@ -234,7 +311,8 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun directTransfer(http: HttpClient): DirectTransfer = DirectTransfer(http)
+    fun directTransfer(http: HttpClient, prefs: TransferPreferencesProvider): DirectTransfer =
+        DirectTransfer(http, prefs)
 
     /** Lossless sample-copy remuxer for completed HLS/DASH segmented transfers. */
     @Provides
@@ -249,16 +327,29 @@ object AppModule {
         publisher: OutputPublisher,
         transfer: DirectTransfer,
         mediaAssembler: com.hyperdm.media.output.MediaAssembler,
+        http: HttpClient,
         prefs: TransferPreferencesProvider,
+        diagnostics: DownloadDiagnostics,
         networkStatus: NetworkStatus,
+        postCompletion: com.hyperdm.app.downloads.DownloadPostCompletion,
         @ApplicationContext context: Context,
     ): DownloadQueue {
         val tempDir = File(context.filesDir, "downloads_tmp").apply { mkdirs() }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         return DownloadQueue(
-            repo, publisher, transfer, prefs, tempDir, scope, networkStatus = networkStatus,
+            repo, publisher, transfer, prefs, tempDir, scope,
+            networkStatus = networkStatus,
+            diagnostics = diagnostics,
             remuxHook = { job, plan, target, onProgress ->
                 com.hyperdm.app.downloads.remuxSegments(mediaAssembler, job, target, onProgress)
+            },
+            manifestTransferHook = { job, target, onProgress ->
+                com.hyperdm.app.downloads.assembleManifestStream(http, job, target, onProgress, prefs)
+            },
+            onCompleted = { job ->
+                // Post-completion automation (2.19.5): move, rename, map extension, remove link.
+                val removeLink = postCompletion.handle(job)
+                if (removeLink) repo.remove(job.id)
             },
         )
     }

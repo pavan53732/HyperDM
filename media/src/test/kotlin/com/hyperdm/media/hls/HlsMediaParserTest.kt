@@ -73,7 +73,7 @@ class HlsMediaParserTest {
         assertTrue(key.isIdentityKeyFormat)
         assertEquals(2, media.segments.size)
         assertTrue(media.segments.all { it.key == key })
-        assertEquals(HlsUnsupportedReason.AES128_ENCRYPTED, media.encryptionSignal())
+        assertNull(media.encryptionSignal())
     }
 
     @Test
@@ -100,7 +100,7 @@ class HlsMediaParserTest {
         assertNotNull(media.segments[0].key)
         assertNull(media.segments[1].key)
         assertEquals(1, media.keys.size)
-        assertEquals(HlsUnsupportedReason.AES128_ENCRYPTED, media.encryptionSignal())
+        assertNull(media.encryptionSignal())
     }
 
     @Test
@@ -276,4 +276,23 @@ class HlsMediaParserTest {
         val media = HlsParser.parseMedia(text, MEDIA_URL)
         assertEquals("https://cdn.example.com/hls/media.m3u8?token=abc&exp=1", media.segments.single().uri)
     }
+
+    @Test
+    fun `AES encrypted initialization map carries the active key`() {
+        val media = HlsParser.parseMedia("""
+            #EXTM3U
+            #EXT-X-TARGETDURATION:10
+            #EXT-X-MEDIA-SEQUENCE:7
+            #EXT-X-KEY:METHOD=AES-128,URI="key.bin",IV=0x0102030405060708090a0b0c0d0e0f10
+            #EXT-X-MAP:URI="init.mp4"
+            #EXTINF:10,
+            encrypted.m4s
+            #EXT-X-ENDLIST
+        """.trimIndent(), MEDIA_URL)
+        val key = media.keys.single()
+        assertEquals(key, media.initSegment?.key)
+        assertEquals(key, media.segments.single().key)
+        assertEquals(7, media.mediaSequence)
+    }
+
 }

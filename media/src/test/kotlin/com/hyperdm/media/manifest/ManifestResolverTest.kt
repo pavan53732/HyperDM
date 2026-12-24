@@ -118,7 +118,8 @@ class ManifestResolverTest {
     }
 
     @Test
-    fun `AES-128 HLS is Unsupported encryption`() = runBlocking {
+    fun `AES-128 HLS resolves to a decryptable plan`() = runBlocking {
+        // Aes128SegmentDecryptor handles METHOD=AES-128; SAMPLE-AES/DRM stay unsupported.
         val fetcher = hlsFetcher(
             probe(contentType = HLS_CONTENT_TYPE, body = HlsTestFixtures.MASTER),
             probe(contentType = HLS_CONTENT_TYPE, body = HlsTestFixtures.MEDIA_AES128),
@@ -126,10 +127,10 @@ class ManifestResolverTest {
 
         val result = ManifestResolver(fetcher).resolve(ManifestSource.Hls(hlsMasterUrl, hlsPolicy), context)
 
-        assertEquals(
-            ManifestUnsupportedReason.ENCRYPTION,
-            (result as ManifestResolution.Unsupported).reason,
-        )
+        val ready = result as ManifestResolution.Ready
+        val plan = (ready.plan as ManifestPlan.Hls).plan
+        assertEquals(2, plan.segments.size)
+        assertTrue(ready.displayText.startsWith("Ready to download"))
     }
 
     @Test

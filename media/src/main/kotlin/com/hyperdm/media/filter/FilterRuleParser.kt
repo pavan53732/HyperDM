@@ -1,58 +1,55 @@
 package com.hyperdm.media.filter
 
 /**
- * Parser for the minimal rule line syntax used by HyperDM's filter engine.
- *
- * One rule per line, lowercase tokens, `!` starts a comment, blank lines ignored:
- *  - `popup||host^path`  → [FilterRuleCategory.POPUP]
- *  - `document||host^path` → [FilterRuleCategory.DOCUMENT]
- *  - `||host^path`       → [FilterRuleCategory.SUBRESOURCE]
- *
- * `^` separates host from path; a line ending at `^` (no path) is a domain-only rule
- * ([FilterRule.pathPattern] == null). Lines that do not follow the syntax are skipped,
- * so a future real-list loader can feed this parser without failing on unknown syntax —
- * unsupported syntax lines are simply not loaded (the loading layer records the skip
- * count for diagnostics).
+ * Imports the supported ABP/hosts subset without weakening explicit navigation categories.
+ * Unknown options, scriptlets and URL-rewrite rules are skipped/rejected rather than faked.
  */
 object FilterRuleParser {
+    fun parse(text: String, sourceName: String = "Synthetic"): List<FilterRule> = text.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("!") }
+        .mapNotNull { parseLine(it, sourceName) }
+        .toList()
 
-    /** Parses a whole list text; comments, blanks, and invalid lines are skipped. */
-    fun parse(text: String): List<FilterRule> =
-        text.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("!") }
-            .mapNotNull { parseLine(it) }
-            .toList()
-
-    /** Parses one rule line, or null when the line is not a supported rule. */
-    fun parseLine(line: String): FilterRule? {
-        var rest = line
+    fun parseLine(line: String, sourceName: String = "Synthetic"): FilterRule? {
+        val original = line.trim()
+        val exception = original.startsWith("@@")
+        var rest = if (exception) original.drop(2) else original
+        if (rest.contains("##") || rest.contains("#@#") || rest.contains("\$redirect") ||
+            rest.contains("##+js")) return null
         val category = when {
-            rest.startsWith("popup||") -> {
-                rest = rest.removePrefix("popup||")
-                FilterRuleCategory.POPUP
-            }
-            rest.startsWith("document||") -> {
-                rest = rest.removePrefix("document||")
-                FilterRuleCategory.DOCUMENT
-            }
-            rest.startsWith("||") -> {
-                rest = rest.removePrefix("||")
-                FilterRuleCategory.SUBRESOURCE
-            }
+            rest.startsWith("popup||") -> { rest = rest.drop(7); FilterRuleCategory.POPUP }
+            rest.startsWith("document||") -> { rest = rest.drop(10); FilterRuleCategory.DOCUMENT }
+            rest.startsWith("||") -> { rest = rest.drop(2); FilterRuleCategory.SUBRESOURCE }
+            else -> return parseHostsLine(original, sourceName)
+        }
+        val ruleText = rest.substringBefore('$')
+        val options = rest.substringAfter('$', "").split(',').map { it.trim().lowercase() }
+        if (options.any { it in setOf("redirect", "rewrite", "csp") || it.startsWith("redirect=") }) return null
+        val host = ruleText.substringBefore('^')
+        val path = ruleText.substringAfter('^', "")
+        if (host.isEmpty() || host.any { !it.isLetterOrDigit() && it !in "*.-" }) return null
+        val domains = options.singleOrNull { it.startsWith("domain=") }
+            ?.removePrefix("domain=")?.split('|')?.filter { it.isNotBlank() }.orEmpty()
+        val requestType = options.firstNotNullOfOrNull { option ->
+            ResourceType.entries.firstOrNull { it.name.equals(option, true) && it != ResourceType.HIDE_ELEMENT }
+        } ?: ResourceType.OTHER
+        return FilterRule(
+            category = category, hostPattern = host, pathPattern = path.ifEmpty { null },
+            source = original, exception = exception, sourceName = sourceName,
+            requestType = requestType, thirdPartyOnly = "third-party" in options, domains = domains,
+        )
+    }
+
+    private fun parseHostsLine(line: String, sourceName: String): FilterRule? {
+        val line = line.trim().substringBefore('#')
+        val tokens = line.split(Regex("\\s+"))
+        val host = when {
+            tokens.size == 1 && tokens[0].contains('.') -> tokens[0]
+            tokens.size == 2 && tokens[0] in setOf("0.0.0.0", "127.0.0.1", "::", "::1") -> tokens[1]
             else -> return null
         }
-
-        val host = rest.substringBefore('^')
-        val path = rest.substringAfter('^', "")
-        if (host.isEmpty()) return null
-        if (host.any { !it.isLetterOrDigit() && it !in "*.-" }) return null
-
-        return FilterRule(
-            category = category,
-            hostPattern = host,
-            pathPattern = path.ifEmpty { null },
-            source = line,
-        )
+        if (host.equals("localhost", true) || host.isEmpty() || host.any { !it.isLetterOrDigit() && it !in ".-" }) return null
+        return FilterRule(FilterRuleCategory.SUBRESOURCE, host, source = line, sourceName = sourceName)
     }
 }

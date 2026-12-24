@@ -3,6 +3,7 @@ package com.hyperdm.app.tabs
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -25,12 +28,16 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -46,6 +53,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -53,17 +64,23 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -71,6 +88,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hyperdm.app.R
 import com.hyperdm.app.ui.ListItemFadeInSpec
@@ -80,8 +98,11 @@ import com.hyperdm.app.ui.SummaryResizeSpec
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.app.ui.theme.data
 import com.hyperdm.app.ui.theme.dataLabel
+import com.hyperdm.browser.tabs.ClosedTab
 import com.hyperdm.browser.tabs.TabEntry
+import com.hyperdm.browser.tabs.TabEvent
 import com.hyperdm.browser.tabs.TabLoadState
+import kotlin.math.abs
 
 /**
  * Virtualized tab list for large sessions.
@@ -90,26 +111,36 @@ import com.hyperdm.browser.tabs.TabLoadState
  * descriptor, and the LazyColumn composes just the visible window, so 1,000 tabs stay cheap.
  *
  * Each entry is a card with a leading state avatar, title/host, a right-aligned state badge and
- * close action, and an accent border on the selected tab. A compact summary strip under the app
- * bar derives its counts from the same list.
+ * close action, and an accent border on the selected tab. The summary strip derives its counts
+ * from the same list and the title shows the current tab's position out of the total.
  *
  * Actions: the FAB opens a new tab (ordinary or private), the overflow menu holds "Select tabs"
- * (multi-select mode, where rows toggle checkboxes and "Close selected" closes the batch) along
- * with the free-memory and confirmed close-all actions. Keeping secondary actions in the
- * overflow menu leaves room for the title at 360 dp.
+ * (multi-select mode, where rows toggle checkboxes and "Close selected" confirms before closing
+ * the batch, plus "Reload selected"), recently closed tabs, free-memory and confirmed close-all.
+ * Rows reorder by dragging their handle; closing shows an Undo snackbar. When the address bar
+ * sits at the bottom the drawer order is reversed.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
     val tabs by viewModel.tabs.collectAsStateWithLifecycle()
     val selectedTabId by viewModel.selectedTabId.collectAsStateWithLifecycle()
+    val reverseOrder by viewModel.reverseOrder.collectAsStateWithLifecycle()
+    val recentlyClosed by viewModel.recentlyClosed.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
     var query by rememberSaveable { mutableStateOf("") }
 
     var selectionMode by rememberSaveable { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(emptySet<String>()) }
     var showNewTabDialog by rememberSaveable { mutableStateOf(false) }
     var showCloseAllDialog by rememberSaveable { mutableStateOf(false) }
+    var showCloseSelectedDialog by rememberSaveable { mutableStateOf(false) }
+    var showRecentlyClosedDialog by rememberSaveable { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
+    var draggingId by remember { mutableStateOf<String?>(null) }
+    var dragDelta by remember { mutableFloatStateOf(0f) }
 
     fun exitSelection() {
         selectionMode = false
@@ -117,16 +148,39 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
     }
 
     // One pass per tab-state change; the LazyColumn below is the virtualization boundary.
-    val visibleTabs = remember(tabs, query) {
-        filterAndSort(tabs, query, keepSelectedFirst = true)
+    // Manager order (reversed in bottom-bar mode) keeps drag-reorder mapping direct.
+    val visibleTabs = remember(tabs, query, reverseOrder) {
+        filterAndSort(tabs, query, keepSelectedFirst = false, reverse = reverseOrder)
     }
     // O(n) set lookup, recomputed only when the tab list or the selection changes. Stale ids
     // (a tab closed elsewhere) never count and are never closed twice.
     val selectedTabs = remember(tabs, selectedIds) {
         if (selectedIds.isEmpty()) emptyList() else tabs.filter { it.tabId in selectedIds }
     }
+    val selectedPosition = remember(tabs, selectedTabId) {
+        tabs.indexOfFirst { it.tabId == selectedTabId }.let { if (it < 0) 0 else it + 1 }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.tabEvents.collect { event ->
+            if (event is TabEvent.TabClosed && event.closed.isNotEmpty()) {
+                val message = context.resources.getQuantityString(
+                    R.plurals.tabs_closed_snackbar,
+                    event.closed.size,
+                    event.closed.size,
+                )
+                val result = snackbarHostState.showSnackbar(
+                    message = message,
+                    actionLabel = context.getString(R.string.tabs_undo),
+                    duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) viewModel.undoCloseTabs()
+            }
+        }
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -149,10 +203,18 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                 },
                 title = {
                     Text(
-                        text = if (selectionMode) {
-                            stringResource(R.string.tabs_select_tabs_title, selectedTabs.size)
-                        } else {
-                            stringResource(R.string.tabs_title, tabs.size)
+                        text = when {
+                            selectionMode -> stringResource(
+                                R.string.tabs_select_tabs_title,
+                                selectedTabs.size,
+                            )
+                            tabs.isNotEmpty() && selectedPosition > 0 ->
+                                stringResource(
+                                    R.string.tabs_title_current_of_total,
+                                    selectedPosition,
+                                    tabs.size,
+                                )
+                            else -> stringResource(R.string.tabs_title, tabs.size)
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -181,6 +243,14 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                                     onClick = {
                                         menuExpanded = false
                                         selectionMode = true
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.tabs_recently_closed)) },
+                                    enabled = recentlyClosed.isNotEmpty(),
+                                    onClick = {
+                                        menuExpanded = false
+                                        showRecentlyClosedDialog = true
                                     },
                                 )
                                 DropdownMenuItem(
@@ -223,10 +293,8 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
             if (selectionMode) {
                 SelectionBar(
                     selectedCount = selectedTabs.size,
-                    onCloseSelected = {
-                        viewModel.closeTabs(selectedTabs.map { it.tabId })
-                        exitSelection()
-                    },
+                    onReloadSelected = { viewModel.reloadTabs(selectedTabs.map { it.tabId }) },
+                    onCloseSelected = { showCloseSelectedDialog = true },
                 )
             }
         },
@@ -274,6 +342,7 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                 }
             } else {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -283,18 +352,70 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                         key = { it.tabId },
                         contentType = { "tab" },
                     ) { tab ->
+                        val dragging = draggingId == tab.tabId
                         TabRow(
                             // Keyed rows animate appearance/removal/moves inside the LazyColumn's
                             // own item animator; only composed (visible) rows hold animation state.
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = ListItemFadeInSpec,
-                                placementSpec = ListItemPlacementSpec,
-                                fadeOutSpec = ListItemFadeOutSpec,
-                            ),
+                            modifier = Modifier
+                                .animateItem(
+                                    fadeInSpec = ListItemFadeInSpec,
+                                    placementSpec = ListItemPlacementSpec,
+                                    fadeOutSpec = ListItemFadeOutSpec,
+                                )
+                                .zIndex(if (dragging) 2f else 0f)
+                                .graphicsLayer {
+                                    translationY = if (dragging) dragDelta else 0f
+                                },
                             tab = tab,
                             isSelected = tab.tabId == selectedTabId,
                             selectionMode = selectionMode,
                             checked = tab.tabId in selectedIds,
+                            reorderEnabled = !selectionMode && query.isBlank() && tabs.size > 1,
+                            dragModifier = Modifier.pointerInput(
+                                tab.tabId,
+                                visibleTabs,
+                                reverseOrder,
+                                query,
+                                tabs.size,
+                            ) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        draggingId = tab.tabId
+                                        dragDelta = 0f
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragDelta += dragAmount.y
+                                    },
+                                    onDragEnd = {
+                                        val dragged = draggingId
+                                        val targetVisual = if (dragged != null) {
+                                            dropTargetVisualIndex(
+                                                listState = listState,
+                                                visibleTabs = visibleTabs,
+                                                draggedId = dragged,
+                                                dragDelta = dragDelta,
+                                            )
+                                        } else {
+                                            -1
+                                        }
+                                        if (dragged != null && targetVisual >= 0 && query.isBlank()) {
+                                            val targetManager = displayIndexToManagerIndex(
+                                                displayIndex = targetVisual,
+                                                total = tabs.size,
+                                                reversed = reverseOrder,
+                                            )
+                                            viewModel.moveTab(dragged, targetManager)
+                                        }
+                                        draggingId = null
+                                        dragDelta = 0f
+                                    },
+                                    onDragCancel = {
+                                        draggingId = null
+                                        dragDelta = 0f
+                                    },
+                                )
+                            },
                             onSelect = {
                                 viewModel.selectTab(tab.tabId)
                                 onBack()
@@ -306,6 +427,7 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                                     selectedIds + tab.tabId
                                 }
                             },
+                            onToggleMute = { viewModel.setTabMuted(tab.tabId, !tab.muted) },
                             onClose = { viewModel.closeTab(tab.tabId) },
                             onRetry = { viewModel.retryTab(tab.tabId) },
                         )
@@ -321,6 +443,38 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
             onOpen = { url, privateTab ->
                 viewModel.openTab(url, privateTab)
                 showNewTabDialog = false
+            },
+        )
+    }
+
+    if (showCloseSelectedDialog) {
+        AlertDialog(
+            onDismissRequest = { showCloseSelectedDialog = false },
+            title = { Text(stringResource(R.string.tabs_close_selected_title)) },
+            text = {
+                Text(
+                    pluralStringResource(
+                        R.plurals.tabs_close_selected_message,
+                        selectedTabs.size,
+                        selectedTabs.size,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showCloseSelectedDialog = false
+                        viewModel.closeTabs(selectedTabs.map { it.tabId })
+                        exitSelection()
+                    },
+                ) {
+                    Text(stringResource(R.string.tabs_close_selected))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCloseSelectedDialog = false }) {
+                    Text(stringResource(R.string.tabs_cancel))
+                }
             },
         )
     }
@@ -347,6 +501,51 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
             },
         )
     }
+
+    if (showRecentlyClosedDialog) {
+        RecentlyClosedDialog(
+            closed = recentlyClosed,
+            onDismiss = { showRecentlyClosedDialog = false },
+            onOpen = { tabId ->
+                viewModel.restoreClosedTab(tabId)
+                showRecentlyClosedDialog = false
+            },
+            onClear = {
+                viewModel.clearRecentlyClosed()
+                showRecentlyClosedDialog = false
+            },
+        )
+    }
+}
+
+/**
+ * Visual drawer index nearest the dragged row's current centre, or -1 when the dragged row is
+ * not currently laid out (scrolled out of the viewport).
+ */
+private fun dropTargetVisualIndex(
+    listState: LazyListState,
+    visibleTabs: List<TabEntry>,
+    draggedId: String,
+    dragDelta: Float,
+): Int {
+    val draggedIndex = visibleTabs.indexOfFirst { it.tabId == draggedId }
+    if (draggedIndex < 0) return -1
+    val draggedInfo = listState.layoutInfo.visibleItemsInfo
+        .firstOrNull { it.key == draggedId } ?: return -1
+    val centerY = draggedInfo.offset + draggedInfo.size / 2f + dragDelta
+    var bestIndex = draggedIndex
+    var bestDistance = Float.MAX_VALUE
+    for (item in listState.layoutInfo.visibleItemsInfo) {
+        val key = item.key as? String ?: continue
+        val itemIndex = visibleTabs.indexOfFirst { it.tabId == key }
+        if (itemIndex < 0) continue
+        val distance = abs(item.offset + item.size / 2f - centerY)
+        if (distance < bestDistance) {
+            bestDistance = distance
+            bestIndex = itemIndex
+        }
+    }
+    return bestIndex
 }
 
 /**
@@ -381,12 +580,13 @@ private fun TabsSummary(tabs: List<TabEntry>) {
 }
 
 /**
- * Bottom selection bar. The count takes the remaining width with an ellipsis and the action
- * stays a short label, so both fit side by side at 360 dp.
+ * Bottom selection bar. The count takes the remaining width with an ellipsis and the actions
+ * stay short labels, so both fit side by side at 360 dp.
  */
 @Composable
 private fun SelectionBar(
     selectedCount: Int,
+    onReloadSelected: () -> Unit,
     onCloseSelected: () -> Unit,
 ) {
     Surface(tonalElevation = 3.dp) {
@@ -404,6 +604,12 @@ private fun SelectionBar(
                 modifier = Modifier.weight(1f),
             )
             TextButton(
+                onClick = onReloadSelected,
+                enabled = selectedCount > 0,
+            ) {
+                Text(stringResource(R.string.tabs_reload_selected), maxLines = 1)
+            }
+            TextButton(
                 onClick = onCloseSelected,
                 enabled = selectedCount > 0,
                 colors = ButtonDefaults.textButtonColors(
@@ -414,6 +620,76 @@ private fun SelectionBar(
             }
         }
     }
+}
+
+/** Recently closed tabs with open and clear actions. */
+@Composable
+private fun RecentlyClosedDialog(
+    closed: List<ClosedTab>,
+    onDismiss: () -> Unit,
+    onOpen: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.tabs_recently_closed_title)) },
+        text = {
+            if (closed.isEmpty()) {
+                Text(stringResource(R.string.tabs_recently_closed_empty))
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    closed.take(8).forEach { tab ->
+                        val label = tab.title.ifBlank { tabHostLabel(tab.url) }
+                            ?: stringResource(R.string.tabs_untitled)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(role = Role.Button) { onOpen(tab.tabId) }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Filled.History,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                tabHostLabel(tab.url)?.takeIf { it != label }?.let { host ->
+                                    Text(
+                                        text = host,
+                                        style = MaterialTheme.typography.data,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.tabs_recently_closed_close))
+            }
+        },
+        dismissButton = {
+            if (closed.isNotEmpty()) {
+                TextButton(onClick = onClear) {
+                    Text(stringResource(R.string.tabs_recently_closed_clear))
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -488,8 +764,11 @@ private fun TabRow(
     isSelected: Boolean,
     selectionMode: Boolean,
     checked: Boolean,
+    reorderEnabled: Boolean,
+    dragModifier: Modifier,
     onSelect: () -> Unit,
     onToggleChecked: () -> Unit,
+    onToggleMute: () -> Unit,
     onClose: () -> Unit,
     onRetry: () -> Unit,
 ) {
@@ -500,6 +779,11 @@ private fun TabRow(
     val selectLabel = stringResource(R.string.tabs_select_label, label)
     val retryLabel = stringResource(R.string.tabs_retry_label, label)
     val closeLabel = stringResource(R.string.tabs_close_label, label)
+    val muteLabel = stringResource(
+        if (tab.muted) R.string.tabs_unmute_label else R.string.tabs_mute_label,
+        label,
+    )
+    val dragLabel = stringResource(R.string.tabs_drag_label, label)
     val rowModifier = if (selectionMode) {
         Modifier
             .fillMaxWidth()
@@ -578,6 +862,15 @@ private fun TabRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    if (tab.muted) {
+                        Icon(
+                            Icons.Filled.VolumeOff,
+                            contentDescription = stringResource(R.string.tabs_muted_indicator),
+                            modifier = Modifier.size(14.dp),
+                            tint = supportingColor,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
                 }
                 Text(
                     text = tabHost(tab) ?: stringResource(R.string.tabs_new_tab_host),
@@ -613,6 +906,21 @@ private fun TabRow(
                 StateBadge(state = tab.state, progress = tab.progress)
                 if (!selectionMode) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (reorderEnabled) {
+                            Box(
+                                modifier = dragModifier
+                                    .size(48.dp)
+                                    .semantics { contentDescription = dragLabel },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Filled.DragHandle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = supportingColor,
+                                )
+                            }
+                        }
                         if (tab.state == TabLoadState.FAILED) {
                             IconButton(
                                 onClick = onRetry,
@@ -626,6 +934,16 @@ private fun TabRow(
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
+                        }
+                        IconButton(
+                            onClick = onToggleMute,
+                            modifier = Modifier.semantics { contentDescription = muteLabel },
+                        ) {
+                            Icon(
+                                if (tab.muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                         IconButton(onClick = onClose) {
                             Icon(
@@ -751,7 +1069,9 @@ private fun tabDisplayLabel(tab: TabEntry): String? {
  * Only the host is ever returned: a tab URL's path and query string can carry a signed token
  * and must never be rendered or read aloud. Callers supply their own resource fallback.
  */
-private fun tabHost(tab: TabEntry): String? {
-    if (tab.url.isBlank()) return null
-    return runCatching { java.net.URI(tab.url).host }.getOrNull()?.takeIf { it.isNotBlank() }
+private fun tabHost(tab: TabEntry): String? = tabHostLabel(tab.url)
+
+private fun tabHostLabel(url: String): String? {
+    if (url.isBlank()) return null
+    return runCatching { java.net.URI(url).host }.getOrNull()?.takeIf { it.isNotBlank() }
 }

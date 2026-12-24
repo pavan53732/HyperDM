@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
@@ -81,6 +83,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -113,12 +116,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hyperdm.app.R
+import com.hyperdm.app.features.downloadeditor.MultiLinkImportSheet
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.app.ui.theme.data
+import com.hyperdm.downloads.DownloadFileTypes
+import com.hyperdm.downloads.DownloadFilename
 import com.hyperdm.downloads.DownloadJob
+import com.hyperdm.downloads.DownloadMetrics
 import com.hyperdm.downloads.DownloadState
+import com.hyperdm.downloads.DuplicateConflictAction
+import java.util.Locale
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.launch
 
 /** Local filter over the job list; counts are derived from the live jobs. */
 private enum class DownloadFilter(val labelRes: Int) {
@@ -155,7 +165,7 @@ private enum class DownloadsSort(val labelRes: Int) {
         get() = when (this) {
             NEWEST -> compareByDescending { it.updatedAt }
             OLDEST -> compareBy { it.updatedAt }
-            NAME -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.fileName }
+            NAME -> Comparator { a, b -> DownloadFilename.naturalComparator().compare(a.fileName, b.fileName) }
             SIZE -> compareByDescending { it.totalBytes }
             STATE -> compareBy { sectionOrder.indexOf(it.state) }
         }
@@ -200,11 +210,17 @@ fun DownloadsScreen(
     val destinationIssue by viewModel.destinationIssue.collectAsStateWithLifecycle()
     val rates by viewModel.transferRates.collectAsStateWithLifecycle()
     val options by viewModel.transferPreferences.collectAsStateWithLifecycle()
+    val duplicatePrompt by viewModel.duplicatePrompt.collectAsStateWithLifecycle()
+    val addError by viewModel.addError.collectAsStateWithLifecycle()
+    val fileHashes by viewModel.fileHashes.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     val order by viewModel.order.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var filter by rememberSaveable { mutableStateOf(DownloadFilter.ALL.name) }
     var showAddLink by rememberSaveable { mutableStateOf(false) }
+    var showMultiLinkImport by rememberSaveable { mutableStateOf(false) }
     var prefilledUrl by remember { mutableStateOf("") }
+    var moveAfterDownload by remember { mutableStateOf(false) }
     var editingJob by remember { mutableStateOf<DownloadJob?>(null) }
     var propertiesJob by remember { mutableStateOf<DownloadJob?>(null) }
     var removeJob by remember { mutableStateOf<DownloadJob?>(null) }
@@ -269,7 +285,22 @@ fun DownloadsScreen(
                     if (selectedIds.isEmpty()) {
                         Text(stringResource(R.string.downloads_title))
                     } else {
-                        Text(stringResource(R.string.downloads_selection_count, selectedIds.size))
+                        val selectedSize = jobs.asSequence()
+                            .filter { it.id in selectedIds }
+                            .sumOf { if (it.totalBytes > 0) it.totalBytes else it.downloadedBytes }
+                        if (selectedSize > 0) {
+                            Text(
+                                stringResource(
+                                    R.string.downloads_selection_count_size,
+                                    selectedIds.size,
+                                    bytes(selectedSize),
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        } else {
+                            Text(stringResource(R.string.downloads_selection_count, selectedIds.size))
+                        }
                     }
                 },
                 navigationIcon = {
@@ -417,6 +448,22 @@ fun DownloadsScreen(
                             OverflowItem(stringResource(R.string.downloads_action_open_browser)) {
                                 showOverflow = false
                                 onOpenBrowser()
+                            }
+                            OverflowItem(stringResource(R.string.downloads_import_title)) {
+                                showOverflow = false
+                                showMultiLinkImport = true
+                            }
+                            OverflowItem(stringResource(R.string.downloads_start_all)) {
+                                showOverflow = false
+                                viewModel.startAll()
+                            }
+                            OverflowItem(stringResource(R.string.downloads_pause_all)) {
+                                showOverflow = false
+                                viewModel.pauseAll()
+                            }
+                            OverflowItem(stringResource(R.string.downloads_stop_all)) {
+                                showOverflow = false
+                                viewModel.stopAll()
                             }
                             OverflowItem(stringResource(R.string.downloads_overflow_check_location)) {
                                 showOverflow = false
@@ -596,6 +643,7 @@ fun DownloadsScreen(
                                                 viewModel.retry(row.job)
                                             }
                                         JobMenuAction.REFRESH -> viewModel.retry(row.job)
+                                        JobMenuAction.FORCE_MERGE -> viewModel.forceMerge(row.job)
                                         JobMenuAction.SETTINGS -> editingJob = row.job
                                         JobMenuAction.REDOWNLOAD -> viewModel.redownload(row.job)
                                         JobMenuAction.REMOVE -> removeJob = row.job
@@ -646,39 +694,140 @@ fun DownloadsScreen(
             initialFileName = target?.fileName ?: "",
             initialReferrer = target?.referrer ?: "",
             editing = target != null,
+            moveAfterDownload = moveAfterDownload,
+            onMoveAfterDownloadChange = { moveAfterDownload = it },
             onDismiss = {
                 showAddLink = false
                 editingJob = null
                 prefilledUrl = ""
+                moveAfterDownload = false
             },
-            onAdd = { url, fileName, referrer ->
+            onAdd = { urls, fileName, referrer, moveAfter, selectedOptions ->
                 if (target != null) {
+                    viewModel.saveTransferOptions(selectedOptions)
                     viewModel.redownload(target, fileName)
                     editingJob = null
                     true
                 } else {
-                    val added = viewModel.addLink(url, fileName, referrer)
-                    if (added) {
+                    val added = if (urls.size > 1) {
+                        viewModel.addLinks(urls, fileName, referrer, moveAfter, selectedOptions)
+                    } else if (
+                        urls.isNotEmpty() &&
+                        viewModel.addLink(
+                            url = urls.first(),
+                            fileName = fileName,
+                            referrer = referrer,
+                            optionsSnapshot = selectedOptions,
+                            moveAfterCompletion = moveAfter,
+                        )
+                    ) {
+                        1
+                    } else {
+                        0
+                    }
+                    if (added > 0) {
+                        if (urls.size > 1) {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.downloads_batch_added, added),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
                         showAddLink = false
                         prefilledUrl = ""
-                    } else {
+                        moveAfterDownload = false
+                    } else if (duplicatePrompt == null) {
                         Toast.makeText(
                             context,
-                            context.getString(R.string.downloads_add_failed),
-                            Toast.LENGTH_SHORT,
+                            addError ?: context.getString(R.string.downloads_add_failed),
+                            Toast.LENGTH_LONG,
                         ).show()
                     }
-                    added
+                    added > 0
+                }
+            },
+        )
+    }
+
+    if (showMultiLinkImport) {
+        MultiLinkImportSheet(
+            initialText = "",
+            onDismiss = { showMultiLinkImport = false },
+            onImport = { links ->
+                val added = viewModel.addLinks(links, null, null, false, options)
+                if (added > 0) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.downloads_batch_added, added),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+                added > 0
+            },
+        )
+    }
+
+    duplicatePrompt?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissDuplicatePrompt,
+            title = { Text(stringResource(R.string.downloads_duplicate_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.downloads_duplicate_body,
+                        prompt.conflict.fileName,
+                        prompt.conflict.sizeBytes,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                            if (viewModel.addLink(
+                                    url = prompt.url,
+                                    fileName = prompt.fileName,
+                                    referrer = prompt.referrer,
+                                    conflictAction = DuplicateConflictAction.AUTO_RENAME,
+                                )
+                            ) {
+                            viewModel.dismissDuplicatePrompt()
+                            showAddLink = false
+                        }
+                    }
+                }) { Text(stringResource(R.string.downloads_duplicate_auto_rename)) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        scope.launch {
+                            if (viewModel.addLink(
+                                    url = prompt.url,
+                                    fileName = prompt.fileName,
+                                    referrer = prompt.referrer,
+                                    conflictAction = DuplicateConflictAction.OVERWRITE,
+                                )
+                            ) {
+                                viewModel.dismissDuplicatePrompt()
+                                showAddLink = false
+                            }
+                        }
+                    }) { Text(stringResource(R.string.downloads_duplicate_overwrite)) }
+                    TextButton(onClick = viewModel::dismissDuplicatePrompt) {
+                        Text(stringResource(R.string.downloads_cancel))
+                    }
                 }
             },
         )
     }
 
     propertiesJob?.let { job ->
-        DownloadPropertiesDialog(
+        DownloadPropertiesSheet(
             job = job,
             destinationLabel = destination?.let(::folderLabel)
                 ?: stringResource(R.string.downloads_default_destination_path),
+            wifiOnly = options.wifiOnly,
+            hashState = fileHashes[job.id],
+            onLoadHash = { viewModel.loadSha256(job) },
             onDismiss = { propertiesJob = null },
         )
     }
@@ -711,6 +860,7 @@ private enum class JobMenuAction {
     MOVE_DOWN,
     RESUME,
     REFRESH,
+    FORCE_MERGE,
     SETTINGS,
     REDOWNLOAD,
     REMOVE,
@@ -718,52 +868,151 @@ private enum class JobMenuAction {
     PROPERTIES,
 }
 
-/** User-facing properties dialog; shows only the host label, never the raw link. */
+/**
+ * Download properties sheet (2.9.11): host, size, known file type, storage, Wi-Fi-only info,
+ * average speed, active time, and SHA-256 with copy and clipboard comparison. Never shows the
+ * raw link.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DownloadPropertiesDialog(
+private fun DownloadPropertiesSheet(
     job: DownloadJob,
     destinationLabel: String,
+    wifiOnly: Boolean,
+    hashState: FileHashState?,
+    onLoadHash: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val format = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.downloads_properties_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                PropertyRow(stringResource(R.string.downloads_properties_name), job.fileName)
-                PropertyRow(stringResource(R.string.downloads_properties_host), job.hostLabel)
+    val context = LocalContext.current
+    val now = remember(job.updatedAt) { System.currentTimeMillis() }
+    var compareResult by remember(job.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(job.id, job.publishedUri) {
+        if (job.publishedUri != null) onLoadHash()
+    }
+    val hash = hashState?.hex
+    val hashLoading = hashState?.loading == true ||
+        (job.publishedUri != null && hash == null && hashState?.failed != true)
+    val activeMs = if (job.activeTimeMs > 0L) {
+        job.activeTimeMs
+    } else {
+        DownloadMetrics.activeMillis(job, now)
+    }
+    val avgBps = if (activeMs > 0L && job.downloadedBytes > 0L) {
+        job.downloadedBytes * 1_000L / activeMs
+    } else {
+        DownloadMetrics.averageBytesPerSecond(job, now)
+    }
+    val activeText = formatEta(activeMs / 1000)
+    val avgText = avgBps?.let { stringResource(R.string.downloads_speed, bytes(it)) } ?: ""
+    val knownType = DownloadFileTypes.describe(job.fileName)
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                stringResource(R.string.downloads_properties_title),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+            PropertyRow(stringResource(R.string.downloads_properties_name), job.fileName)
+            PropertyRow(stringResource(R.string.downloads_properties_host), job.hostLabel)
+            PropertyRow(
+                stringResource(R.string.downloads_properties_state),
+                stringResource(job.state.labelRes()),
+            )
+            PropertyRow(stringResource(R.string.downloads_properties_size), job.sizeLabel())
+            PropertyRow(
+                stringResource(R.string.downloads_properties_type),
+                knownType ?: job.fileName.substringAfterLast('.', "").uppercase(Locale.ROOT),
+            )
+            PropertyRow(stringResource(R.string.downloads_properties_destination), destinationLabel)
+            PropertyRow(
+                stringResource(R.string.downloads_properties_wifi_only),
+                stringResource(
+                    if (wifiOnly) R.string.downloads_properties_wifi_only_on
+                    else R.string.downloads_properties_wifi_only_off,
+                ),
+            )
+            PropertyRow(stringResource(R.string.downloads_properties_avg_speed), avgText)
+            PropertyRow(stringResource(R.string.downloads_properties_active_time), activeText)
+            job.referrer?.let { referrer ->
                 PropertyRow(
-                    stringResource(R.string.downloads_properties_state),
-                    stringResource(job.state.labelRes()),
+                    stringResource(R.string.downloads_properties_referrer),
+                    com.hyperdm.core.network.UrlRedaction.hostLabel(referrer),
                 )
-                PropertyRow(
-                    stringResource(R.string.downloads_properties_size),
-                    job.sizeLabel(),
-                )
-                PropertyRow(stringResource(R.string.downloads_properties_destination), destinationLabel)
-                job.referrer?.let { referrer ->
-                    PropertyRow(
-                        stringResource(R.string.downloads_properties_referrer),
-                        com.hyperdm.core.network.UrlRedaction.hostLabel(referrer),
+            }
+            PropertyRow(
+                stringResource(R.string.downloads_properties_sha256),
+                when {
+                    hashLoading -> stringResource(R.string.downloads_properties_hash_computing)
+                    hash != null -> hash
+                    else -> stringResource(R.string.downloads_properties_hash_unavailable)
+                },
+            )
+            if (hash != null) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                            clipboard?.setPrimaryClip(
+                                android.content.ClipData.newPlainText("sha256", hash),
+                            )
+                            Toast.makeText(context, R.string.downloads_properties_hash_copied, Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text(stringResource(R.string.downloads_properties_hash_copy)) }
+                    TextButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                            val pasted = clipboard?.primaryClip
+                                ?.takeIf { it.itemCount > 0 }
+                                ?.getItemAt(0)
+                                ?.coerceToText(context)
+                                ?.toString()
+                                ?.trim()
+                                .orEmpty()
+                            compareResult = when {
+                                pasted.isEmpty() -> context.getString(R.string.downloads_properties_hash_clipboard_empty)
+                                hash.equals(pasted.removePrefix("SHA-256:").trim(), ignoreCase = true) ->
+                                    context.getString(R.string.downloads_properties_hash_match)
+                                else -> context.getString(R.string.downloads_properties_hash_mismatch)
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text(stringResource(R.string.downloads_properties_hash_compare)) }
+                }
+                compareResult?.let { result ->
+                    Text(
+                        result,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                PropertyRow(
-                    stringResource(R.string.downloads_properties_created),
-                    format.format(Date(job.createdAt)),
-                )
-                PropertyRow(
-                    stringResource(R.string.downloads_properties_updated),
-                    format.format(Date(job.updatedAt)),
-                )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.downloads_properties_close))
-            }
-        },
-    )
+            PropertyRow(
+                stringResource(R.string.downloads_properties_created),
+                format.format(Date(job.createdAt)),
+            )
+            PropertyRow(
+                stringResource(R.string.downloads_properties_updated),
+                format.format(Date(job.updatedAt)),
+            )
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text(stringResource(R.string.downloads_properties_done)) }
+        }
+    }
 }
 
 @Composable
@@ -1170,6 +1419,14 @@ private fun JobRow(
                                     onAction(JobMenuAction.REFRESH)
                                 }
                             }
+                            if (job.state == DownloadState.FAILED &&
+                                (job.url.contains(".m3u8") || job.url.contains(".mpd"))
+                            ) {
+                                RowMenuItem(stringResource(R.string.downloads_menu_force_merge)) {
+                                    menuOpen = false
+                                    onAction(JobMenuAction.FORCE_MERGE)
+                                }
+                            }
                             RowMenuItem(stringResource(R.string.downloads_menu_change_settings)) {
                                 menuOpen = false
                                 onAction(JobMenuAction.SETTINGS)
@@ -1206,7 +1463,7 @@ private fun JobRow(
 @Composable
 private fun JobMetaLine(job: DownloadJob, rate: TransferRate?) {
     val failed = job.state.isFailed
-    val status = job.errorReason?.takeIf { failed && it.isNotBlank() }
+    val status = job.errorReason?.takeIf { it.isNotBlank() }
         ?: stringResource(job.state.labelRes())
     val size = job.sizeLabel()
     val fraction = job.progressFraction()

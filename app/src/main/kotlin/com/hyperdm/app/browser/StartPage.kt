@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
@@ -46,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -62,6 +64,10 @@ import androidx.compose.ui.unit.sp
 import com.hyperdm.app.R
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.app.ui.theme.data
+import com.hyperdm.browser.search.AddressInputResolver
+import com.hyperdm.browser.search.AddressSuggestion
+import com.hyperdm.browser.search.ResolvedAddress
+import com.hyperdm.browser.search.SearchEngineCatalog
 
 /**
  * The browser start page: shown when there is no tab selected.
@@ -78,8 +84,22 @@ fun StartPage(
     onOpenUrl: (String) -> Unit,
     onOpenDownloads: () -> Unit,
     modifier: Modifier = Modifier,
+    searchEngineId: String = SearchEngineCatalog.DEFAULT_ENGINE_ID,
+    suggestions: List<AddressSuggestion> = emptyList(),
+    onQueryChanged: (String) -> Unit = {},
+    onSearchFocused: () -> Unit = {},
+    onSubmitInput: (String) -> Unit = { input ->
+        when (val resolved = AddressInputResolver().resolve(input, searchEngineId)) {
+            is ResolvedAddress.Url -> onOpenUrl(resolved.url)
+            is ResolvedAddress.Search -> onOpenUrl(resolved.url)
+            null -> Unit
+        }
+    },
+    onSuggestionSelected: (AddressSuggestion) -> Unit = {},
+    onEngineSelected: (String) -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
+    var searchFocused by remember { mutableStateOf(false) }
     var shortcuts by rememberSaveable(stateSaver = shortcutListSaver) {
         mutableStateOf(DEFAULT_SHORTCUTS)
     }
@@ -91,8 +111,10 @@ fun StartPage(
     fun submitAddress() {
         val input = query.trim()
         if (input.isEmpty()) return
-        onOpenUrl(normalizeAddress(input))
+        onSubmitInput(input)
         query = ""
+        onQueryChanged("")
+        searchFocused = false
         focusManager.clearFocus()
         keyboard?.hide()
     }
@@ -107,8 +129,22 @@ fun StartPage(
         Spacer(Modifier.height(24.dp))
         OutlinedTextField(
             value = query,
-            onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth(),
+            onValueChange = {
+                query = it
+                onQueryChanged(it)
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { state ->
+                    if (state.isFocused != searchFocused) {
+                        searchFocused = state.isFocused
+                        if (state.isFocused) {
+                            onSearchFocused()
+                        } else {
+                            onQueryChanged("")
+                        }
+                    }
+                },
             singleLine = true,
             shape = MaterialTheme.shapes.medium,
             textStyle = MaterialTheme.typography.bodyLarge,
@@ -131,6 +167,21 @@ fun StartPage(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { submitAddress() }),
         )
+        if (searchFocused) {
+            AddressSuggestionsPanel(
+                suggestions = suggestions,
+                engineId = searchEngineId,
+                onSuggestionClick = { suggestion ->
+                    query = ""
+                    onQueryChanged("")
+                    searchFocused = false
+                    focusManager.clearFocus()
+                    onSuggestionSelected(suggestion)
+                },
+                onEngineSelected = onEngineSelected,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
         Spacer(Modifier.height(20.dp))
         // Only actions with a callback are rendered; the signature stays at two callbacks.
         QuickActionCard(
@@ -158,9 +209,17 @@ fun StartPage(
             onDismiss = { showAddShortcut = false },
             onAdd = { label, address ->
                 if (shortcuts.size < MAX_SHORTCUTS) {
-                    val url = normalizeAddress(address)
-                    // Re-adding an address updates its label instead of duplicating the tile.
-                    shortcuts = shortcuts.filterNot { it.url == url } + Shortcut(label, url)
+                    val url = when (
+                        val resolved = AddressInputResolver().resolve(address, searchEngineId)
+                    ) {
+                        is ResolvedAddress.Url -> resolved.url
+                        is ResolvedAddress.Search -> resolved.url
+                        null -> ""
+                    }
+                    if (url.isNotBlank()) {
+                        // Re-adding an address updates its label instead of duplicating the tile.
+                        shortcuts = shortcuts.filterNot { it.url == url } + Shortcut(label, url)
+                    }
                 }
                 showAddShortcut = false
             },
@@ -459,17 +518,6 @@ private fun AddShortcutDialog(
 /** Display form of a shortcut URL: host only, no scheme or `www.` prefix. */
 private fun Shortcut.hostLabel(): String =
     url.substringAfter("://").substringBefore('/').removePrefix("www.")
-
-/**
- * Mirrors BrowserScreen's private `normalize`: an explicit http(s) URL is kept, text with
- * spaces becomes a search, a bare host gets a scheme, and anything else is searched.
- */
-private fun normalizeAddress(input: String): String = when {
-    input.startsWith("http://") || input.startsWith("https://") -> input
-    input.contains(' ') -> "https://www.google.com/search?q=${input.replace(' ', '+')}"
-    input.contains('.') -> "https://$input"
-    else -> "https://www.google.com/search?q=$input"
-}
 
 /** A user-created shortcut; only label and URL are persisted. */
 private data class Shortcut(val label: String, val url: String)

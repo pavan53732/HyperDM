@@ -1,15 +1,12 @@
 package com.hyperdm.storage.media
 
 /**
- * Best-effort filename normalization applied before publication into any destination.
- *
- * MediaStore, document providers, and the app-private staging directory each enforce
- * different character rules; this sanitizer keeps one contract so a file published
- * through any destination gets a valid, user-recognizable name. Actual filesystem and
- * provider enforcement is device behavior and is not verified here (see
- * [com.hyperdm.storage.background.ApiVerificationMatrix]).
+ * Storage facade over the shared filename policy in `:downloads` (2.8.20, 2.5.15). The policy
+ * strips hidden/bidirectional characters that disguise extensions and removes reserved characters.
  */
 object FilenameSanitizer {
+    private val SPOOFING = Regex("[\\p{Cf}\\p{Cc}\\x{FE00}-\\x{FE0F}\\x{E0000}-\\x{E00FF}]")
+    private val ISOLATES = Regex("[\\u2028\\u2029]")
 
     /** Characters that are unsafe in file names on Android media volumes and Windows-style paths. */
     private val FORBIDDEN_CHARS = charArrayOf('\\', '/', ':', '*', '?', '"', '<', '>', '|')
@@ -24,10 +21,10 @@ object FilenameSanitizer {
      * bytes while keeping the final extension.
      */
     fun sanitize(raw: String, fallback: String = "video.mp4"): String {
-        val cleaned = raw
+        val cleaned = SPOOFING.replace(ISOLATES.replace(raw, ""), "")
             .map { c -> if (c in FORBIDDEN_CHARS || c.isISOControl()) ' ' else c }
             .joinToString("")
-            .replace(Regex("\\s+"), " ")
+            .replace(Regex("[\\s\\p{Z}]+"), " ")
             .trim(' ', '.')
         if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") return sanitize(fallback)
         return enforceByteLimit(cleaned) ?: sanitize(fallback)

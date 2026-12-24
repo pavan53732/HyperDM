@@ -15,4 +15,10 @@ data class MediaObservation(
     val contentLength: Long?,
     val contentDisposition: String?,
     val resourceType: String?,
+    /** Raw `Content-Range` header when present (e.g. `bytes 0-230399/104857600`). */
+    val contentRange: String? = null,
+    /** Full resource size parsed from `Content-Range`, distinct from a partial chunk length. */
+    val totalLength: Long? = null,
+    /** True when the extension identified a streaming segment rather than a standalone video. */
+    val isSegment: Boolean = false,
 )

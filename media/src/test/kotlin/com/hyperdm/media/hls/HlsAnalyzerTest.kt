@@ -131,17 +131,15 @@ class HlsAnalyzerTest {
     }
 
     @Test
-    fun `AES-128 media reports an explicit unsupported signal`() {
+    fun `identity AES-128 media produces a plan preserving each segment key`() {
         val result = HlsAnalyzer.analyzeMedia(
             HlsTestFixtures.MEDIA_AES128,
             baseUrl + "aes.m3u8",
             policy,
         )
-        assertTrue(result is HlsAnalysisResult.Unsupported)
-        assertEquals(
-            HlsUnsupportedReason.AES128_ENCRYPTED,
-            (result as HlsAnalysisResult.Unsupported).reason,
-        )
+        assertTrue(result is HlsAnalysisResult.PlanReady)
+        val plan = (result as HlsAnalysisResult.PlanReady).plan
+        assertTrue(plan.segments.all { it.key?.method == "AES-128" })
     }
 
     @Test
@@ -173,9 +171,7 @@ class HlsAnalyzerTest {
     }
 
     @Test
-    fun `encryption is reported before segment authorization`() {
-        // The key URI points off-origin but the playlist is encrypted: the unsupported signal
-        // wins, and no unauthorized-detail is exposed.
+    fun `AES-128 keys require authorization like segment URIs`() {
         val encryptedForeignKey = """
             #EXTM3U
             #EXT-X-TARGETDURATION:10
@@ -184,16 +180,16 @@ class HlsAnalyzerTest {
             seg.ts
             #EXT-X-ENDLIST
         """.trimIndent()
-        val result = HlsAnalyzer.analyzeMedia(
-            encryptedForeignKey,
-            baseUrl + "enc.m3u8",
-            policy,
-        )
-        assertTrue(result is HlsAnalysisResult.Unsupported)
-        assertEquals(
-            HlsUnsupportedReason.AES128_ENCRYPTED,
-            (result as HlsAnalysisResult.Unsupported).reason,
-        )
+        try {
+            HlsAnalyzer.analyzeMedia(
+                encryptedForeignKey,
+                baseUrl + "enc.m3u8",
+                policy,
+            )
+            fail("Expected UNAUTHORIZED")
+        } catch (e: HlsRejectedException) {
+            assertEquals(HlsRejectionReason.UNAUTHORIZED, e.reason)
+        }
     }
 
     @Test

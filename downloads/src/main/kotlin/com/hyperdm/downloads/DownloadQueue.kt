@@ -28,6 +28,37 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** Marker appended to a manifest quality URL carrying the chosen 0-based variant index. */
+const val MANIFEST_VARIANT_MARKER = "#r"
+
+/**
+ * Per-run overrides for one enqueued job (scheduler retry and download-limit options, 2.19.3).
+ * Null fields keep the saved transfer preferences.
+ */
+data class JobRunOptions(
+    val retryOnFailure: Boolean? = null,
+    /** Maximum simultaneous transfers while this job is in the queue; null or 0 = app default. */
+    val maxConcurrent: Int? = null,
+)
+
+/** Outcome of a manifest-backed (HLS/DASH) assembly, kept free of `:media` types. */
+sealed interface ManifestTransferOutcome {
+    /** The assembled playable file is at [outputFile]. */
+    data class Completed(
+        val outputFile: String,
+        val companionFiles: List<CompletedCompanion> = emptyList(),
+        val hasGaps: Boolean = false,
+        val fileExtension: String = "mp4",
+    ) : ManifestTransferOutcome
+
+    /** A redacted, user-safe reason; never carries a URL, query string or credential. */
+    data class Failed(
+        val reason: String,
+        val retryable: Boolean = false,
+        val actionRequired: Boolean = false,
+    ) : ManifestTransferOutcome
+}
+
 /**
  * Owns transfer runners independently of the browser screen.
  *
@@ -41,6 +72,8 @@ import java.io.File
  *   publication committed or re-attempting publication when the file is complete but no staged
  *   URI exists.
  */
+data class CompletedCompanion(val path: String, val fileName: String)
+
 class DownloadQueue(
     private val repo: DownloadJobRepository,
     private val publisher: OutputPublisher,
@@ -51,7 +84,7 @@ class DownloadQueue(
     private val retryPolicy: RetryPolicy = RetryPolicy(),
     /** Builds the ranged fetcher for one job; overridable for tests. */
     private val segmentFetcherFactory: (DownloadJob) -> SegmentFetcher = { job ->
-        HttpSegmentFetcher(transfer.httpClient, job)
+        HttpSegmentFetcher(transfer.httpClient, job, prefs)
     },
     /** Builds the executor for a ranged plan; overridable for tests. */
     private val segmentedExecutorFactory: (SegmentFetcher) -> TransferExecutor = { fetcher ->
@@ -64,19 +97,34 @@ class DownloadQueue(
      * [onProgress] reports (doneBytes, totalBytes). Returns the final file path or null.
      */
     private val remuxHook: (suspend (DownloadJob, SegmentedTransferPlan, String, suspend (Long, Long) -> Unit) -> String?)? = null,
+    /**
+     * Assembles a manifest-backed (HLS/DASH) download into a playable file at `target`.
+     * Returns null when the job is not a manifest job, so the queue falls back to the normal
+     * direct/segmented transfer. The hook body lives in `:app` so `:downloads` stays free of
+     * `:media`; no raw URL or credential is ever included in [ManifestTransferOutcome.Failed].
+     */
+    private val manifestTransferHook: (suspend (DownloadJob, String, suspend (Long, Long) -> Unit) -> ManifestTransferOutcome?)? = null,
     /** Network state for the Wi-Fi-only preference; the default always allows transfers. */
     private val networkStatus: NetworkStatus = NetworkStatus { true },
+    /**
+     * Runs after a job reaches COMPLETED (post-completion automation: move, rename, remove link).
+     * Failures are swallowed so a finished download always stays completed in the list.
+     */
+    private val onCompleted: (suspend (DownloadJob) -> Unit)? = null,
+    private val diagnostics: DownloadDiagnostics = InMemoryDownloadDiagnostics(),
 ) {
     private val _activeCount = MutableStateFlow(0)
     val activeCount: StateFlow<Int> = _activeCount.asStateFlow()
 
     private val controls = Mutex()
-    private val slots = ConcurrencyGate { prefs.current().maxConcurrent }
+    private val perJobOptions = mutableMapOf<String, JobRunOptions>()
+    private val slots = ConcurrencyGate { effectiveConcurrency().coerceIn(TransferPreferencesModel.MIN_CONCURRENT, TransferPreferencesModel.MAX_CONCURRENT) }
     private val running = mutableMapOf<String, Job>()
     private val retryScheduler = RetryScheduler(retryPolicy)
 
     /** Retry attempts consumed during the current active attempt cycle (not persisted). */
     private val attempts = mutableMapOf<String, Int>()
+    private val runStartedAt = mutableMapOf<String, Long>()
     private var recovered = false
 
     suspend fun recover() = controls.withLock { recoverLocked() }
@@ -99,7 +147,6 @@ class DownloadQueue(
      * active transfers while they wait.
      */
     private suspend fun startWaitingLocked() {
-        if (prefs.current().wifiOnly && !networkStatus.isUnmetered()) return
         repo.getAll()
             .filter { it.state == DownloadState.HELD && it.errorReason == WAITING_FOR_WIFI }
             .forEach { startLocked(it) }
@@ -107,15 +154,35 @@ class DownloadQueue(
 
     /**
      * Enqueues a job for the next eligible slot. HELD jobs are persisted but never started;
-     * use [promoteHeld] to start them explicitly.
+     * use [promoteHeld] to start them explicitly. [options] carries per-job scheduler retry
+     * and concurrency overrides for this run only.
      */
-    suspend fun enqueue(job: DownloadJob) = controls.withLock {
+    suspend fun enqueue(job: DownloadJob, options: JobRunOptions = JobRunOptions()) = controls.withLock {
+        if (options != JobRunOptions()) {
+            perJobOptions[job.id] = options
+            slots.signal()
+        }
         recoverLocked()
         if (repo.get(job.id) == null) {
-            if (job.state == DownloadState.HELD) repo.upsert(job)
-            else startLocked(job)
+            val prepared = resolveConflicts(job)
+            if (prepared.state == DownloadState.HELD) repo.upsert(prepared)
+            else startLocked(prepared)
         }
     }
+
+    /** Concurrency limit for the queue: the saved value, capped by any per-job override. */
+    private fun effectiveConcurrency(): Int {
+        val saved = prefs.current().maxConcurrent.coerceAtLeast(1)
+        val overrideLimit = perJobOptions.values
+            .mapNotNull { it.maxConcurrent }
+            .filter { it > 0 }
+            .minOrNull()
+        return if (overrideLimit != null) minOf(saved, overrideLimit) else saved
+    }
+
+    /** Retry choice for [jobId]: the per-job scheduler override, else the saved preference. */
+    private fun retryEnabledFor(jobId: String): Boolean =
+        perJobOptions[jobId]?.retryOnFailure ?: prefs.current().retryOnFailure
 
     /**
      * Public held-job entry point (Assignment 11's **Save for later** action). Persists the
@@ -168,13 +235,64 @@ class DownloadQueue(
         true
     }
 
+    suspend fun startAll() = controls.withLock {
+        recoverLocked()
+        repo.getAll().filter { it.state in startAllStates && running[it.id]?.isActive != true }
+            .forEach { startLocked(it) }
+    }
+
+    suspend fun pauseAll() = controls.withLock {
+        val ids = repo.getAll().map { it.id }
+        ids.forEach { id -> running[id]?.cancelAndJoin() }
+        ids.forEach { id ->
+            if (running.containsKey(id)) forgetLocked(id)
+            val latest = repo.get(id) ?: return@forEach
+            if (latest.state in pauseableStates && latest.state != DownloadState.FINALIZING) {
+                repo.upsert(
+                    latest.transition(DownloadState.PAUSED).copy(
+                        downloadedBytes = transferBytes(id),
+                        errorReason = null,
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun stopAll() = controls.withLock {
+        val active = repo.getAll().filter {
+            it.state in interruptedStates || it.state == DownloadState.PAUSED || running[it.id]?.isActive == true
+        }
+        active.map { it.id }.forEach { running[it]?.cancelAndJoin() }
+        running.clear()
+        _activeCount.value = 0
+        active.forEach { original ->
+            val latest = repo.get(original.id) ?: return@forEach
+            // Publication is non-cancellable; do not delete it or an already committed file.
+            if (latest.state == DownloadState.FINALIZING || latest.state == DownloadState.COMPLETED) return@forEach
+            if (latest.state in interruptedStates || latest.state == DownloadState.PAUSED) {
+                removePartial(original.id)
+                repo.remove(original.id)
+                diagnostics.record("queue", "stopped job")
+            }
+        }
+    }
+
+    /** Explicit deletion also removes a completed publication when [deleteFile] is true. */
+    suspend fun delete(id: String, deleteFile: Boolean) = controls.withLock {
+        stopLocked(id)
+        val job = repo.get(id) ?: return@withLock
+        if (deleteFile) job.publishedUri?.let { publisher.delete(it) }
+        removePartial(id)
+        repo.remove(id)
+    }
+
     suspend fun pause(id: String) = controls.withLock {
         val job = repo.get(id) ?: return@withLock
         if (job.state !in pauseableStates) return@withLock
         stopLocked(id)
         val latest = repo.get(id) ?: return@withLock
         if (latest.state in interruptedStates && latest.state != DownloadState.FINALIZING) {
-            repo.upsert(latest.transition(DownloadState.PAUSED).copy(downloadedBytes = partial(id).length()))
+            repo.upsert(latest.transition(DownloadState.PAUSED).copy(downloadedBytes = transferBytes(id)))
         }
     }
 
@@ -193,7 +311,7 @@ class DownloadQueue(
     suspend fun cancel(id: String) = controls.withLock {
         stopLocked(id)
         val job = repo.get(id) ?: return@withLock
-        if (job.state != DownloadState.COMPLETED && job.state != DownloadState.FINALIZING) {
+        if (job.state != DownloadState.COMPLETED) {
             removePartial(id)
             repo.remove(id)
         }
@@ -236,7 +354,7 @@ class DownloadQueue(
                     else -> {
                         repo.upsert(
                             job.transition(DownloadState.PAUSED).copy(
-                                downloadedBytes = partial(job.id).length(),
+                                downloadedBytes = transferBytes(job.id),
                                 publishedUri = null,
                             ),
                         )
@@ -245,7 +363,7 @@ class DownloadQueue(
             } else {
                 repo.upsert(
                     job.transition(DownloadState.PAUSED).copy(
-                        downloadedBytes = partial(job.id).length(),
+                        downloadedBytes = transferBytes(job.id),
                         publishedUri = null,
                     ),
                 )
@@ -255,26 +373,33 @@ class DownloadQueue(
     }
 
     private suspend fun startLocked(job: DownloadJob) {
+        publisher.validate(job, job.totalBytes)
         attempts.remove(job.id)
         val queued = job.transition(DownloadState.QUEUED).copy(
-            downloadedBytes = partial(job.id).length(),
+            downloadedBytes = transferBytes(job.id),
             errorReason = null,
         )
-        if (prefs.current().wifiOnly && !networkStatus.isUnmetered()) {
+        if (prefs.effective(job).wifiOnly && !networkStatus.isUnmetered()) {
             // HELD, not QUEUED: it holds no slot, is not counted as active, and the reason lets
             // a later network change find it again after a restart.
             repo.upsert(
                 queued.transition(DownloadState.HELD)
-                    .copy(downloadedBytes = partial(job.id).length(), errorReason = WAITING_FOR_WIFI),
+                    .copy(downloadedBytes = transferBytes(job.id), errorReason = WAITING_FOR_WIFI),
             )
             return
         }
         repo.upsert(queued)
+        runStartedAt[job.id] = System.currentTimeMillis()
+        diagnostics.record("queue", "job started")
         val runner = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 slots.withPermit { execute(queued) }
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: OversizeFileException) {
+                repo.get(job.id)?.let { latest ->
+                    repo.upsert(latest.transition(DownloadState.FAILED).copy(errorReason = e.message))
+                }
             } catch (_: Exception) {
                 val latest = repo.get(job.id) ?: return@launch
                 if (latest.state != DownloadState.FINALIZING) {
@@ -282,6 +407,12 @@ class DownloadQueue(
                 }
             } finally {
                 attempts.remove(job.id)
+                val startedAt = runStartedAt.remove(job.id)
+                val latest = repo.get(job.id)
+                if (startedAt != null && latest != null) {
+                    val elapsed = (System.currentTimeMillis() - startedAt).coerceAtLeast(0L)
+                    repo.upsert(latest.copy(activeTimeMs = latest.activeTimeMs + elapsed))
+                }
             }
         }
         running[job.id] = runner
@@ -303,16 +434,83 @@ class DownloadQueue(
 
     private fun forgetLocked(id: String) {
         running.remove(id)
+        val cleared = perJobOptions.remove(id)?.maxConcurrent != null
         _activeCount.value = running.size
+        if (cleared) slots.signal()
     }
 
     private suspend fun execute(job: DownloadJob) {
         val file = partial(job.id)
         var current = job.transition(DownloadState.RUNNING).copy(downloadedBytes = file.length())
         repo.upsert(current)
+        if (manifestTransferHook != null) {
+            val originalFileName = current.fileName
+            var manifestDone = false
+            while (!manifestDone) {
+                var lastProgress = 0L
+                var validatedSize = current.totalBytes
+                publisher.validate(current, validatedSize)
+                val outcome = manifestTransferHook(current, file.absolutePath) { bytes, total ->
+                    val now = System.nanoTime()
+                    if (total != validatedSize && total > 0L) {
+                        validatedSize = total
+                        publisher.validate(current, total)
+                    }
+                    if (lastProgress == 0L || now - lastProgress >= 250_000_000L || bytes >= total) {
+                        lastProgress = now
+                        current = current.copy(downloadedBytes = bytes, totalBytes = total, updatedAt = System.currentTimeMillis())
+                        repo.upsert(current)
+                    }
+                }
+                when (outcome) {
+                    is ManifestTransferOutcome.Completed -> {
+                        currentCoroutineContext().ensureActive()
+                        val finalFile = File(outcome.outputFile)
+                        val withGaps = if (outcome.hasGaps) current.copy(
+                            errorReason = "Saved with gaps because some media parts were unavailable.",
+                        ) else current
+                        val oldExtension = current.fileName.substringAfterLast('.', "").lowercase()
+                        val needsExtension = oldExtension in setOf("m3u8", "mpd") || outcome.fileExtension == "ts"
+                        val completed = if (needsExtension) withGaps.copy(
+                            fileName = DownloadFilename.splitNameExtension(current.fileName).first + "." + outcome.fileExtension,
+                        ) else withGaps
+                        finalize(completed, finalFile, finalFile.length(), outcome.companionFiles)
+                        return
+                    }
+                    is ManifestTransferOutcome.Failed -> {
+                        if (outcome.actionRequired) {
+                            fail(current, file, DownloadState.ACTION_REQUIRED, outcome.reason)
+                            return
+                        }
+                        val done = attempts[job.id] ?: 0
+                        if (outcome.retryable && retryEnabledFor(job.id) &&
+                            retryScheduler.shouldRetry(done, FailureClass.TRANSIENT)
+                        ) {
+                            attempts[job.id] = done + 1
+                            diagnostics.record("retry", "transient retry ${done + 1}")
+                            repo.upsert(current.transition(DownloadState.RETRY_PENDING).copy(errorReason = outcome.reason))
+                            delay(retryScheduler.delayMs(done + 1))
+                            val latest = repo.get(job.id) ?: return
+                            if (latest.state != DownloadState.RETRY_PENDING) return
+                            current = latest.copy(fileName = originalFileName).transition(DownloadState.RUNNING).copy(errorReason = null)
+                            repo.upsert(current)
+                        } else {
+                            fail(current, file, DownloadState.FAILED, outcome.reason)
+                            return
+                        }
+                    }
+                    null -> manifestDone = true
+                }
+            }
+        }
+        var checkedDirectSize = current.totalBytes
         while (true) {
             var lastProgress = 0L
             val (result, plan) = runTransfer(current, file) { bytes, total ->
+                if (total > 0L && total != checkedDirectSize) {
+                    checkedDirectSize = total
+                    publisher.validate(current, total)
+                }
                 val now = System.nanoTime()
                 if (lastProgress == 0L || now - lastProgress >= 250_000_000L) {
                     lastProgress = now
@@ -346,10 +544,11 @@ class DownloadQueue(
                 is TransferResult.Failed -> {
                     val done = attempts[job.id] ?: 0
                     if (result.retryable &&
-                        prefs.current().retryOnFailure &&
+                        retryEnabledFor(job.id) &&
                         retryScheduler.shouldRetry(done, FailureClass.TRANSIENT)
                     ) {
                         attempts[job.id] = done + 1
+                        diagnostics.record("retry", "transient retry ${done + 1}")
                         repo.upsert(current.transition(DownloadState.RETRY_PENDING).copy(errorReason = result.reason))
                         val backoff = retryScheduler.delayMs(done + 1)
                         val waitMs = result.retryAfterMs?.let { minOf(it, MAX_RETRY_AFTER_MS) } ?: backoff
@@ -388,7 +587,7 @@ class DownloadQueue(
         file: File,
         onProgress: suspend (downloaded: Long, total: Long) -> Unit,
     ): Pair<TransferResult, SegmentedTransferPlan?> {
-        val segments = prefs.current().segments.coerceAtLeast(1)
+        val segments = prefs.effective(job).segments
         val checkpoint = SegmentCheckpoint(file)
         val plan = if (segments > 1 && job.totalBytes > 0) segmentedPlan(job, segments) else null
         if (plan == null || plan.requests.isEmpty() || (file.length() > 0 && !checkpoint.hasProgress())) {
@@ -436,13 +635,23 @@ class DownloadQueue(
         return SegmentedTransferPlan(requests = requests, estimatedBytes = total)
     }
 
-    private suspend fun finalize(job: DownloadJob, file: File, size: Long) {
+    private suspend fun finalize(
+        job: DownloadJob,
+        file: File,
+        size: Long,
+        companions: List<CompletedCompanion> = emptyList(),
+    ) {
+        publisher.validate(job, size)
         val finalizing = job.transition(DownloadState.FINALIZING).copy(downloadedBytes = size, totalBytes = size)
         repo.upsert(finalizing)
-        publishFinalizing(finalizing, file)
+        publishFinalizing(finalizing, file, companions)
     }
 
-    private suspend fun publishFinalizing(finalizing: DownloadJob, file: File) = withContext(NonCancellable) {
+    private suspend fun publishFinalizing(
+        finalizing: DownloadJob,
+        file: File,
+        companions: List<CompletedCompanion> = emptyList(),
+    ) = withContext(NonCancellable) {
         var fin = finalizing
         val uri = try {
             publisher.publish(file, fin) { stagedUri ->
@@ -459,6 +668,11 @@ class DownloadQueue(
                 ),
             )
             return@withContext
+        } catch (e: OversizeFileException) {
+            repo.upsert(
+                fin.transition(DownloadState.FAILED).copy(errorReason = e.message, publishedUri = null),
+            )
+            return@withContext
         } catch (_: Exception) {
             repo.upsert(
                 fin.transition(DownloadState.FAILED).copy(
@@ -468,23 +682,91 @@ class DownloadQueue(
             )
             return@withContext
         }
-        repo.upsert(fin.transition(DownloadState.COMPLETED).copy(publishedUri = uri, tempPath = null))
+        var companionWarning: String? = null
+        companions.forEach { companion ->
+            val source = File(companion.path)
+            try {
+                publisher.publish(
+                    source,
+                    fin.copy(
+                        fileName = companion.fileName,
+                        totalBytes = source.length(),
+                        options = fin.options.copy(conflictAction = DuplicateConflictAction.AUTO_RENAME),
+                    ),
+                ) { }
+                source.delete()
+            } catch (_: Exception) {
+                companionWarning = "Media saved; one or more subtitles could not be saved."
+            }
+        }
+        val completed = fin.transition(DownloadState.COMPLETED).copy(
+            publishedUri = uri,
+            tempPath = null,
+            errorReason = companionWarning ?: fin.errorReason,
+        )
+        repo.upsert(completed)
+        diagnostics.record("queue", "job completed")
         removePartial(fin.id)
+        if (onCompleted != null) {
+            try {
+                onCompleted.invoke(completed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Automation is best effort; the file stays published and completed.
+            }
+        }
     }
 
     private suspend fun fail(job: DownloadJob, file: File, state: DownloadState, reason: String) {
-        repo.upsert(job.transition(state).copy(downloadedBytes = file.length(), errorReason = reason))
+        diagnostics.record("queue", "job failed (${state.name}): $reason")
+        repo.upsert(job.transition(state).copy(downloadedBytes = transferBytes(job.id), errorReason = reason))
     }
 
     private fun DownloadJob.transition(state: DownloadState) = copy(state = state, updatedAt = System.currentTimeMillis())
 
+    private suspend fun resolveConflicts(job: DownloadJob): DownloadJob {
+        val conflicts = publisher.findConflicts(job)
+        if (conflicts.isEmpty()) return job
+        if (job.options.conflictAction == DuplicateConflictAction.ASK) {
+            throw DuplicateFileException(conflicts.first())
+        }
+        if (job.options.conflictAction == DuplicateConflictAction.OVERWRITE) return job
+        val taken = conflicts.mapTo(mutableSetOf()) { it.fileName }
+        repeat(10_000) {
+            val candidate = job.copy(fileName = DownloadFilename.autoRename(job.fileName, taken))
+            val next = publisher.findConflicts(candidate)
+            if (next.isEmpty()) return candidate
+            next.mapTo(taken) { it.fileName }
+        }
+        throw java.io.IOException("Could not choose a unique file name")
+    }
+
     private fun partial(id: String) = File(tempDir, "$id.part")
 
-    private fun removePartial(id: String) = removePartialFiles(partial(id))
+    private fun transferBytes(id: String): Long = maxOf(
+        partial(id).length(),
+        File(tempDir, "$id.parts").walkBottomUp().filter { it.isFile }.sumOf { it.length() },
+    )
+
+    private fun removePartial(id: String) {
+        removePartialFiles(partial(id))
+        File(tempDir, "$id.parts").deleteRecursively()
+        File(tempDir, "$id.pub").deleteRecursively()
+        tempDir.listFiles()?.forEach { candidate ->
+            if (candidate.name.startsWith(".muxer-stage-$id-") ||
+                candidate.name.startsWith(".muxer-part-$id-") ||
+                candidate.name.startsWith(".fetch-$id-")
+            ) {
+                candidate.deleteRecursively()
+            }
+        }
+    }
 
     /** Discards the partial file and every sidecar (validator, segment checkpoint, staging). */
     private fun removePartialFiles(file: File) {
         file.delete()
+        File(file.parentFile, file.nameWithoutExtension + ".ts").delete()
         DirectTransfer.validatorFile(file).delete()
         File(file.path + ".segments").delete()
         SegmentCheckpoint.stagingFiles(file).forEach { it.delete() }
@@ -501,6 +783,11 @@ class DownloadQueue(
             DownloadState.RUNNING,
             DownloadState.RETRY_PENDING,
             DownloadState.FINALIZING,
+        )
+        val startAllStates = setOf(
+            DownloadState.PAUSED,
+            DownloadState.HELD,
+            DownloadState.FAILED,
         )
         val pauseableStates = setOf(
             DownloadState.QUEUED,

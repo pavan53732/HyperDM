@@ -153,6 +153,7 @@ object HlsParser {
                         initSegment = HlsInitSegment(
                             uri = resolve(uri, mapUri, "MAP URI"),
                             byteRange = attrs["BYTERANGE"]?.let { byteRange(it) },
+                            key = currentKey,
                         )
                     }
 

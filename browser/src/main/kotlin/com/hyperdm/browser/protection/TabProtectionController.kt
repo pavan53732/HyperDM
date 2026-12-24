@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+data class MatchedFilterRule(val sourceName: String, val rule: String)
+
 /** Input for a one-time "Open anyway?" approval request. */
 data class ApprovalRequest(
     val destinationUrl: String,
@@ -46,11 +48,14 @@ data class ApprovedAction(
  *   quiet notice with a one-time Proceed.
  */
 class TabProtectionController(
-    val tabId: String,
+    initialTabId: String,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
 
     private val _state = MutableStateFlow(TabProtectionState())
+    /** Current tab lease; actor thread and reset semantics remain per-session. */
+    var tabId: String = initialTabId
+        private set
     val state: StateFlow<TabProtectionState> = _state.asStateFlow()
 
     /** Prunes expired state, then returns the current snapshot. */
@@ -121,9 +126,9 @@ class TabProtectionController(
     // ------------------------------------------------------------------ blocks
 
     /** Records a bounded block event, newest first, for the protection panel. */
-    fun recordBlock(reason: BlockReason, destinationHost: String, now: Long = clock()): TabProtectionState {
+    fun recordBlock(reason: BlockReason, destinationHost: String, now: Long = clock(), matchedRule: MatchedFilterRule? = null): TabProtectionState {
         require(destinationHost.isNotBlank()) { "destinationHost must not be blank" }
-        val event = BlockEvent(reason, destinationHost, now)
+    val event = BlockEvent(reason, destinationHost, now, matchedRule?.rule?.take(500), matchedRule?.sourceName?.take(100))
         update { st ->
             st.copy(
                 recentBlocks = (listOf(event) + st.recentBlocks)
@@ -291,6 +296,12 @@ class TabProtectionController(
     /** Tab close: drop all in-memory protection state. */
     fun close() {
         _state.value = TabProtectionState()
+    }
+
+    /** Rebind an idle pooled renderer; no approvals, blocks or relaxation cross tabs. */
+    internal fun rebind(tabId: String) {
+        this.tabId = tabId
+        close()
     }
 
     // ----------------------------------------------------------------- internal

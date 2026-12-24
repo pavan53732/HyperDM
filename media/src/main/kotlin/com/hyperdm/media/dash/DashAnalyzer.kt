@@ -63,6 +63,22 @@ object DashAnalyzer {
         return DashVariantSelector.select(video.ifEmpty { all }, quality)
     }
 
+    /** First explicitly available audio representation to pair with a separately selected video. */
+    fun firstAudioSelection(mpd: DashMpd): DashSelection? = representations(mpd)
+        .firstOrNull { candidate ->
+            candidate.adaptationSet.contentType.equals("audio", ignoreCase = true) ||
+                candidate.representation.mimeType?.startsWith("audio/", ignoreCase = true) == true
+        }
+        ?.let { DashSelection(it, exceededCap = false) }
+
+    /**
+     * Selects the representation at [index] in the same document order used by
+     * [com.hyperdm.media.manifest.ManifestResolver] when it built the sheet's variant list, so
+     * a quality chosen in the download sheet maps back to the exact same rendition.
+     */
+    fun selectionAt(mpd: DashMpd, index: Int): DashSelection? =
+        representations(mpd).getOrNull(index)?.let { DashSelection(it, exceededCap = false) }
+
     /**
      * Builds the transfer plan for a selected representation. Returns an unsupported signal for
      * unsupported codecs or for a representation without usable, explicitly numbered segment

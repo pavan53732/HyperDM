@@ -1,0 +1,50 @@
+package com.hyperdm.browser.protection
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BrowserFilterRegistryTest {
+    private val registry = BrowserFilterRegistry(BrowserFilterSnapshot(
+        network = listOf(BrowserFilterRule("ads.example", null, false, "Fixture", "||ads.example^", "||ads.example^")),
+    ))
+    private val blocked = mutableListOf<BrowserFilterMatch>()
+    private val handler = BrowserFilterMessageHandler(registry, object : BrowserProtectionCallbacks {
+        override fun networkEnabled(host: String) = true
+        override fun cosmeticEnabled(host: String) = true
+        override fun onBlocked(tabId: String, match: BrowserFilterMatch) { blocked += match }
+    }, ::browserPolicyLabel)
+
+    @Test fun `blocked resource emits redacted matched source and rule once`() {
+        val match = handler.onFilterRequest("tab1", "https://ads.example/script?secret=value", "https://publisher.example/")
+        assertEquals("ads.example", match?.host)
+        assertEquals("Fixture", match?.source)
+        assertTrue(match?.rule?.contains("secret") == false)
+        assertEquals(1, blocked.size)
+    }
+
+    @Test fun `exception defeats matching block and never records a block`() {
+        registry.publish(BrowserFilterSnapshot(network = listOf(
+            BrowserFilterRule("ads.example", null, false, "Fixture", "block", "||ads.example^"),
+            BrowserFilterRule("ads.example", null, true, "Fixture", "allow", "@@||ads.example^"),
+        )))
+        assertNull(handler.onFilterRequest("tab1", "https://ads.example/script", "https://publisher.example/"))
+        assertTrue(blocked.isEmpty())
+    }
+
+    @Test fun `site bypass applies immediately to network and cosmetic rules`() {
+        val disabled = BrowserFilterMessageHandler(registry, object : BrowserProtectionCallbacks {
+            override fun networkEnabled(host: String) = false
+            override fun cosmeticEnabled(host: String) = false
+            override fun onBlocked(tabId: String, match: BrowserFilterMatch) = error("Unexpected block")
+        }, ::browserPolicyLabel)
+        assertNull(disabled.onFilterRequest("tab1", "https://ads.example/script", "https://publisher.example/"))
+        assertEquals("", disabled.cosmeticCss("https://publisher.example/"))
+    }
+
+    @Test fun `nonexistent and malformed requests do not throw`() {
+        assertNull(handler.onFilterRequest(null, "javascript:alert(1)", "https://publisher.example/"))
+        assertNull(handler.onFilterRequest(null, null, null))
+    }
+}

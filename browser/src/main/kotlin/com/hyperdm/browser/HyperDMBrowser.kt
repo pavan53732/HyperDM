@@ -4,7 +4,10 @@ import android.util.Log
 import com.hyperdm.browser.manage.SiteProtectionLevelSource
 import com.hyperdm.browser.navigation.popup.AdRuleMatcher
 import com.hyperdm.browser.navigation.redirect.NavigationAdRuleMatcher
+import com.hyperdm.browser.navigation.redirect.DefaultSiteKeyProvider
 import com.hyperdm.browser.observation.DocumentObserver
+import com.hyperdm.browser.protection.SiteKey
+import com.hyperdm.browser.protection.BrowserExtensionPort
 import com.hyperdm.browser.protection.ProtectionLevel
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
@@ -16,6 +19,9 @@ import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.WebExtension
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
  * Owns the GeckoRuntime, the built-in media-observer extension, and the tab registry.
@@ -31,9 +37,10 @@ class HyperDMBrowser(
         { _, _ -> false },
     private val protectionLevel: SiteProtectionLevelSource =
         SiteProtectionLevelSource { ProtectionLevel.STANDARD },
+    private val desktopModeForUrl: (String) -> Boolean = { false },
 ) {
 
-    private val _observations = MutableSharedFlow<com.hyperdm.core.media.MediaObservation>(
+    private val _observations = kotlinx.coroutines.flow.MutableSharedFlow<com.hyperdm.core.media.MediaObservation>(
         extraBufferCapacity = 128,
         onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
     )
@@ -52,6 +59,7 @@ class HyperDMBrowser(
     )
     val declaredMedia: SharedFlow<com.hyperdm.core.media.MediaObservation> = _declaredMedia.asSharedFlow()
 
+    private val browserSessions = ConcurrentHashMap<GeckoSession, GeckoBrowserSession>()
     private val tabIdsBySession = SessionTabIdMap<GeckoSession>()
 
     /**
@@ -63,8 +71,26 @@ class HyperDMBrowser(
      */
     private val documentObserver = DocumentObserver()
 
+    private var builtInExtension: WebExtension? = null
     private val observerReady = CompletableDeferred<Unit>()
+    private var skippedExtensions = emptySet<String>()
+
+    /** Applies user-selected extension skips before any native candidate is emitted. */
+    fun setSnifferSkip(extensions: Set<String>) {
+        skippedExtensions = extensions.map { it.lowercase().trim().removePrefix(".") }.filter { it.length in 1..40 }.toSet()
+    }
+
     private var installationStarted = false
+    private val browserScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate,
+    )
+
+    /** Extension background port used to push per-tab mute commands to page scripts. */
+    private val extensionLock = Any()
+    private var extensionPort: WebExtension.Port? = null
+
+    /** URLs currently muted by a tab; re-sent when the extension background reconnects. */
+    private val mutedUrls = ConcurrentHashMap<String, Boolean>()
 
     fun start() {
         if (installationStarted) return
@@ -77,8 +103,22 @@ class HyperDMBrowser(
                     observerReady.complete(Unit)
                     return@accept
                 }
+                builtInExtension = ext
+        BrowserExtensionPort.onPortDisconnected = { disconnected ->
+            synchronized(extensionLock) { if (extensionPort === disconnected) extensionPort = null }
+        }
+                browserSessions.keys.forEach(::installSessionMessageDelegate)
                 Log.d(TAG, "Media observer ready")
                 ext.setMessageDelegate(object : WebExtension.MessageDelegate {
+                    override fun onConnect(port: WebExtension.Port) {
+                        synchronized(extensionLock) { extensionPort = port }
+                        BrowserExtensionPort.onConnect(port, browserScope, ::connectionFor)
+                        // Re-assert active mute state after an extension background restart.
+                        mutedUrls.forEach { (url, muted) ->
+                            if (muted) postMute(url, muted = true)
+                        }
+                    }
+
                     override fun onMessage(
                         nativeApp: String,
                         message: Any,
@@ -90,9 +130,26 @@ class HyperDMBrowser(
                                 "media" -> toObservation(json, tabId)
                                     ?.let(documentObserver::filter)
                                     ?.let(_observations::tryEmit)
-                                "pageMedia" -> toDeclaredObservation(json, tabId)
-                                    ?.let(documentObserver::filterDeclared)
-                                    ?.let(_declaredMedia::tryEmit)
+                                "pageMedia" -> {
+                                    Log.d(
+                                        TAG,
+                                        "pageMedia in tabId=$tabId url=${json.opt("url")} " +
+                                            "doc=${json.opt("documentId")}",
+                                    )
+                                    val mapped = toDeclaredObservation(json, tabId)
+                                    if (mapped == null) {
+                                        Log.d(TAG, "pageMedia DROPPED at PageMediaMapper")
+                                    } else {
+                                        val filtered = documentObserver.filterDeclared(mapped)
+                                        if (filtered == null) {
+                                            Log.d(TAG, "pageMedia DROPPED at filterDeclared")
+                                        } else if (!_declaredMedia.tryEmit(filtered)) {
+                                            Log.d(TAG, "pageMedia DROPPED at tryEmit (buffer full)")
+                                        } else {
+                                            Log.d(TAG, "pageMedia EMITTED ${filtered.url}")
+                                        }
+                                    }
+                                }
                             }
                         }
                         return null
@@ -105,6 +162,21 @@ class HyperDMBrowser(
                 observerReady.complete(Unit)
             },
         )
+    }
+
+    suspend fun awaitStorageClear(flags: Long) = suspendCancellableCoroutine<Unit> { continuation ->
+        runtime.storageController.clearData(flags).accept(
+            { if (continuation.isActive) continuation.resume(Unit) },
+            { error -> if (continuation.isActive) continuation.resumeWithException(
+                error ?: IllegalStateException("Gecko storage clear failed")) },
+        )
+    }
+
+    fun closeAllSessionsForExit() {
+        browserSessions.values.toList().forEach { session ->
+            session.purgeHistory()
+            session.close()
+        }
     }
 
     suspend fun awaitObserver() {
@@ -124,7 +196,9 @@ class HyperDMBrowser(
             tabIdsBySession.unregister(session.geckoSessionRef)
                 ?.let(documentObserver::onTabUnregistered)
         } else {
+            session.protection.rebind(tabId)
             tabIdsBySession.register(session.geckoSessionRef, tabId)
+
         }
     }
 
@@ -161,21 +235,75 @@ class HyperDMBrowser(
             onClosed = {
                 tabIdsBySession.unregister(session)
                     ?.let(documentObserver::onTabUnregistered)
+                browserSessions.remove(session)
                 privateContextId?.let { runtime.storageController.clearDataForSessionContext(it) }
             },
             adRules = adRules,
             navigationAdRules = navigationAdRules,
             popupExceptionAllowed = popupExceptionAllowed,
             protectionLevel = protectionLevel,
+            desktopModeForUrl = desktopModeForUrl,
+            onMuteChanged = { url, muted -> setUrlMuted(url, muted) },
         )
+        browserSessions[session] = browserSession
+        installSessionMessageDelegate(session)
         try {
             session.open(runtime)
         } catch (throwable: Throwable) {
             tabIdsBySession.unregister(session)
                 ?.let(documentObserver::onTabUnregistered)
+            browserSessions.remove(session)
             throw throwable
         }
         return browserSession
+    }
+
+    /**
+     * Pushes a mute state for [url] to the page scripts through the extension background.
+     *
+     * Only the URL's Java hash code travels over the bridge; the page script computes the same
+     * hash of its own location and applies the state, so no raw page URL crosses the boundary.
+     */
+    fun setUrlMuted(url: String, muted: Boolean) {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return
+        if (muted) {
+            mutedUrls[trimmed] = true
+        } else {
+            mutedUrls.remove(trimmed)
+        }
+        postMute(trimmed, muted)
+    }
+
+    private fun postMute(url: String, muted: Boolean) {
+        val port = synchronized(extensionLock) { extensionPort } ?: return
+        val message = JSONObject()
+            .put("kind", "setMuted")
+            .put("key", url.hashCode().toString())
+            .put("muted", muted)
+        runCatching { port.postMessage(message) }
+    }
+
+    private fun connectionFor(port: WebExtension.Port): BrowserExtensionPort.PageConnection? {
+        val senderSession = port.sender.session ?: return null
+        val tabId = tabIdsBySession.tabIdFor(senderSession) ?: return null
+        val session = browserSessions[senderSession] ?: return null
+        if (session.protection.tabId != tabId) return null
+        return BrowserExtensionPort.PageConnection(
+            site = {
+                runCatching { SiteKey(DefaultSiteKeyProvider.siteKey(session.state.value.url)) }
+                    .getOrElse { SiteKey("") }
+            }, controller = session.protection,
+        )
+    }
+
+    private fun installSessionMessageDelegate(session: GeckoSession) {
+        val extension = builtInExtension ?: return
+        session.webExtensionController.setMessageDelegate(extension, object : WebExtension.MessageDelegate {
+            override fun onConnect(port: WebExtension.Port) {
+                BrowserExtensionPort.onConnect(port, browserScope, ::connectionFor)
+            }
+        }, NATIVE_APP_ID)
     }
 
     private fun toObservation(
@@ -185,13 +313,21 @@ class HyperDMBrowser(
         if (message.opt("kind") != "media") return null
         val url = message.opt("url") as? String ?: return null
         if (android.net.Uri.parse(url).scheme !in listOf("http", "https")) return null
-        return com.hyperdm.core.media.MediaObservation(
+        if (!com.hyperdm.browser.observation.ResponseMetadata.isDownloadableVideo(
+                url, message.opt("contentType") as? String, skippedExtensions,
+            )
+        ) return null
+        return com.hyperdm.browser.observation.MediaObservationMapper.map(
+            kind = message.opt("kind") as? String,
             url = url,
             contentType = message.opt("contentType") as? String,
-            statusCode = (message.opt("statusCode") as? Number)?.toInt() ?: return null,
+            statusCode = (message.opt("statusCode") as? Number)?.toInt(),
             tabId = tabId,
             documentId = message.opt("documentId") as? String,
             contentLength = (message.opt("contentLength") as? Number)?.toLong(),
+            contentRange = message.opt("contentRange") as? String,
+            totalLength = (message.opt("totalLength") as? Number)?.toLong(),
+            isSegment = message.optBoolean("isSegment", false),
             contentDisposition = message.opt("contentDisposition") as? String,
             resourceType = message.opt("resourceType") as? String,
         )
@@ -228,6 +364,12 @@ class HyperDMBrowser(
  * [GeckoSession] identities. A missing or null session maps to null rather than to any
  * engine-internal tab number.
  */
+internal fun <K : Any, C : Any> sessionPortConnection(
+    senderSession: K?,
+    sessions: SessionTabIdMap<K>,
+    controllerForTab: (String) -> C?,
+): C? = sessions.tabIdFor(senderSession)?.let(controllerForTab)
+
 internal class SessionTabIdMap<K : Any> {
 
     private val bySession = ConcurrentHashMap<K, String>()

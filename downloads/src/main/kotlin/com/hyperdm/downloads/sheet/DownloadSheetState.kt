@@ -2,8 +2,7 @@ package com.hyperdm.downloads.sheet
 
 /**
  * One quality choice for a video. [url] is the transfer source; only [label] (a redacted
- * `host/…` value) is ever rendered. Full URLs are resolved only for the transfer or an
- * explicit reveal/copy user action.
+ * resolution/format/bitrate value, never a URL) is ever rendered.
  */
 data class QualityOption(
     val id: String,
@@ -11,17 +10,18 @@ data class QualityOption(
     val resolution: String? = null,
     val codecs: String? = null,
     val bandwidth: Int? = null,
+    /** Pixel dimensions from the manifest declaration, when available (e.g. 3840 x 2160). */
+    val width: Int? = null,
+    val height: Int? = null,
     val url: String,
     val contentType: String? = null,
     val sourceType: SheetSourceType,
     val sessionRequirement: SheetSessionRequirement,
     val availability: SheetAvailability,
+    /** Ballpark size for this rendition (~ duration × bandwidth / 8), when derivable. */
+    val estimatedSizeBytes: Long? = null,
 )
 
-/**
- * One video row in the sheet, main video first, then other detected videos. Qualities of the
- * same video are grouped under [qualities]; associated tracks are kept in [tracks].
- */
 data class VideoGroup(
     val id: String,
     val displayName: String?,
@@ -37,16 +37,30 @@ data class VideoGroup(
     val candidateIds: List<String>,
     val tabId: String?,
     val documentId: String?,
-)
+    /** Ballpark transfer size (~ duration x bandwidth / 8) when no exact length is known. */
+    val estimatedSizeBytes: Long? = null,
+    /** Page title captured for this group when the user enabled webpage-title display (2.6.27). */
+    val pageTitle: String? = null,
+    /** Extra redacted labels used by captured-list search (never URLs). */
+    val searchLabels: List<String> = emptyList(),
+    /** Meaningful redacted technical label (e.g. "1080p · HLS · 5.0 Mbps"), never a URL or host. */
+    val technicalMetadata: String? = null,
+) {
+    val displaySizeBytes: Long? get() = contentLength ?: estimatedSizeBytes
+    val isEstimatedSize: Boolean get() = contentLength == null && estimatedSizeBytes != null
+}
 
-/** Immutable view of the native download sheet. */
 data class DownloadSheetState(
     val videos: List<VideoGroup> = emptyList(),
     val possibleLinks: List<VideoGroup> = emptyList(),
     val confirmedVideoCount: Int = 0,
     val selectedQualities: Map<String, String> = emptyMap(),
+    /**
+     * Why the page produced more responses than the rows below. Counts only; it never carries a
+     * URL. [SheetTally.EMPTY] when the caller does not track it, in which case the header shows
+     * no explanation line at all.
+     */
+    val tally: SheetTally = SheetTally.EMPTY,
 ) {
-    companion object {
-        val EMPTY: DownloadSheetState = DownloadSheetState()
-    }
+    companion object { val EMPTY = DownloadSheetState() }
 }

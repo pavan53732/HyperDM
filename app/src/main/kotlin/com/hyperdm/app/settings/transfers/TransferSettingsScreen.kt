@@ -15,12 +15,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Merge
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -63,6 +68,8 @@ fun TransferSettingsScreen(
     viewModel: TransferSettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.ui.collectAsStateWithLifecycle()
+    val diagnosticsEnabled by viewModel.diagnosticsEnabled.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     Scaffold(
         topBar = {
@@ -108,6 +115,28 @@ fun TransferSettingsScreen(
                 state = state,
                 onDecrease = viewModel::decreaseSegments,
                 onIncrease = viewModel::increaseSegments,
+            )
+            SkipEditorCard(state = state, viewModel = viewModel)
+            NotificationsCard(state = state, viewModel = viewModel)
+            ToggleCard(
+                title = stringResource(R.string.transfers_partial_merge_title),
+                description = stringResource(R.string.transfers_partial_merge_description),
+                checked = state.allowPartialMerge,
+                icon = Icons.Filled.Merge,
+                onCheckedChange = viewModel::setAllowPartialMerge,
+            )
+            DiagnosticsCard(
+                enabled = diagnosticsEnabled,
+                onEnabledChange = viewModel::setDiagnosticsEnabled,
+                onShare = {
+                    if (!viewModel.shareDiagnostics()) {
+                        android.widget.Toast.makeText(
+                            context,
+                            R.string.transfers_diagnostics_empty,
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
             )
         }
     }
@@ -257,6 +286,118 @@ private fun SegmentsCard(
                 )
             }
             Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+/** Skip-editor options for website, image and captured-list downloads (2.9.8). */
+@Composable
+private fun SkipEditorCard(state: TransferPreferencesModel, viewModel: TransferSettingsViewModel) {
+    SettingsCard(
+        title = stringResource(R.string.settings_skip_editor_title),
+        icon = Icons.Filled.Speed,
+    ) {
+        ToggleRow(stringResource(R.string.settings_skip_editor_website), state.skipEditorWebsite, viewModel::setSkipEditorWebsite)
+        ToggleRow(stringResource(R.string.settings_skip_editor_image), state.skipEditorImage, viewModel::setSkipEditorImage)
+        ToggleRow(stringResource(R.string.settings_skip_editor_captured), state.skipEditorCaptured, viewModel::setSkipEditorCaptured)
+        ToggleRow(stringResource(R.string.settings_skip_editor_silent), state.skipEditorSilent, viewModel::setSkipEditorSilent)
+    }
+}
+
+/** Notification channels and lock-screen options (2.20.1, 2.20.3, 2.20.7). */
+@Composable
+private fun NotificationsCard(state: TransferPreferencesModel, viewModel: TransferSettingsViewModel) {
+    SettingsCard(
+        title = stringResource(R.string.settings_notifications_title),
+        icon = Icons.Filled.Wifi,
+    ) {
+        ToggleRow(
+            label = stringResource(R.string.settings_lock_screen),
+            checked = state.showOnLockScreen,
+            onChange = viewModel::setShowOnLockScreen,
+            description = stringResource(R.string.settings_lock_screen_desc),
+        )
+        ToggleRow(
+            label = stringResource(R.string.settings_per_job_actions),
+            checked = state.perJobActions,
+            onChange = viewModel::setPerJobActions,
+            description = stringResource(R.string.settings_per_job_actions_desc),
+        )
+    }
+}
+
+@Composable
+private fun ToggleCard(
+    title: String,
+    description: String,
+    checked: Boolean,
+    icon: ImageVector,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    SettingsCard(title = title, icon = icon) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(12.dp))
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    label: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    description: String? = null,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            if (description != null) {
+                Text(
+                    description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            modifier = Modifier
+                .heightIn(min = TouchTarget)
+                .semantics { contentDescription = label },
+        )
+    }
+}
+
+@Composable
+private fun DiagnosticsCard(
+    enabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    onShare: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        ToggleCard(
+            title = stringResource(R.string.transfers_diagnostics_title),
+            description = stringResource(R.string.transfers_diagnostics_description),
+            checked = enabled,
+            icon = Icons.Filled.BugReport,
+            onCheckedChange = onEnabledChange,
+        )
+        OutlinedButton(onClick = onShare, modifier = Modifier.heightIn(min = TouchTarget)) {
+            Icon(Icons.Filled.Share, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.transfers_diagnostics_share))
         }
     }
 }

@@ -3,6 +3,10 @@ package com.hyperdm.downloads.transfer
 import com.hyperdm.core.network.HttpClient
 import com.hyperdm.core.network.RequestContext
 import com.hyperdm.downloads.DownloadJob
+import com.hyperdm.downloads.EffectiveTransferOptions
+import com.hyperdm.downloads.TransferPreferencesModel
+import com.hyperdm.downloads.TransferPreferencesProvider
+import com.hyperdm.downloads.TransferThrottle
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import okhttp3.Response
@@ -31,9 +35,15 @@ data class SegmentFetchOutcome(
 class HttpSegmentFetcher(
     private val http: HttpClient,
     private val job: DownloadJob,
+    private val preferences: TransferPreferencesProvider? = null,
 ) : SegmentFetcher {
+    private val effective = EffectiveTransferOptions.resolve(
+        preferences?.current() ?: TransferPreferencesModel(),
+        job.options,
+    )
+    private val throttle = TransferThrottle(effective.downloadLimitKbps * 1024L)
     override suspend fun fetch(request: SegmentRequest, target: File): SegmentFetchOutcome {
-        val ctx = RequestContext(request.uri, job.headers, referrer = job.referrer)
+        val ctx = RequestContext(request.uri, job.headers, referrer = job.referrer, useProxy = effective.useProxy)
         return try {
             http.withTransferResponse(
                 ctx,
@@ -54,6 +64,7 @@ class HttpSegmentFetcher(
                             response,
                             target,
                             expectedStart = if (requestedRange) request.byteRangeOffset ?: 0L else null,
+                            expectedLength = if (requestedRange) request.byteRangeLength else null,
                             ranged = response.code == 206,
                         )
                     else -> SegmentFetchOutcome(false, FailureClassifier.classify(response.code))
@@ -70,6 +81,7 @@ class HttpSegmentFetcher(
         response: okhttp3.Response,
         target: File,
         expectedStart: Long?,
+        expectedLength: Long?,
         ranged: Boolean,
     ): SegmentFetchOutcome {
         val body = response.body ?: return SegmentFetchOutcome(false, FailureClass.PERMANENT)
@@ -81,6 +93,10 @@ class HttpSegmentFetcher(
             if (expectedStart != null && range.start != expectedStart) {
                 return SegmentFetchOutcome(false, FailureClass.PERMANENT)
             }
+            // A truncated or oversized span can never be committed as part of a segmented file.
+            if (expectedLength != null && range.end - range.start + 1 != expectedLength) {
+                return SegmentFetchOutcome(false, FailureClass.PERMANENT)
+            }
         }
         val coroutine = currentCoroutineContext()
         var written = 0L
@@ -90,6 +106,7 @@ class HttpSegmentFetcher(
                 coroutine.ensureActive()
                 val count = body.byteStream().read(buffer)
                 if (count == -1) break
+                throttle.beforeWrite(count)
                 output.write(buffer, 0, count)
                 written += count
             }

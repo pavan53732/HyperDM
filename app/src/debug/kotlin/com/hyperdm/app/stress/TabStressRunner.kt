@@ -149,6 +149,7 @@ object TabStressRunner {
                 when (event) {
                     is TabEvent.LimitReached -> limitEvents++
                     is TabEvent.TabCrashed -> crashEvents++
+                    is TabEvent.TabClosed -> Unit
                 }
             }
         }

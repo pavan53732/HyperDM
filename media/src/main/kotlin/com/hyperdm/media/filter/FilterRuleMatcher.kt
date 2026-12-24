@@ -1,45 +1,43 @@
 package com.hyperdm.media.filter
 
-import com.hyperdm.media.filter.FilterUrl.Target
+/** Compiled navigation/subresource policy. It retains no request URLs. */
+class FilterRuleMatcher(rules: List<FilterRule>) {
+    private val byCategory = rules.groupBy { it.category }.mapValues { (_, rules) -> rules.map { Compiled(it) } }
 
-/**
- * Compiled rule store. Patterns are converted to anchored regexes once at construction,
- * so every match call is a cheap, side-effect-free scan. Instances are immutable and
- * thread-safe after construction.
- *
- * This is deliberately not an index: the synthetic ruleset is a handful of rules, and
- * match cost is microseconds. A real list loader (see [FilterRuleSource]) will need a
- * bucket-by-host or trie index over the compiled patterns; the matching semantics stay
- * the same.
- */
-internal class FilterRuleMatcher(rules: List<FilterRule>) {
-
-    private val byCategory: Map<FilterRuleCategory, List<Compiled>> =
-        rules.groupBy { it.category }.mapValues { (_, categoryRules) ->
-            categoryRules.map { Compiled(it) }
-        }
-
-    /** True when [url] matches any compiled rule in one of [categories]. */
     fun matches(url: String, vararg categories: FilterRuleCategory): Boolean {
         val target = FilterUrl.target(url) ?: return false
-        return categories.any { category ->
-            byCategory[category].orEmpty().any { it.matches(target) }
-        }
+        return categories.any { category -> byCategory[category].orEmpty().any { it.matches(target) } }
     }
 
-    private class Compiled(rule: FilterRule) {
+    fun matchSubresource(url: String, sourceHost: String? = null): FilterMatch? {
+        val target = FilterUrl.target(url) ?: return null
+        val candidates = byCategory[FilterRuleCategory.SUBRESOURCE].orEmpty().filter { candidate ->
+            candidate.rule.appliesToSource(sourceHost) && candidate.matches(target)
+        }
+        return candidates.lastOrNull { it.rule.exception }?.toMatch(MatchAction.ALLOW)
+            ?: candidates.firstOrNull()?.toMatch(MatchAction.BLOCK)
+    }
+
+    private class Compiled(val rule: FilterRule) {
         private val hostRegex = globToRegex(rule.hostPattern)
         private val pathRegex = rule.pathPattern?.let { globToRegex(it) }
-
-        fun matches(target: Target): Boolean =
-            hostRegex.matches(target.host) && (pathRegex == null || pathRegex.matches(target.path))
+        fun matches(target: FilterUrl.Target): Boolean = hostRegex.matches(target.host) &&
+            (pathRegex == null || pathRegex.matches(target.path))
+        fun toMatch(action: MatchAction) = FilterMatch(rule, action, rule.sourceName, rule.source.orEmpty())
     }
 }
 
-/**
- * Converts the minimal wildcard syntax to an anchored, case-insensitive regex.
- * `*` → any run of characters; `^` → one URL separator or end-of-string.
- */
+private fun FilterRule.appliesToSource(sourceHost: String?): Boolean {
+    if (domains.isEmpty()) return true
+    if (sourceHost == null) return false
+    if (domains.any { it.startsWith("~") && sourceHost.endsWith(it.drop(1), true) }) return false
+    val includes = domains.filterNot { it.startsWith("~") }
+    return includes.isEmpty() || includes.any { sourceHost == it || sourceHost.endsWith(".$it", true) }
+}
+
+data class FilterMatch(val rule: FilterRule, val action: MatchAction, val sourceName: String, val sourceRule: String)
+enum class MatchAction { ALLOW, BLOCK }
+
 private fun globToRegex(glob: String): Regex {
     val sb = StringBuilder("^")
     for (ch in glob) {

@@ -82,6 +82,12 @@ class TabManager(
     private val _selected = MutableStateFlow<TabEntry?>(null)
     val selected: StateFlow<TabEntry?> = _selected.asStateFlow()
 
+    private val recentlyClosed = RecentlyClosedTabs()
+    private val _recentlyClosed = MutableStateFlow<List<ClosedTab>>(emptyList())
+
+    /** Closed tabs kept in memory for Undo and the recently-closed list, newest first. */
+    val recentlyClosedTabs: StateFlow<List<ClosedTab>> = _recentlyClosed.asStateFlow()
+
     private val _events = MutableSharedFlow<TabEvent>(
         extraBufferCapacity = 16,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -119,11 +125,37 @@ class TabManager(
      * Accepts a burst of tab requests. Repeat URLs are accepted as distinct tabs; requests
      * beyond the limit are counted in [OpenResult.rejected] and announced once.
      */
-    suspend fun openTabs(urls: List<String>, privacyMode: PrivacyMode = PrivacyMode.NORMAL): OpenResult {
+    suspend fun openTabs(urls: List<String>, privacyMode: PrivacyMode = PrivacyMode.NORMAL): OpenResult =
+        openUrls(urls, privacyMode, afterTabId = null, desktopMode = null)
+
+    /**
+     * Opens one tab; returns null when the tab limit is reached.
+     *
+     * When [afterTabId] names an open tab the new tab is inserted directly after it (a link
+     * opened from a page lands next to its parent); otherwise it appends. [desktopMode] is the
+     * per-tab desktop override (null follows the site/global preference).
+     */
+    suspend fun openTab(
+        url: String,
+        privacyMode: PrivacyMode = PrivacyMode.NORMAL,
+        afterTabId: String? = null,
+        desktopMode: Boolean? = null,
+    ): String? {
+        val result = openUrls(listOf(url), privacyMode, afterTabId, desktopMode)
+        return result.acceptedIds.firstOrNull()
+    }
+
+    private suspend fun openUrls(
+        urls: List<String>,
+        privacyMode: PrivacyMode,
+        afterTabId: String?,
+        desktopMode: Boolean?,
+    ): OpenResult {
         if (urls.isEmpty()) return OpenResult(emptyList(), 0)
         val accepted = ArrayList<String>(minOf(urls.size, limits.maxTabs))
         var rejected = 0
         mutex.withLock {
+            var anchor = afterTabId
             for (url in urls) {
                 if (records.size >= limits.maxTabs) {
                     rejected++
@@ -131,12 +163,20 @@ class TabManager(
                 }
                 val tabId = newTabIdLocked()
                 registry.create(privacyMode = privacyMode, tabId = tabId)
-                records[tabId] = TabEntry(
+                val entry = TabEntry(
                     tabId = tabId,
                     url = url,
                     privacyMode = privacyMode,
+                    desktopMode = desktopMode,
                     lastActivityAtEpochMs = clock(),
                 )
+                if (anchor != null && records.containsKey(anchor)) {
+                    insertAfterLocked(anchor, tabId, entry)
+                    // A burst anchored to a parent chains each accepted tab after the last one.
+                    anchor = tabId
+                } else {
+                    records[tabId] = entry
+                }
                 accepted += tabId
             }
             if (selectedId == null) selectedId = accepted.firstOrNull()
@@ -150,12 +190,6 @@ class TabManager(
         }
         scheduleSave()
         return OpenResult(accepted, rejected)
-    }
-
-    /** Opens one tab; returns null when the tab limit is reached. */
-    suspend fun openTab(url: String, privacyMode: PrivacyMode = PrivacyMode.NORMAL): String? {
-        val result = openTabs(listOf(url), privacyMode)
-        return result.acceptedIds.firstOrNull()
     }
 
     /**
@@ -178,50 +212,76 @@ class TabManager(
             records[tabId] = entry.copy(selected = true, lastActivityAtEpochMs = clock())
             scheduler.reprioritize(tabId, Priority.SELECTED)
 
-            val admitted = ensureEngineLocked(tabId)
-            when (entry.state) {
-                TabLoadState.SUSPENDED, TabLoadState.QUEUED ->
-                    if (admitted) submitLoadLocked(tabId, Priority.SELECTED)
-                TabLoadState.LOADED ->
-                    if (!engines.containsKey(tabId) && admitted) {
-                        submitLoadLocked(tabId, Priority.SELECTED)
-                    }
-                TabLoadState.FAILED, TabLoadState.LOADING -> Unit
-            }
-            if (scheduler.snapshot().running >= limits.maxLoading) {
-                scheduler.runningIds()
-                    .firstOrNull {
-                        it != tabId &&
-                            records[it]?.state == TabLoadState.LOADING &&
-                            loadJobs[it] != null
-                    }
-                    ?.let(::preemptLocked)
-            }
-            // Preemption may have freed a renderer; admit and queue the selected tab now.
-            if (records[tabId]?.state == TabLoadState.QUEUED && ensureEngineLocked(tabId)) {
-                submitLoadLocked(tabId, Priority.SELECTED)
+            // A blank tab is the start page: it holds no renderer and submits no load.
+            if (entry.url.isNotBlank()) {
+                val admitted = ensureEngineLocked(tabId)
+                when (entry.state) {
+                    TabLoadState.SUSPENDED, TabLoadState.QUEUED ->
+                        if (admitted) submitLoadLocked(tabId, Priority.SELECTED)
+                    TabLoadState.LOADED ->
+                        if (!engines.containsKey(tabId) && admitted) {
+                            submitLoadLocked(tabId, Priority.SELECTED)
+                        }
+                    TabLoadState.FAILED, TabLoadState.LOADING -> Unit
+                }
+                if (scheduler.snapshot().running >= limits.maxLoading) {
+                    scheduler.runningIds()
+                        .firstOrNull {
+                            it != tabId &&
+                                records[it]?.state == TabLoadState.LOADING &&
+                                loadJobs[it] != null
+                        }
+                        ?.let(::preemptLocked)
+                }
+                // Preemption may have freed a renderer; admit and queue the selected tab now.
+                if (records[tabId]?.state == TabLoadState.QUEUED && ensureEngineLocked(tabId)) {
+                    submitLoadLocked(tabId, Priority.SELECTED)
+                }
             }
             publishLocked()
         }
     }
 
     suspend fun close(tabId: String) {
+        closeTabs(listOf(tabId))
+    }
+
+    /**
+     * Closes each id in [tabIds] as one batch, recording the closed tabs for Undo and the
+     * recently-closed list. Unknown ids are ignored.
+     */
+    suspend fun closeTabs(tabIds: Collection<String>) {
+        if (tabIds.isEmpty()) return
+        val closed = ArrayList<ClosedTab>()
         mutex.withLock {
-            records.remove(tabId) ?: return@withLock
-            scheduler.cancel(tabId)
-            releaseEngineLocked(tabId)
-            registry.remove(tabId)
-            if (selectedId == tabId) {
+            val originalOrder = records.keys.toList()
+            for (tabId in tabIds) {
+                val entry = records[tabId] ?: continue
+                // Use the pre-close index so a batch undo restores the original strip order.
+                val index = originalOrder.indexOf(tabId)
+                closed += entry.toClosedTab(index)
+                records.remove(tabId)
+                scheduler.cancel(tabId)
+                releaseEngineLocked(tabId)
+                registry.remove(tabId)
+            }
+            if (selectedId == null || !records.containsKey(selectedId)) {
                 selectedId = records.keys.firstOrNull()
             }
-            publishLocked()
+            if (closed.isNotEmpty()) publishLocked()
+        }
+        if (closed.isNotEmpty()) {
+            recordClosed(closed)
+            _events.tryEmit(TabEvent.TabClosed(closed))
         }
         scheduleSave()
     }
 
     suspend fun closeAll() {
+        val closed = ArrayList<ClosedTab>()
         mutex.withLock {
-            records.keys.toList().forEach { id ->
+            records.keys.toList().forEachIndexed { index, id ->
+                records[id]?.let { closed += it.toClosedTab(index) }
                 scheduler.cancel(id)
                 releaseEngineLocked(id)
                 registry.remove(id)
@@ -230,7 +290,131 @@ class TabManager(
             selectedId = null
             publishLocked()
         }
+        if (closed.isNotEmpty()) {
+            recordClosed(closed)
+            _events.tryEmit(TabEvent.TabClosed(closed))
+        }
         scheduleSave()
+    }
+
+    /**
+     * Restores the last close batch (Undo). Returns the restored tab ids, or null when there
+     * is nothing to undo. Tabs return at their original positions and the first one is
+     * selected so the undo is visible.
+     */
+    suspend fun undoLastClose(): List<String>? {
+        val batch = recentlyClosed.undoLast() ?: return null
+        _recentlyClosed.value = recentlyClosed.all()
+        return restoreBatch(batch, selectFirst = true)
+    }
+
+    /** Restores one recently closed tab by id, removing it from the list and selecting it. */
+    suspend fun restoreClosed(tabId: String): String? {
+        val closed = recentlyClosed.take(tabId) ?: return null
+        _recentlyClosed.value = recentlyClosed.all()
+        return restoreBatch(listOf(closed), selectFirst = true).firstOrNull()
+    }
+
+    fun clearRecentlyClosed() {
+        recentlyClosed.clear()
+        _recentlyClosed.value = emptyList()
+    }
+
+    private suspend fun restoreBatch(batch: List<ClosedTab>, selectFirst: Boolean): List<String> {
+        val restored = ArrayList<String>(batch.size)
+        mutex.withLock {
+            for (closed in batch) {
+                if (records.containsKey(closed.tabId)) continue
+                if (records.size >= limits.maxTabs) continue
+                runCatching {
+                    registry.create(privacyMode = closed.privacyMode, tabId = closed.tabId)
+                }.getOrElse { continue }
+                val entry = TabEntry(
+                    tabId = closed.tabId,
+                    url = closed.url,
+                    title = closed.title,
+                    privacyMode = closed.privacyMode,
+                    muted = closed.muted,
+                    desktopMode = closed.desktopMode,
+                    lastActivityAtEpochMs = clock(),
+                )
+                insertAtLocked(closed.index.coerceIn(0, records.size), closed.tabId, entry)
+                restored += closed.tabId
+            }
+            if (restored.isNotEmpty()) {
+                if (selectedId == null || (selectFirst && !records.containsKey(selectedId))) {
+                    selectedId = restored.first()
+                }
+                if (selectFirst) selectedId = restored.first()
+                restored.forEach { id ->
+                    submitLoadLocked(
+                        id,
+                        priority = if (id == selectedId) Priority.SELECTED else Priority.NORMAL,
+                    )
+                }
+                publishLocked()
+            }
+        }
+        if (restored.isNotEmpty()) scheduleSave()
+        return restored
+    }
+
+    /**
+     * Reorders the tab strip by moving [tabId] to [toIndex]. The selected tab is unchanged;
+     * the new order is persisted with the next debounced save.
+     */
+    suspend fun moveTab(tabId: String, toIndex: Int) {
+        mutex.withLock {
+            if (!records.containsKey(tabId)) return@withLock
+            val keys = records.keys.toList()
+            val from = keys.indexOf(tabId)
+            val reordered = movedOrder(keys, from, toIndex)
+            if (reordered == keys) return@withLock
+            val snapshot = records.toMap()
+            records.clear()
+            for (id in reordered) {
+                snapshot[id]?.let { records[id] = it }
+            }
+            publishLocked()
+        }
+        scheduleSave()
+    }
+
+    /** Mutes or unmutes one tab's audio, updating its entry and live engine. */
+    suspend fun setMuted(tabId: String, muted: Boolean) {
+        mutex.withLock {
+            val entry = records[tabId] ?: return@withLock
+            if (entry.muted == muted) return@withLock
+            records[tabId] = entry.copy(muted = muted)
+            engines[tabId]?.setMuted(muted)
+            publishLocked()
+        }
+    }
+
+    /** Reloads one tab's page; a suspended tab is queued to load again. */
+    suspend fun reload(tabId: String) {
+        mutex.withLock {
+            val entry = records[tabId] ?: return@withLock
+            if (entry.url.isBlank()) return@withLock
+            val engine = engines[tabId]
+            if (engine != null) {
+                engine.reload()
+            } else {
+                records[tabId] = entry.copy(state = TabLoadState.QUEUED, progress = 0, lastError = null)
+                submitLoadLocked(tabId, priority = if (tabId == selectedId) Priority.SELECTED else Priority.NORMAL)
+            }
+            publishLocked()
+        }
+    }
+
+    private fun recordClosed(closed: List<ClosedTab>) {
+        recentlyClosed.record(closed)
+        _recentlyClosed.value = recentlyClosed.all()
+    }
+
+    /** Awaits the scheduled metadata write, including an empty snapshot after closeAll. */
+    suspend fun awaitMetadataSave() {
+        saveJob?.join()
     }
 
     /** Re-queues a failed tab. */
@@ -271,6 +455,8 @@ class TabManager(
 
     private fun submitLoadLocked(tabId: String, priority: Int) {
         val entry = records[tabId] ?: return
+        // A blank tab is the start page; there is nothing to load until it has a URL.
+        if (entry.url.isBlank()) return
         if (entry.state == TabLoadState.LOADING || entry.state == TabLoadState.LOADED) return
         scheduler.submit(tabId, priority)
     }
@@ -425,7 +611,12 @@ class TabManager(
         val engine = engineFactory.create(tabId, records[tabId]?.isPrivate == true)
         engines[tabId] = engine
         watchers[tabId] = scope.launch { watchEngine(tabId, engine) }
-        records[tabId]?.let { records[tabId] = it.copy(live = true) }
+        records[tabId]?.let { entry ->
+            // A pooled renderer may carry the previous tab's mute/desktop state; reset both.
+            engine.setMuted(entry.muted)
+            engine.setDesktopMode(entry.desktopMode)
+            records[tabId] = entry.copy(live = true)
+        }
         _rendererGeneration.value = _rendererGeneration.value + 1
         return true
     }
@@ -499,8 +690,8 @@ class TabManager(
             }
         }
         launch {
-            // A guard-approved new-window request becomes a real tab, never a renderer.
-            engine.newTabRequests.collect { url -> openTabs(listOf(url)) }
+            // A guard-approved new-window request becomes a real tab next to its parent.
+            engine.newTabRequests.collect { url -> openTab(url, afterTabId = tabId) }
         }
     }
 
@@ -518,6 +709,28 @@ class TabManager(
             val id = "tab-${nextTabNumber++}"
             if (!records.containsKey(id) && registry.get(id) == null) return id
         }
+    }
+
+    /** Inserts [entry] directly after [afterId] when present; otherwise appends it. */
+    private fun insertAfterLocked(afterId: String, tabId: String, entry: TabEntry) {
+        val anchor = records.keys.indexOf(afterId)
+        if (anchor < 0) {
+            records[tabId] = entry
+            return
+        }
+        insertAtLocked(anchor + 1, tabId, entry)
+    }
+
+    /** Inserts [entry] at [index] in the strip, clamping to the end. */
+    private fun insertAtLocked(index: Int, tabId: String, entry: TabEntry) {
+        val snapshot = records.entries.toList()
+        records.clear()
+        val clamped = index.coerceIn(0, snapshot.size)
+        for ((i, pair) in snapshot.withIndex()) {
+            if (i == clamped) records[tabId] = entry
+            records[pair.key] = pair.value
+        }
+        if (clamped == snapshot.size) records[tabId] = entry
     }
 
     private fun scheduleSave() {

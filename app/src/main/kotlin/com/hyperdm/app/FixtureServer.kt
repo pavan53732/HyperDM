@@ -66,6 +66,16 @@ object FixtureServer {
     private const val HEAVY_ROWS = 2_000
     private val STRESS_ID = Regex("[A-Za-z0-9_-]{1,32}")
 
+    /**
+     * Preferred loopback port, so a restored tab keeps working across process restarts.
+     *
+     * A persisted fixture tab records an absolute `127.0.0.1:<port>` URL. Binding an ephemeral
+     * port each start would leave that tab pointing at a dead port, which surfaces as a
+     * permanent "Preparing tab…" state. Falling back to an ephemeral port keeps the server
+     * available when the preferred one is taken.
+     */
+    private const val PREFERRED_PORT = 43497
+
     @Volatile
     private var port: Int = -1
 
@@ -122,10 +132,27 @@ object FixtureServer {
     /** Loopback base URL, or null before [start] bound the port. */
     fun baseUrl(): String? = port.takeIf { it > 0 }?.let { "http://127.0.0.1:$it" }
 
+    /**
+     * Binds the fixture listener on loopback, preferring [PREFERRED_PORT].
+     *
+     * The preferred port is tried first so a persisted `127.0.0.1:<port>` tab survives a process
+     * restart. A taken port (another HyperDM process, or anything else) is not fatal: falling back
+     * to an ephemeral port keeps the fixtures reachable, and the stale-tab cleanup in
+     * `BrowserScreen` drops the tabs that now point at the old port.
+     */
+    private fun bindServer(): ServerSocket {
+        val loopback = InetAddress.getByName("127.0.0.1")
+        return try {
+            ServerSocket(PREFERRED_PORT, 64, loopback)
+        } catch (_: Exception) {
+            ServerSocket(0, 64, loopback)
+        }
+    }
+
     private fun runServer(assets: AssetManager) {
         try {
             // Bound to loopback only: the fixtures are for this device, not the network.
-            ServerSocket(0, 64, InetAddress.getByName("127.0.0.1")).use { socket ->
+            bindServer().use { socket ->
                 port = socket.localPort
                 ready.countDown()
                 while (!socket.isClosed) {

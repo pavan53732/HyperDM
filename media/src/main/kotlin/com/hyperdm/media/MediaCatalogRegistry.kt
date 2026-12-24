@@ -22,6 +22,8 @@ class MediaCatalogRegistry(private val maxCatalogs: Int = 32) {
     }
 
     private val lock = Any()
+    @Volatile
+    private var configuredSkip = MediaSnifferSkip()
 
     /**
      * Access-order map: iteration starts at the least recently used catalog and ends at the most
@@ -34,7 +36,7 @@ class MediaCatalogRegistry(private val maxCatalogs: Int = 32) {
      * recently used one; when the bound is exceeded the oldest catalog is evicted.
      */
     fun catalogFor(tabId: String): MediaCatalog = synchronized(lock) {
-        catalogs[tabId] ?: MediaCatalog.empty().also { catalog ->
+        catalogs[tabId] ?: MediaCatalog(configuredSkip).also { catalog ->
             catalogs[tabId] = catalog
             evictOverBound()
         }
@@ -73,6 +75,13 @@ class MediaCatalogRegistry(private val maxCatalogs: Int = 32) {
      */
     fun active(tabId: String?): MediaCatalog? = synchronized(lock) {
         if (tabId == null) null else catalogs[tabId]
+    }
+
+    fun configureSkip(skip: MediaSnifferSkip) {
+        synchronized(lock) {
+            configuredSkip = skip
+            catalogs.values.forEach { it.updateSkip(skip) }
+        }
     }
 
     /** Number of live catalogs, never more than [maxCatalogs]. */

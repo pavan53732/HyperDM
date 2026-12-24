@@ -1,5 +1,6 @@
 package com.hyperdm.storage.media
 
+import com.hyperdm.downloads.DuplicateConflictAction
 import java.io.File
 
 /**
@@ -17,6 +18,7 @@ data class PublicationRequest(
     val fileName: String,
     val mimeType: String? = null,
     val expectedBytes: Long = -1L,
+    val conflictAction: DuplicateConflictAction = DuplicateConflictAction.AUTO_RENAME,
     val subdirectory: String? = null,
 )
 

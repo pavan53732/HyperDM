@@ -9,7 +9,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hyperdm.app.R
 import com.hyperdm.core.network.UrlRedaction
+import com.hyperdm.downloads.DownloadConflict
+import com.hyperdm.downloads.DownloadHash
 import com.hyperdm.downloads.DownloadJob
+import com.hyperdm.downloads.DownloadOptions
+import com.hyperdm.downloads.DuplicateConflictAction
+import com.hyperdm.downloads.DuplicateFileException
+import com.hyperdm.downloads.OversizeFileException
 import com.hyperdm.downloads.DownloadJobRepository
 import com.hyperdm.downloads.DownloadQueue
 import com.hyperdm.downloads.DownloadState
@@ -37,11 +43,12 @@ import javax.inject.Inject
 @HiltViewModel
 class DownloadsViewModel @Inject constructor(
     private val application: Application,
-    repo: DownloadJobRepository,
+    private val repo: DownloadJobRepository,
     private val queue: DownloadQueue,
     private val destinationStore: DownloadDestinationStore,
     private val preferences: TransferPreferencesProvider,
     private val preferencesEditor: TransferPreferencesEditor,
+    private val automationStore: DownloadAutomationStore,
 ) : AndroidViewModel(application) {
 
     // Eagerly: the DB observation is cheap and the screen, the rates and the bulk actions all
@@ -55,6 +62,14 @@ class DownloadsViewModel @Inject constructor(
     /** Live transfer preferences shared with the add-link sheet and transfer settings. */
     val transferPreferences: StateFlow<TransferPreferencesModel> = preferences.changes
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), preferences.current())
+
+    private val _duplicatePrompt = MutableStateFlow<DuplicatePrompt?>(null)
+    val duplicatePrompt: StateFlow<DuplicatePrompt?> = _duplicatePrompt.asStateFlow()
+    private val _addError = MutableStateFlow<String?>(null)
+    val addError: StateFlow<String?> = _addError.asStateFlow()
+
+    private val _fileHashes = MutableStateFlow<Map<String, FileHashState>>(emptyMap())
+    val fileHashes: StateFlow<Map<String, FileHashState>> = _fileHashes.asStateFlow()
 
     // User-defined row order, persisted across restarts so "move up/down" survives.
     private val orderStore = application.getSharedPreferences(ORDER_PREFS, Application.MODE_PRIVATE)
@@ -226,11 +241,16 @@ class DownloadsViewModel @Inject constructor(
         url: String,
         fileName: String?,
         referrer: String? = null,
+        conflictAction: DuplicateConflictAction = DuplicateConflictAction.ASK,
+        optionsSnapshot: TransferPreferencesModel? = null,
+        moveAfterCompletion: Boolean = false,
     ): Boolean {
+        _addError.value = null
         val link = url.trim()
         if (!isSupportedLink(link)) return false
         val now = System.currentTimeMillis()
-        val hidden = preferences.current().hiddenFile
+        val currentOptions = optionsSnapshot ?: preferences.current()
+        val hidden = currentOptions.hiddenFile
         val requestedName = fileName?.trim()?.takeIf { it.isNotEmpty() }
             ?: fileNameFromUrl(link, now)
         val finalName = when {
@@ -255,16 +275,34 @@ class DownloadsViewModel @Inject constructor(
             tabId = null,
             documentId = null,
             referrer = cleanReferrer,
+            options = DownloadOptions(
+                parts = currentOptions.segments,
+                downloadLimitKbps = currentOptions.downloadLimitKbps,
+                uploadLimitKbps = currentOptions.uploadLimitKbps,
+                useProxy = currentOptions.useProxy,
+                retryOnFailure = currentOptions.retryOnFailure,
+                wifiOnly = currentOptions.wifiOnly,
+                allowPartialMerge = currentOptions.allowPartialMerge,
+                conflictAction = conflictAction,
+            ),
         )
         val enqueued = try {
             queue.enqueue(job)
             true
         } catch (e: CancellationException) {
             throw e
+        } catch (e: DuplicateFileException) {
+            _duplicatePrompt.value = DuplicatePrompt(link, finalName, cleanReferrer, e.conflict)
+            false
+        } catch (e: OversizeFileException) {
+            _addError.value = e.message
+            false
         } catch (_: Exception) {
+            _addError.value = application.getString(R.string.downloads_add_failed)
             false
         }
         if (!enqueued) return false
+        if (moveAfterCompletion) automationStore.markJobForMove(job.id)
         // The job is queued even if the foreground service cannot start (e.g. a background
         // restriction), so a failure here must not surface as "could not add".
         try {
@@ -273,6 +311,48 @@ class DownloadsViewModel @Inject constructor(
             // The in-process queue continues; the notification is best effort.
         }
         return true
+    }
+
+    /**
+     * Adds every link from a batch import (2.9.3); the file name applies only when there is a
+     * single link. Returns how many links were queued.
+     */
+    suspend fun addLinks(
+        urls: List<String>,
+        fileName: String?,
+        referrer: String?,
+        moveAfterCompletion: Boolean,
+        optionsSnapshot: TransferPreferencesModel? = null,
+    ): Int {
+        var added = 0
+        for (url in urls) {
+            val name = if (urls.size == 1) fileName else null
+            if (
+                addLink(
+                    url = url,
+                    fileName = name,
+                    referrer = referrer,
+                    optionsSnapshot = optionsSnapshot,
+                    moveAfterCompletion = moveAfterCompletion,
+                )
+            ) {
+                added++
+            }
+        }
+        return added
+    }
+
+    /**
+     * SHA-256 of the finished file behind [job.publishedUri], read through the resolver so it
+     * works for both MediaStore and SAF publications. Null when the file is not readable.
+     */
+    suspend fun sha256(job: DownloadJob): String? = withContext(Dispatchers.IO) {
+        val uri = job.publishedUri?.let(Uri::parse) ?: return@withContext null
+        runCatching {
+            application.contentResolver.openInputStream(uri)?.use { input ->
+                DownloadHash.sha256(input)
+            }
+        }.getOrNull()
     }
 
     /** Re-downloads [job] from scratch with an optional new file name. */
@@ -323,12 +403,57 @@ class DownloadsViewModel @Inject constructor(
         viewModelScope.launch { queue.recover() }
     }
 
+    fun dismissDuplicatePrompt() {
+        _duplicatePrompt.value = null
+    }
+
+    fun startAll() {
+        viewModelScope.launch {
+            queue.startAll()
+            DownloadForegroundService.start(application)
+        }
+    }
+
+    fun pauseAll() {
+        viewModelScope.launch { queue.pauseAll() }
+    }
+
+    fun stopAll() {
+        viewModelScope.launch { queue.stopAll() }
+    }
+
+    fun loadSha256(job: DownloadJob) {
+        val uri = job.publishedUri ?: return
+        val current = _fileHashes.value[job.id]
+        if (current?.loading == true || current?.hex != null) return
+        _fileHashes.value += job.id to FileHashState(loading = true)
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    application.contentResolver.openInputStream(Uri.parse(uri))?.use(DownloadHash::sha256)
+                        ?: throw java.io.FileNotFoundException("Published file is missing")
+                }
+            }
+            _fileHashes.value += job.id to result.fold(
+                onSuccess = { FileHashState(hex = it) },
+                onFailure = { FileHashState(failed = true) },
+            )
+        }
+    }
+
     fun pause(job: DownloadJob) {
         viewModelScope.launch { queue.pause(job.id) }
     }
 
     fun cancel(job: DownloadJob) {
-        viewModelScope.launch { queue.cancel(job.id) }
+        viewModelScope.launch { queue.delete(job.id, deleteFile = false) }
+    }
+
+    fun forceMerge(job: DownloadJob) {
+        viewModelScope.launch {
+            repo.upsert(job.copy(options = job.options.copy(forceMerge = true)))
+            if (queue.retry(job.id)) DownloadForegroundService.start(application)
+        }
     }
 
     fun retry(job: DownloadJob) {
@@ -392,3 +517,17 @@ data class TransferRate(val bytesPerSecond: Long, val etaSeconds: Long?)
 
 /** Result of a HEAD probe for the add-link editor; never contains the raw URL. */
 data class LinkProbe(val contentLength: Long?, val suggestedFileName: String?)
+
+
+data class DuplicatePrompt(
+    val url: String,
+    val fileName: String,
+    val referrer: String?,
+    val conflict: DownloadConflict,
+)
+
+data class FileHashState(
+    val loading: Boolean = false,
+    val hex: String? = null,
+    val failed: Boolean = false,
+)

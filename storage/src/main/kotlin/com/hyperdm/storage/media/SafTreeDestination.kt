@@ -3,8 +3,16 @@ package com.hyperdm.storage.media
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import com.hyperdm.downloads.DestinationUnavailableException
+import com.hyperdm.downloads.DownloadConflict
+import com.hyperdm.downloads.DownloadStoragePolicy
+import com.hyperdm.downloads.DownloadVolumeKind
+import com.hyperdm.downloads.DuplicateConflictAction
+import com.hyperdm.downloads.FAT32_MAX_FILE_BYTES
+import com.hyperdm.downloads.OversizeFileException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -39,13 +47,6 @@ class SafTreeDestination(
     override val key: String
         get() = "saf:" + treeUri
 
-    companion object {
-        /** Flags to request and persist when the picker returns the tree. */
-        const val GRANT_FLAGS: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or
-            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-    }
-
     /** Persists the tree grant so it survives process and device restarts. */
     fun persistPermission() {
         context.contentResolver.takePersistableUriPermission(treeUri, GRANT_FLAGS)
@@ -68,6 +69,10 @@ class SafTreeDestination(
             )
         }
         val displayName = FilenameSanitizer.sanitize(request.fileName)
+        oversizeReason(request.expectedBytes)?.let { throw OversizeFileException(it) }
+        if (request.conflictAction == DuplicateConflictAction.OVERWRITE) {
+            findConflicts(displayName).forEach { delete(context, Uri.parse(it.handle)) }
+        }
         val mimeType = request.mimeType ?: MimeTypes.inferForName(displayName, null)
         // createDocument takes the tree's *document* URI; a bare tree URI is rejected by
         // the DocumentsProvider ("Invalid URI").
@@ -91,6 +96,68 @@ class SafTreeDestination(
         document.toString()
     }
 
+    suspend fun findConflicts(rawName: String): List<DownloadConflict> = withContext(Dispatchers.IO) {
+        val name = FilenameSanitizer.sanitize(rawName)
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(
+            treeUri,
+            DocumentsContract.getTreeDocumentId(treeUri),
+        )
+        val matches = mutableListOf<DownloadConflict>()
+        runCatching {
+            context.contentResolver.query(
+                children,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_SIZE,
+                ),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    if (!name.equals(cursor.getString(1), ignoreCase = true)) continue
+                    val id = cursor.getString(0)
+                    val document = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+                    matches += DownloadConflict(name, cursor.getLong(2).coerceAtLeast(0L), document.toString())
+                }
+            }
+        }
+        matches
+    }
+
+    /** Rejects only a destination positively identified as FAT32/vfat; unknown volumes are not guessed. */
+    fun oversizeReason(expectedBytes: Long): String? {
+        if (expectedBytes <= FAT32_MAX_FILE_BYTES) return null
+        val volumeId = runCatching {
+            DocumentsContract.getTreeDocumentId(treeUri).substringBefore(':')
+        }.getOrNull() ?: return null
+        if (volumeId.equals("primary", ignoreCase = true)) return null
+        val manager = context.getSystemService(StorageManager::class.java)
+        val volume = manager?.storageVolumes?.firstOrNull { it.uuid.equals(volumeId, ignoreCase = true) }
+        val directory = (
+            if (Build.VERSION.SDK_INT >= 29) volume?.directory
+            else sequenceOf(volumeId, volumeId.uppercase())
+                .flatMap { id -> sequenceOf(File("/storage/$id"), File("/mnt/media_rw/$id")) }
+                .firstOrNull { it.exists() }
+            ) ?: File("/storage/$volumeId")
+        val isVfat = runCatching {
+            File("/proc/mounts").useLines { lines ->
+                lines.any { line ->
+                    val fields = line.split(' ')
+                    fields.size >= 3 && fields[0] != "tmpfs" &&
+                        (fields[1] == directory.absolutePath || directory.absolutePath.startsWith(fields[1] + "/") ||
+                            fields[1].contains(volumeId, ignoreCase = true)) &&
+                        fields[2].equals("vfat", ignoreCase = true)
+                }
+            }
+        }.getOrDefault(false)
+        return DownloadStoragePolicy.oversizeReason(
+            if (isVfat) DownloadVolumeKind.FAT32 else DownloadVolumeKind.UNKNOWN,
+            expectedBytes,
+        )
+    }
+
     override suspend fun recover(uri: String, expectedBytes: Long): Boolean =
         withContext(Dispatchers.IO) {
             val document = Uri.parse(uri)
@@ -106,6 +173,17 @@ class SafTreeDestination(
             runCatching { DocumentsContract.deleteDocument(context.contentResolver, document) }
             false
         }
+
+    companion object {
+        /** Flags to request and persist when the picker returns the tree. */
+        const val GRANT_FLAGS: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+
+        fun delete(context: Context, uri: Uri): Boolean = runCatching {
+            DocumentsContract.deleteDocument(context.contentResolver, uri)
+        }.getOrDefault(false)
+    }
 
     private suspend fun copyBytes(source: File, document: Uri) {
         val coroutineContext = currentCoroutineContext()

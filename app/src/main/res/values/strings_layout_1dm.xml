@@ -95,6 +95,80 @@
     <string name="notification_per_job">%1$s · %2$d%%</string>
     <string name="notification_job_progress">%1$d%%</string>
     <string name="notification_job_pause">Pause %1$s</string>
+    <string name="notification_job_resume">Resume %1$s</string>
     <string name="notification_job_cancel">Cancel %1$s</string>
     <string name="notification_open_downloads">Open downloads</string>
+    <string name="notification_channel_service">Download service</string>
+    <string name="notification_channel_events">Scheduled downloads</string>
+    <string name="notification_job_paused">Paused</string>
+    
+    
+    <string name="notification_stop_all">Stop all</string>
+
+    <!-- Download editor: batch import, extension picker, per-download move -->
+    <string name="downloads_paste_action">Paste link</string>
+    <string name="downloads_batch_detected">%1$d links found. ADD adds all.</string>
+    <string name="downloads_batch_added">Added %1$d links</string>
+    <string name="downloads_file_type_label">File type</string>
+    <string name="downloads_move_after">Move after download</string>
+
+    <!-- Download properties sheet -->
+    <string name="downloads_properties_type">File type</string>
+    <string name="downloads_properties_wifi_only">Wi-Fi only</string>
+    <string name="downloads_properties_wifi_only_on">Yes</string>
+    <string name="downloads_properties_wifi_only_off">No</string>
+    <string name="downloads_properties_avg_speed">Average speed</string>
+    
+    
+    <string name="downloads_properties_hash_computing">Computing…</string>
+    <string name="downloads_properties_hash_unavailable">Not available</string>
+    <string name="downloads_properties_hash_copy">Copy hash</string>
+    <string name="downloads_properties_hash_copied">Hash copied</string>
+    <string name="downloads_properties_hash_compare">Compare with clipboard</string>
+    <string name="downloads_properties_hash_match">Matches the clipboard</string>
+    <string name="downloads_properties_hash_mismatch">Does not match the clipboard</string>
+    <string name="downloads_properties_hash_clipboard_empty">Clipboard has no hash</string>
+    <string name="downloads_properties_done">Done</string>
+
+    <!-- Download list selection toolbar -->
+    <string name="downloads_selection_count_size">%1$d selected · %2$s</string>
+
+    <!-- Skip-editor and notification settings -->
+    <string name="settings_skip_editor_title">Download editor</string>
+    <string name="settings_skip_editor_website">Skip editor for website downloads</string>
+    <string name="settings_skip_editor_image">Skip editor for Download image</string>
+    <string name="settings_skip_editor_captured">Skip editor for captured-list downloads</string>
+    <string name="settings_skip_editor_silent">No toast or vibration when skipping</string>
+    <string name="settings_notifications_title">Notifications</string>
+    <string name="settings_lock_screen">Show downloads on the lock screen</string>
+    <string name="settings_lock_screen_desc">Off by default. Turn on to show progress on the lock screen.</string>
+    <string name="settings_per_job_actions">Per-download action buttons</string>
+    <string name="settings_per_job_actions_desc">Show Pause, Resume and Cancel on each download notification.</string>
+    <string name="skip_toast_website">Download started: %1$s</string>
+    <string name="skip_toast_image">Image download started: %1$s</string>
+    <string name="skip_toast_captured">Download started from captured list: %1$s</string>
+
+    <!-- Scheduler polish -->
+    <string name="scheduler2_action_label">Action</string>
+    <string name="scheduler2_action_download">Download file</string>
+    <string name="scheduler2_action_open">Open link</string>
+    <string name="scheduler2_retry_label">Retry on failure</string>
+    <string name="scheduler2_limit_label">Download limit (at once, 0 = default)</string>
+    <string name="scheduler2_error_limit">Enter 0 or a whole number from 1 to 10.</string>
+    <string name="scheduler2_running_channel">Scheduled downloads</string>
+    <string name="scheduler2_running_title">Running scheduled downloads</string>
+    <string name="scheduler2_running_text">Starting now…</string>
+    <string name="scheduler2_open_ready_title">Scheduled link is ready</string>
+    <string name="scheduler2_open_ready_text">Tap to open the scheduled link</string>
+    <string name="scheduler2_run_kind_download">Download</string>
+    <string name="scheduler2_run_kind_open">Open link</string>
+    <string name="scheduler2_automation_title">After completion</string>
+    <string name="scheduler2_move_label">Move completed files to a folder</string>
+    <string name="scheduler2_move_folder_none">No folder chosen</string>
+    <string name="scheduler2_choose_folder">Choose folder</string>
+    <string name="scheduler2_rename_label">Add prefix to file name</string>
+    <string name="scheduler2_rename_hint">Prefix (optional)</string>
+    <string name="scheduler2_extension_label">Change extension (optional)</string>
+    <string name="scheduler2_remove_link_label">Remove finished download from list</string>
+    <string name="scheduler2_folder_access_failed">Folder access was not kept</string>
 </resources>

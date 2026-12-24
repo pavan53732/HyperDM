@@ -125,6 +125,62 @@ class ManifestEnricherTest {
         assertRedacted(enriched.status, dashUrl)
     }
 
+    @Test
+    fun `enriching ready VOD promotes the catalog and includes duration`() = runBlocking {
+        val catalog = com.hyperdm.media.MediaCatalog()
+        val observed = com.hyperdm.core.media.MediaObservation(
+            url = hlsUrl, contentType = HLS_CONTENT_TYPE, statusCode = 200,
+            tabId = "tab-1", documentId = "doc-1", contentLength = 256L,
+            contentDisposition = null, resourceType = null,
+        )
+        catalog.observe(observed)
+        val enriched = ManifestEnricher(ManifestResolver(hlsFetcher(
+            probe(contentType = HLS_CONTENT_TYPE, body = HlsTestFixtures.MASTER),
+            probe(contentType = HLS_CONTENT_TYPE, body = HlsTestFixtures.MEDIA_VOD),
+        ))).enrich(catalog.candidates.value.single(), context, catalog)
+
+        val promoted = catalog.candidates.value.single()
+        // Exact sum of the fixture's fractional EXTINF durations.
+        assertEquals(24_024L, enriched?.durationMs)
+        assertTrue(promoted.confirmed)
+        assertEquals(Availability.AVAILABLE, promoted.availability)
+        assertEquals(24_024L, promoted.durationMs)
+        assertEquals(3, promoted.variants.size)
+        assertEquals(1, catalog.confirmedCount.value)
+    }
+
+    @Test
+    fun `enriching live does not promote it to available`() = runBlocking {
+        val catalog = com.hyperdm.media.MediaCatalog()
+        catalog.observe(com.hyperdm.core.media.MediaObservation(
+            url = hlsUrl, contentType = HLS_CONTENT_TYPE, statusCode = 200,
+            tabId = "tab-1", documentId = "doc-1", contentLength = 256L,
+            contentDisposition = null, resourceType = null,
+        ))
+        val fetcher = FakeFetcher(mapOf(hlsUrl to probe(
+            contentType = HLS_CONTENT_TYPE,
+            body = HlsTestFixtures.MEDIA_LIVE,
+        )))
+        ManifestEnricher(ManifestResolver(fetcher))
+            .enrich(catalog.candidates.value.single(), context, catalog)
+        assertEquals(Availability.LIVE, catalog.candidates.value.single().availability)
+        assertEquals(0, catalog.confirmedCount.value)
+    }
+
+    @Test
+    fun `enriching DRM does not promote it to available`() = runBlocking {
+        val catalog = com.hyperdm.media.MediaCatalog()
+        catalog.observe(com.hyperdm.core.media.MediaObservation(
+            url = hlsUrl, contentType = HLS_CONTENT_TYPE, statusCode = 200,
+            tabId = "tab-1", documentId = "doc-1", contentLength = 256L,
+            contentDisposition = null, resourceType = null,
+        ))
+        ManifestEnricher(ManifestResolver(FakeFetcher(mapOf(hlsUrl to probe(body = "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"https://redacted.invalid/key\")\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nmedia-v1.ts\n#EXT-X-ENDLIST")))))
+            .enrich(catalog.candidates.value.single(), context, catalog)
+        assertEquals(Availability.DRM, catalog.candidates.value.single().availability)
+        assertEquals(0, catalog.confirmedCount.value)
+    }
+
     // ------------------------------------------------------------------ unavailable
 
     @Test

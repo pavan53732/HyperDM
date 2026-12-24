@@ -1,5 +1,6 @@
 package com.hyperdm.browser
 
+import com.hyperdm.browser.chrome.UrlStack
 import com.hyperdm.browser.context.ContextMenuTarget
 import com.hyperdm.browser.geckoview.LiveNavigationPolicyHooks
 import com.hyperdm.browser.geckoview.NavigationAction
@@ -14,6 +15,7 @@ import com.hyperdm.browser.navigation.popup.AdRuleMatcher
 import com.hyperdm.browser.navigation.popup.PopupTabContext
 import com.hyperdm.browser.navigation.popup.Urls
 import com.hyperdm.browser.navigation.redirect.NavigationAdRuleMatcher
+import com.hyperdm.browser.permissions.BrowserPermissionDelegate
 import com.hyperdm.browser.permissions.HyperDmPermissionDelegate
 import com.hyperdm.browser.protection.ProtectionLevel
 import com.hyperdm.browser.protection.TabProtectionController
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebResponse
 
@@ -55,6 +58,10 @@ class GeckoBrowserSession(
         { _, _ -> false },
     protectionLevel: SiteProtectionLevelSource =
         SiteProtectionLevelSource { ProtectionLevel.STANDARD },
+    /** Resolves the effective desktop mode for a URL (per-site override / global default). */
+    private val desktopModeForUrl: (String) -> Boolean = { false },
+    /** Reports mute requests for a page URL to the extension bridge. */
+    private val onMuteChanged: (url: String, muted: Boolean) -> Unit = { _, _ -> },
 ) : BrowserSession {
 
     /** Same-module attribution wiring; never exposed outside `:browser`. */
@@ -62,6 +69,26 @@ class GeckoBrowserSession(
 
     private val _state = MutableStateFlow(BrowserTabState())
     override val state: StateFlow<BrowserTabState> = _state.asStateFlow()
+
+    private val _urlStack = MutableStateFlow(UrlStack())
+
+    /** Per-tab committed URL stack backing the Back long-press history menu. */
+    val urlStack: StateFlow<UrlStack> = _urlStack.asStateFlow()
+
+    private val _scrollY = MutableStateFlow(0)
+
+    /** Latest page scroll position reported by Gecko, in CSS pixels. */
+    val scrollY: StateFlow<Int> = _scrollY.asStateFlow()
+
+    private val _muted = MutableStateFlow(false)
+
+    /** Mute state of this renderer's tab. */
+    val muted: StateFlow<Boolean> = _muted.asStateFlow()
+
+    private var desktopOverride: Boolean? = null
+
+    /** URLs this renderer asked the extension to mute; unmuting clears every one of them. */
+    private val mutedUrls = LinkedHashSet<String>()
 
     private var attachedView: GeckoView? = null
 
@@ -98,7 +125,7 @@ class GeckoBrowserSession(
     val protection: TabProtectionController = TabProtectionController(id)
 
     /** Content-permission decisions: autoplay allowed, sensitive capabilities denied by default. */
-    val permissions: HyperDmPermissionDelegate = HyperDmPermissionDelegate()
+    val permissions: HyperDmPermissionDelegate = HyperDmPermissionDelegate(BrowserPermissionDelegate())
 
     /** Live guard policy: popup, redirect, and external-launch decisions for this tab. */
     val policy: LiveNavigationPolicyHooks = LiveNavigationPolicyHooks(
@@ -133,6 +160,9 @@ class GeckoBrowserSession(
                     url = url,
                     loading = false,
                 )
+                _urlStack.value = _urlStack.value.commit(url, _state.value.title)
+                _scrollY.value = 0
+                if (_muted.value) notifyMuted(url)
                 // A menu belongs to the document it was raised on; never carry it across a commit.
                 _contextMenuTarget.value = null
                 // Policies invalidate their pending approvals and remember the old document.
@@ -141,6 +171,7 @@ class GeckoBrowserSession(
 
             override fun onTitleChanged(title: String) {
                 _state.value = _state.value.copy(title = title)
+                _urlStack.value = _urlStack.value.updateTitle(title)
             }
 
             override fun onProgressChanged(progress: Int) {
@@ -173,6 +204,11 @@ class GeckoBrowserSession(
 
     init {
         geckoSession.permissionDelegate = permissions
+        geckoSession.scrollDelegate = object : GeckoSession.ScrollDelegate {
+            override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
+                _scrollY.value = scrollY
+            }
+        }
         geckoSession.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLoadRequest(
                 session: GeckoSession,
@@ -225,6 +261,11 @@ class GeckoBrowserSession(
                 router.onProgressChanged(progress)
             }
 
+            override fun onSecurityChange(session: GeckoSession, security: GeckoSession.ProgressDelegate.SecurityInformation) {
+                _state.value = _state.value.copy(
+                    certificate = com.hyperdm.browser.security.SessionCertificateReader.read(security).certificate,
+                )
+            }
             override fun onPageStop(session: GeckoSession, success: Boolean) {
                 _state.value = _state.value.copy(
                     loading = false,
@@ -302,7 +343,10 @@ class GeckoBrowserSession(
     }
 
     override fun loadUrl(url: String) {
+        applyDesktopMode(desktopOverride ?: desktopModeForUrl(url))
         geckoSession.loadUri(url)
+        _scrollY.value = 0
+        if (_muted.value) notifyMuted(url)
         // A new document starts with no title; keeping the old one would attribute the previous
         // page's title (and marker) to this load, especially when a renderer is reused.
         _state.value = _state.value.copy(
@@ -337,5 +381,63 @@ class GeckoBrowserSession(
     fun purgeHistory() {
         geckoSession.purgeHistory()
         _state.value = _state.value.copy(canGoBack = false, canGoForward = false)
+        _urlStack.value = UrlStack()
+    }
+
+    /**
+     * Mutes or unmutes this tab's page audio through the extension bridge.
+     *
+     * Muting remembers every URL the tab visits while muted so the extension can re-apply the
+     * state on each page; unmuting clears all of them. The state is also re-asserted when the
+     * same value is set again (for example on a freshly leased renderer).
+     */
+    fun setMuted(muted: Boolean) {
+        if (_muted.value == muted) {
+            if (muted) notifyMuted(_state.value.url)
+            return
+        }
+        _muted.value = muted
+        if (muted) {
+            notifyMuted(_state.value.url)
+        } else {
+            val urls = mutedUrls.toList()
+            mutedUrls.clear()
+            urls.forEach { url -> onMuteChanged(url, false) }
+        }
+    }
+
+    /** Sets the per-tab desktop override (null follows the per-site/global preference). */
+    fun setDesktopOverride(desktop: Boolean?) {
+        desktopOverride = desktop
+        applyDesktopMode(desktop ?: desktopModeForUrl(_state.value.url))
+    }
+
+    private fun applyDesktopMode(desktop: Boolean) {
+        val settings = geckoSession.settings
+        val viewport = if (desktop) {
+            GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+        } else {
+            GeckoSessionSettings.VIEWPORT_MODE_MOBILE
+        }
+        val userAgent = if (desktop) {
+            GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+        } else {
+            GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+        }
+        if (settings.viewportMode != viewport) settings.setViewportMode(viewport)
+        if (settings.userAgentMode != userAgent) settings.setUserAgentMode(userAgent)
+    }
+
+    private fun notifyMuted(url: String) {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return
+        mutedUrls.remove(trimmed)
+        mutedUrls.add(trimmed)
+        while (mutedUrls.size > MAX_MUTED_URLS) mutedUrls.remove(mutedUrls.first())
+        onMuteChanged(trimmed, true)
+    }
+
+    private companion object {
+        const val MAX_MUTED_URLS = 32
     }
 }

@@ -1,6 +1,7 @@
 package com.hyperdm.media
 
 import com.hyperdm.core.media.MediaObservation
+import com.hyperdm.media.manifest.EnrichedManifest
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,6 +16,9 @@ class MediaCatalogTest {
         documentId: String? = "doc-a",
         statusCode: Int = 200,
         contentLength: Long? = null,
+        contentRange: String? = null,
+        totalLength: Long? = null,
+        isSegment: Boolean = false,
     ) = MediaObservation(
         url = url,
         contentType = contentType,
@@ -24,6 +28,9 @@ class MediaCatalogTest {
         contentLength = contentLength,
         contentDisposition = null,
         resourceType = "media",
+        contentRange = contentRange,
+        totalLength = totalLength,
+        isSegment = isSegment,
     )
 
     @Test
@@ -362,5 +369,248 @@ class MediaCatalogTest {
         assertFalse(candidate.confirmed)
         assertEquals(Availability.UNSUPPORTED, candidate.availability)
         assertEquals(0, catalog.confirmedCount.value)
+    }
+
+    // --- segments, partial ranges and enrichment ---------------------------------
+
+    @Test
+    fun segmentMimeTypesAndFlagsNeverInflateConfirmedCount() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(url = "https://media.example/seg-001.ts", contentType = "video/mp2t", contentLength = 225_000L))
+        catalog.observe(observation(url = "https://media.example/seg-002.m4s", contentType = "video/iso.segment", contentLength = 225_000L))
+        catalog.observe(observation(url = "https://media.example/00001.ts", contentType = "video/mp2t", contentLength = 225_000L))
+        catalog.observe(observation(url = "https://media.example/chunk_12.mp4", contentType = "video/mp4", isSegment = true))
+        catalog.observe(observation(url = "https://media.example/video.mp4", contentType = "video/mp4", contentLength = 104_857_600L))
+
+        assertEquals(1, catalog.candidates.value.size)
+        assertEquals("https://media.example/video.mp4", catalog.candidates.value.single().url)
+        assertEquals(1, catalog.confirmedCount.value)
+    }
+
+    @Test
+    fun partial206UsesContentRangeTotalInsteadOfChunkLength() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(
+            observation(
+                statusCode = 206,
+                contentLength = 230_400L,
+                contentRange = "bytes 0-230399/104857600",
+                totalLength = 104_857_600L,
+            ),
+        )
+
+        val candidate = catalog.candidates.value.single()
+        assertEquals(104_857_600L, candidate.contentLength)
+        assertEquals(1, catalog.confirmedCount.value)
+    }
+
+    @Test
+    fun partial206WithoutTotalDoesNotClaimChunkAsFullSize() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(statusCode = 206, contentLength = 230_400L))
+
+        val candidate = catalog.candidates.value.single()
+        assertEquals(null, candidate.contentLength)
+
+        // A later range response with Content-Range fills in the real full size.
+        catalog.observe(
+            observation(
+                statusCode = 206,
+                contentLength = 230_400L,
+                contentRange = "bytes 230400-460799/104857600",
+                totalLength = 104_857_600L,
+            ),
+        )
+        assertEquals(104_857_600L, catalog.candidates.value.single().contentLength)
+        assertEquals(1, catalog.candidates.value.size)
+        assertEquals(1, catalog.confirmedCount.value)
+    }
+
+    @Test
+    fun repeatedRangeObservationsDeduplicateByUrlAndKeepLargestSize() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(statusCode = 206, contentLength = 225_000L, totalLength = 50_000_000L))
+        catalog.observe(observation(statusCode = 206, contentLength = 225_000L, totalLength = 100_000_000L))
+        catalog.observe(observation(statusCode = 206, contentLength = 225_000L))
+
+        assertEquals(1, catalog.candidates.value.size)
+        assertEquals(100_000_000L, catalog.candidates.value.single().contentLength)
+        assertEquals(1, catalog.confirmedCount.value)
+    }
+
+    @Test
+    fun enrichedVodManifestBecomesConfirmedWhileLiveAndDrmStayUnavailable() = runTest {
+        val catalog = MediaCatalog.empty()
+        val vod = observation(url = "https://media.example/master.m3u8", contentType = "application/vnd.apple.mpegurl")
+        val live = observation(url = "https://media.example/live.m3u8", contentType = "application/vnd.apple.mpegurl")
+        val drm = observation(url = "https://media.example/drm.mpd", contentType = "application/dash+xml")
+        catalog.observe(vod)
+        catalog.observe(live)
+        catalog.observe(drm)
+        assertEquals(0, catalog.confirmedCount.value)
+
+        val byUrl = catalog.candidates.value.associateBy { it.url }
+        catalog.applyEnrichment(
+            byUrl.getValue(vod.url).id,
+            EnrichedManifest(
+                variants = listOf(
+                    com.hyperdm.media.MediaVariant(vod.url, "720p", bandwidth = 2_000_000),
+                    com.hyperdm.media.MediaVariant(vod.url, "1080p", bandwidth = 5_000_000),
+                ),
+                availability = Availability.AVAILABLE,
+                status = "Ready to download",
+                durationMs = 120_000L,
+                estimatedSizeBytes = 30_000_000L,
+            ),
+        )
+        catalog.applyEnrichment(
+            byUrl.getValue(live.url).id,
+            EnrichedManifest(availability = Availability.LIVE, status = "Live"),
+        )
+        catalog.applyEnrichment(
+            byUrl.getValue(drm.url).id,
+            EnrichedManifest(availability = Availability.DRM, status = "DRM"),
+        )
+
+        val updated = catalog.candidates.value.associateBy { it.url }
+        assertTrue(updated.getValue(vod.url).confirmed)
+        assertEquals(Availability.AVAILABLE, updated.getValue(vod.url).availability)
+        assertEquals(2, updated.getValue(vod.url).variants.size)
+        assertEquals(120_000L, updated.getValue(vod.url).durationMs)
+        assertEquals(30_000_000L, updated.getValue(vod.url).estimatedSizeBytes)
+        assertFalse(updated.getValue(live.url).confirmed)
+        assertEquals(Availability.LIVE, updated.getValue(live.url).availability)
+        assertEquals(Availability.DRM, updated.getValue(drm.url).availability)
+        assertEquals(1, catalog.confirmedCount.value)
+
+        // A repeated wire observation must not demote the promoted manifest.
+        catalog.observe(vod)
+        assertTrue(catalog.candidates.value.first { it.url == vod.url }.confirmed)
+        assertEquals(Availability.AVAILABLE, catalog.candidates.value.first { it.url == vod.url }.availability)
+    }
+
+    // --- accounting ----------------------------------------------------------
+
+    @Test
+    fun tallyCountsAdmittedMediaAndDownloadable() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(url = "https://media.example/a.mp4"))
+
+        val tally = catalog.tally.value
+        assertEquals(1, tally.intercepted)
+        assertEquals(0, tally.segments)
+        assertEquals(0, tally.nonMedia)
+        assertEquals(0, tally.nonSuccess)
+        assertEquals(1, tally.admitted)
+        assertEquals(1, tally.downloadable)
+        assertFalse(tally.hidesAnything)
+    }
+
+    @Test
+    fun tallyAttributesEveryRejectionToAReason() = runTest {
+        val catalog = MediaCatalog.empty()
+        // One accepted direct file, then one of each rejection.
+        catalog.observe(observation(url = "https://media.example/a.mp4"))
+        catalog.observe(observation(url = "https://media.example/seg-1.ts", contentType = "video/mp2t"))
+        catalog.observe(observation(url = "https://media.example/page.html", contentType = "text/html"))
+        catalog.observe(observation(url = "https://media.example/b.mp4", statusCode = 403))
+
+        val tally = catalog.tally.value
+        assertEquals(4, tally.intercepted)
+        assertEquals(1, tally.segments)
+        assertEquals(1, tally.nonMedia)
+        assertEquals(1, tally.nonSuccess)
+        assertEquals(1, tally.admitted)
+        // Every intercepted response is either admitted or attributed to exactly one reason.
+        assertEquals(tally.intercepted, tally.admitted + tally.dropped)
+    }
+
+    @Test
+    fun tallyFlagsSegmentByNameEvenWithAPlayableContentType() = runTest {
+        val catalog = MediaCatalog.empty()
+        // A chunk served as video/mp4 is still a chunk; it must not be counted as non-media.
+        catalog.observe(observation(url = "https://media.example/chunk-12.mp4", contentType = "video/mp4"))
+
+        val tally = catalog.tally.value
+        assertEquals(1, tally.intercepted)
+        assertEquals(1, tally.segments)
+        assertEquals(0, tally.nonMedia)
+        assertEquals(0, tally.admitted)
+        assertEquals(emptyList<MediaCandidate>(), catalog.candidates.value)
+    }
+
+    @Test
+    fun tallyCountsRepeatedUrlAsDuplicateWithoutDoubleCountingRejections() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(url = "https://media.example/a.mp4"))
+        catalog.observe(observation(url = "https://media.example/a.mp4"))
+
+        val tally = catalog.tally.value
+        assertEquals(2, tally.intercepted)
+        assertEquals(1, tally.duplicates)
+        assertEquals(1, tally.admitted)
+        // A duplicate merged into an existing candidate; it is not a *rejected* response.
+        assertEquals(0, tally.rejected)
+        assertEquals(tally.intercepted, tally.admitted + tally.dropped)
+    }
+
+    @Test
+    fun tallyCountsLateResponseFromAnAbandonedDocument() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(url = "https://media.example/old.mp4", documentId = "doc-a"))
+        catalog.reset("doc-b")
+        catalog.observe(observation(url = "https://media.example/late.mp4", documentId = "doc-a"))
+
+        val tally = catalog.tally.value
+        assertEquals(1, tally.staleDocument)
+        assertEquals(0, tally.admitted)
+        assertEquals(emptyList<MediaCandidate>(), catalog.candidates.value)
+    }
+
+    @Test
+    fun tallyResetsWithTheDocument() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observe(observation(url = "https://media.example/seg-1.ts", contentType = "video/mp2t"))
+        assertEquals(1, catalog.tally.value.segments)
+
+        catalog.reset("doc-b")
+
+        assertEquals(MediaTally.EMPTY, catalog.tally.value)
+    }
+
+    @Test
+    fun tallyDoesNotCountDeclaredMediaAsIntercepted() = runTest {
+        val catalog = MediaCatalog.empty()
+        catalog.observeDeclared(declared(contentType = "video/mp4"))
+
+        val tally = catalog.tally.value
+        assertEquals(1, tally.declared)
+        // A declaration is not a wire response: the header's "intercepted" must not include it.
+        assertEquals(0, tally.intercepted)
+        assertEquals(0, tally.downloadable)
+    }
+
+    @Test
+    fun tallyDominantReasonPicksTheLargestRejection() = runTest {
+        val catalog = MediaCatalog.empty()
+        repeat(3) { index ->
+            catalog.observe(
+                observation(url = "https://media.example/seg-$index.ts", contentType = "video/mp2t"),
+            )
+        }
+        catalog.observe(observation(url = "https://media.example/page.html", contentType = "text/html"))
+
+        assertEquals(RejectReason.SEGMENT, catalog.tally.value.dominantReason())
+        assertTrue(catalog.tally.value.hidesAnything)
+    }
+
+    @Test
+    fun tallyOfEmptyCatalogReportsNoGap() = runTest {
+        val catalog = MediaCatalog.empty()
+
+        val tally = catalog.tally.value
+        assertEquals(MediaTally.EMPTY, tally)
+        assertFalse(tally.hidesAnything)
+        assertEquals(null, tally.dominantReason())
     }
 }

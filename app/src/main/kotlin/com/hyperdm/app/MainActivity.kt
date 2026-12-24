@@ -8,6 +8,9 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
+import androidx.activity.viewModels
+import androidx.lifecycle.lifecycleScope
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContentTransitionScope
@@ -72,6 +75,7 @@ import com.hyperdm.app.manage.ManageViewModel
 import com.hyperdm.app.manage.PendingShare
 import com.hyperdm.app.settings.SettingsHubScreen
 import com.hyperdm.app.settings.ai.AiRankingScreen
+import com.hyperdm.app.settings.browser.BrowserSettingsScreen
 import com.hyperdm.app.settings.site.SiteControlsScreen
 import com.hyperdm.app.settings.site.SiteControlsViewModel
 import com.hyperdm.app.settings.transfers.TransferSettingsScreen
@@ -95,9 +99,36 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var schedulerStore: SchedulerStore
+    private val browserViewModel: BrowserViewModel by viewModels()
+    private var canFinishOnBack: () -> Boolean = { true }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this) {
+            if (!canFinishOnBack()) {
+                // Let page/fullscreen/detail navigation consume Back instead of exiting early.
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                isEnabled = true
+                return@addCallback
+            }
+            if (!browserViewModel.hasClearOnExitSelection()) {
+                finish()
+                return@addCallback
+            }
+            isEnabled = false
+            lifecycleScope.launch {
+                val result = browserViewModel.clearDataOnExit()
+                if (result.isSuccess) {
+                    finish()
+                } else {
+                    // Do not finish after a failed wipe: tabs and metadata remain untouched.
+                    Toast.makeText(this@MainActivity, R.string.clear_on_exit_failed, Toast.LENGTH_LONG).show()
+                    isEnabled = true
+                }
+            }
+        }
         requestNotificationPermission()
         handleSendIntent(intent)
         handleViewIntent(intent)
@@ -107,7 +138,7 @@ class MainActivity : ComponentActivity() {
             HyperDMTheme {
                 val context = LocalContext.current
                 LaunchedEffect(Unit) { FixtureServer.start(context) }
-                AppNav(siteControlStore, tabManager, schedulerStore)
+                AppNav(siteControlStore, tabManager, schedulerStore) { canFinishOnBack = it }
             }
         }
     }
@@ -190,10 +221,15 @@ private fun AppNav(
     siteControlStore: SiteControlStore,
     tabManager: TabManager,
     schedulerStore: SchedulerStore,
+    onExitBoundaryChanged: (() -> Boolean) -> Unit,
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    onExitBoundaryChanged {
+        navController.currentBackStackEntry?.destination?.route == ROUTE_BROWSER &&
+            navController.previousBackStackEntry == null
+    }
     // The browser can take over the whole screen; its bottom navigation is part of that.
     var browserFullscreen by rememberSaveable { mutableStateOf(false) }
 
@@ -278,6 +314,8 @@ private fun AppNav(
                     onOpenPageResources = { navController.navigate(ROUTE_PAGE_RESOURCES) },
                     onOpenQr = { navController.navigate(ROUTE_QR) },
                     onOpenClearData = { navController.navigate(ROUTE_CLEAR_DATA) },
+                    onOpenPrivacy = { openDetail("settings/privacy") },
+                    onManageFilters = { openDetail("settings/filters") },
                     onOpenPlayer = { url ->
                         PendingPlayerUrl.set(url)
                         navController.navigate(ROUTE_PLAYER)
@@ -349,10 +387,24 @@ private fun AppNav(
                     onOpenAiRanking = { openDetail(ROUTE_AI_RANKING) },
                     onOpenDownloads = { go(ROUTE_DOWNLOADS) },
                     onOpenSiteProtection = { openDetail(ROUTE_SITE_CONTROLS) },
+                    onOpenPrivacy = { openDetail("settings/privacy") },
+                    onManageFilters = { openDetail("settings/filters") },
                     onOpenTransfers = { openDetail(ROUTE_TRANSFERS) },
                     onOpenAbout = { openDetail(ROUTE_ABOUT) },
+                    onOpenSearchEngine = { openDetail(ROUTE_SEARCH_ENGINE) },
+                    onOpenBrowserSettings = { openDetail(ROUTE_BROWSER_SETTINGS) },
+                    onOpenMediaDetection = { openDetail(ROUTE_MEDIA_DETECTION) },
                     versionLabel = "${stringResource(R.string.app_name)} ${BuildConfig.VERSION_NAME}",
                 )
+            }
+            composable("settings/privacy") {
+                com.hyperdm.app.settings.site.PrivacySettingsScreen(
+                    onBack = { navController.popBackStack() },
+                    onManageFilters = { openDetail("settings/filters") },
+                )
+            }
+            composable("settings/filters") {
+                com.hyperdm.app.settings.site.FilterManagementScreen(onBack = { navController.popBackStack() })
             }
             composable(ROUTE_ABOUT) {
                 com.hyperdm.app.settings.AboutScreen(
@@ -380,6 +432,19 @@ private fun AppNav(
             }
             composable(ROUTE_TRANSFERS) {
                 TransferSettingsScreen(onBack = { navController.popBackStack() })
+            }
+            composable(ROUTE_SEARCH_ENGINE) {
+                com.hyperdm.app.settings.search.SearchSettingsScreen(
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(ROUTE_BROWSER_SETTINGS) {
+                BrowserSettingsScreen(onBack = { navController.popBackStack() })
+            }
+            composable(ROUTE_MEDIA_DETECTION) {
+                com.hyperdm.app.settings.media.MediaDetectionSettingsScreen(
+                    onBack = { navController.popBackStack() },
+                )
             }
             composable(ROUTE_AI_RANKING) {
                 AiRankingScreen()
@@ -483,7 +548,15 @@ private fun AppNav(
 
 /** Routes that are pushed on top of the Settings hub. */
 private val DETAIL_ROUTES =
-    setOf(ROUTE_AI_RANKING, ROUTE_SITE_CONTROLS, ROUTE_TRANSFERS, ROUTE_ABOUT)
+    setOf(
+        ROUTE_AI_RANKING,
+        ROUTE_SITE_CONTROLS,
+        ROUTE_TRANSFERS,
+        ROUTE_SEARCH_ENGINE,
+        ROUTE_BROWSER_SETTINGS,
+        ROUTE_MEDIA_DETECTION,
+        ROUTE_ABOUT,
+    )
 
 /**
  * Routes that cover the whole screen. The app bottom navigation is hidden on these screens so
@@ -589,6 +662,9 @@ private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_AI_RANKING = "settings/ai-ranking"
 private const val ROUTE_SITE_CONTROLS = "settings/site-controls"
 private const val ROUTE_TRANSFERS = "settings/transfers"
+private const val ROUTE_SEARCH_ENGINE = "settings/search-engine"
+private const val ROUTE_BROWSER_SETTINGS = "settings/browser"
+private const val ROUTE_MEDIA_DETECTION = "settings/media-detection"
 private const val ROUTE_ABOUT = "settings/about"
 private const val ROUTE_MANAGE = "manage"
 private const val ROUTE_BOOKMARKS = "feature/bookmarks"

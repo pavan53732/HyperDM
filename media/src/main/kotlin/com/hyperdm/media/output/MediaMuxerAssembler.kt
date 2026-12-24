@@ -6,41 +6,27 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import com.hyperdm.core.network.HttpClient
 import com.hyperdm.core.network.RequestContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-/**
- * Lossless sample-copy remuxer for HLS/DASH segmented output.
- *
- * Reassembles one output stream per [StreamPlan] (video first, then audio/subtitle) into an
- * MP4 container using [MediaExtractor] + [MediaMuxer]. Sample data is copied verbatim — there
- * is no [MediaCodec] decode/re-encode, so quality is preserved and CPU cost is minimal.
- *
- * Each [StreamPlan.segment] URI is fetched over HTTP (respecting [ByteRange]) into a per-stream
- * staging file; the init segment precedes the first segment, matching the planner's contract.
- * MediaExtractor then demuxes each staging file and MediaMuxer interleaves the selected tracks
- * into [targetFile].
- *
- * Constraints honored:
- *  - init segment is fetched before a stream's first segment;
- *  - segments keep strict playlist order within a stream;
- *  - each stream is demuxed by its own extractor, so discontinuity boundaries start cleanly;
- *  - only sample data is copied — no decode/re-encode.
- *
- * This is a device-side implementation: [MediaExtractor]/[MediaMuxer] are Android framework
- * APIs and require a real device or emulator to execute. The JVM test suite cannot exercise
- * them, so correctness here is verified by compilation and by the existing pure unit tests.
- */
-class MediaMuxerAssembler private constructor(
-    private val http: HttpClient,
-) : MediaAssembler {
+/** Local inputs for one stream. Null segment entries are intentional gaps from an approved partial merge. */
+data class StagedStream(
+    val kind: TrackKind,
+    val init: File?,
+    val segments: List<File?>,
+)
 
-    constructor() : this(HttpClient())
+/** Lossless sample-copy assembler. URL fetching and media assembly remain in `:media`; orchestration is in `:app`. */
+class MediaMuxerAssembler constructor(
+    private val http: HttpClient = HttpClient(),
+    private val referrer: String? = null,
+) : MediaAssembler {
 
     override suspend fun assemble(
         plan: AssemblyPlan,
@@ -48,11 +34,45 @@ class MediaMuxerAssembler private constructor(
         onProgress: suspend (done: Long, total: Long) -> Unit,
     ): AssemblyResult {
         val target = File(targetFile)
+        val scratch = File(target.parentFile, ".fetch-${target.nameWithoutExtension}-${System.nanoTime()}").apply { mkdirs() }
+        return try {
+            val streams = plan.streams.mapIndexed { index, stream ->
+                val combined = File(scratch, "stream-$index.bin")
+                FileOutputStream(combined).use { output ->
+                    stream.init?.let { fetchInto(it.uri, it.byteRange, output) }
+                    stream.segments.forEach { fetchInto(it.uri, it.byteRange, output) }
+                }
+                StagedStream(stream.kind, init = null, segments = listOf(combined))
+            }
+            assembleStaged(
+                streams = streams,
+                targetFile = targetFile,
+                onProgress = onProgress,
+                mpegTsFallback = plan.containerHint == ContainerKind.MPEG_TS,
+            ).also { scratch.deleteRecursively() }
+        } catch (e: IOException) {
+            scratch.deleteRecursively()
+            AssemblyResult.Failed("Media segments could not be fetched")
+        }
+    }
+
+    /**
+     * Assembles durable part files downloaded by `:downloads` and staged by `:app`. Missing segments
+     * are skipped only when the caller has already approved a partial merge. The muxer writes to a
+     * temporary output and atomically moves it into place; all scratch files are always released.
+     */
+    suspend fun assembleStaged(
+        streams: List<StagedStream>,
+        targetFile: String,
+        onProgress: suspend (done: Long, total: Long) -> Unit,
+        mpegTsFallback: Boolean = false,
+    ): AssemblyResult {
+        val target = File(targetFile)
         target.parentFile?.mkdirs()
-
-        val stagingDir = File(target.parentFile, ".muxer-stage-${System.currentTimeMillis()}")
-        stagingDir.mkdirs()
-
+        val stagingDir = File(target.parentFile, ".muxer-stage-${target.nameWithoutExtension}-${System.nanoTime()}")
+        if (!stagingDir.mkdirs() && !stagingDir.isDirectory) {
+            return AssemblyResult.Failed("Could not create media staging")
+        }
         val extractors = mutableListOf<MediaExtractor>()
         val stagingFiles = mutableListOf<File>()
         var muxer: MediaMuxer? = null
@@ -60,165 +80,123 @@ class MediaMuxerAssembler private constructor(
         var part: File? = null
 
         return try {
-            // Phase 1: fetch each stream's init segment then its media segments, in playlist
-            // order, into a per-stream staging file. Staging filenames include the stream index
-            // so per-kind streams never collide and each file is independently deletable.
-            for ((index, stream) in plan.streams.withIndex()) {
+            for ((index, stream) in streams.withIndex()) {
                 val staging = File(stagingDir, "stream-${index}-${stream.kind.name.lowercase()}.bin")
-                fetchStream(stream, staging)
+                var samples = 0
+                FileOutputStream(staging, false).use { output ->
+                    stream.init?.takeIf { it.isFile }?.let { appendChecked(it, output) }
+                    stream.segments.filterNotNull().forEach {
+                        appendChecked(it, output)
+                        samples++
+                    }
+                }
+                if (samples == 0) return AssemblyResult.Failed("No downloaded parts remain for a selected stream")
                 stagingFiles += staging
             }
 
-            // Phase 2: open an extractor per stream, select the track matching the stream kind,
-            // and register every selected track with the muxer before starting it.
-            part = File(target.parentFile, ".muxer-part-${System.currentTimeMillis()}.mp4")
+            part = File(target.parentFile, ".muxer-part-${target.nameWithoutExtension}-${System.nanoTime()}.mp4")
             muxer = MediaMuxer(part.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val trackJobs = mutableListOf<TrackJob>()
-
-            for ((index, stream) in plan.streams.withIndex()) {
-                val staging = stagingFiles[index]
+            for ((index, stream) in streams.withIndex()) {
                 val extractor = MediaExtractor().apply {
-                    setDataSource(staging.absolutePath)
+                    setDataSource(stagingFiles[index].absolutePath)
                     extractors += this
                 }
                 val trackIndex = selectTrackIndex(extractor, stream.kind) ?: continue
                 extractor.selectTrack(trackIndex)
                 val format = extractor.getTrackFormat(trackIndex)
-
-                // Guard against subtitle formats MP4 MediaMuxer cannot accept (e.g. WebVTT).
                 val mime = format.getString(MediaFormat.KEY_MIME) ?: ""
-                if (stream.kind == TrackKind.SUBTITLE && mime.startsWith("text/", ignoreCase = true)) {
-                    if (!isMp4SubtitleMime(mime)) continue
+                if (stream.kind == TrackKind.SUBTITLE && mime.startsWith("text/", true) && !isMp4SubtitleMime(mime)) {
+                    continue
                 }
-
-                val muxerTrack = muxer.addTrack(format)
-                trackJobs += TrackJob(muxerTrack, extractor, trackIndex)
+                trackJobs += TrackJob(muxer.addTrack(format), extractor, trackIndex)
             }
+            if (trackJobs.isEmpty()) return AssemblyResult.Failed("No supported media tracks were found")
 
-            if (trackJobs.isEmpty()) {
-                releaseMuxer(muxer)
-                muxer = null
-                return AssemblyResult.Failed(
-                    "no tracks matching ${plan.streams.map { it.kind }.joinToString(",")} " +
-                        "found in the staged segments",
-                )
-            }
-
-            // Phase 3: start the muxer, then copy samples per track. All tracks are registered
-            // before start(); each extractor yields its samples in PTS order, which MediaMuxer
-            // interleaves into a single output.
             muxer.start()
             started = true
-            var totalDone = 0L
-            val totalEstimate = plan.streams.sumOf { stream ->
-                (stream.init?.byteRange?.length ?: 0L) +
-                    stream.segments.sumOf { it.byteRange?.length ?: 0L }
-            }
-            var lastProgressMs = System.currentTimeMillis()
-            val progressThrottleMs = 250L
-            for (job in trackJobs) {
-                totalDone += copySamples(
-                    muxer,
-                    job,
-                    totalDone,
-                    totalEstimate,
-                    { done, total ->
-                        val now = System.currentTimeMillis()
-                        if (now - lastProgressMs >= progressThrottleMs || done >= total) {
-                            lastProgressMs = now
-                            onProgress(done, total)
-                        }
-                    },
-                )
-            }
+            var done = 0L
+            val total = stagingFiles.sumOf { it.length() }.coerceAtLeast(1L)
+            for (job in trackJobs) done += copySamples(muxer, job, done, total, onProgress)
+            onProgress(total, total)
             muxer.stop()
             started = false
             muxer.release()
             muxer = null
-
-            // Move the finished part file into place.
             Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             part = null
-
             AssemblyResult.Completed(target.absolutePath, target.length())
-        } catch (e: IOException) {
-            AssemblyResult.Failed(e.message ?: e.toString())
-        } catch (e: IllegalStateException) {
-            AssemblyResult.Failed("media assembly failed: ${e.message ?: e.javaClass.simpleName}")
-        } catch (e: IllegalArgumentException) {
-            AssemblyResult.Failed("media assembly failed: ${e.message ?: e.javaClass.simpleName}")
+        } catch (_: IOException) {
+            AssemblyResult.Failed("Media assembly could not read or write its staging files")
+        } catch (_: IllegalStateException) {
+            if (mpegTsFallback && streams.size == 1 && streams.single().kind == TrackKind.VIDEO) {
+                runCatching {
+                    val fallback = File(target.parentFile, target.nameWithoutExtension + ".ts")
+                    stagingFiles.single().inputStream().use { input ->
+                        fallback.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    AssemblyResult.Completed(fallback.absolutePath, fallback.length())
+                }.getOrElse { AssemblyResult.Failed("Media conversion failed and MPEG-TS fallback could not be saved") }
+            } else {
+                AssemblyResult.Failed("Media conversion failed")
+            }
+        } catch (_: IllegalArgumentException) {
+            AssemblyResult.Failed("The selected media tracks cannot be merged")
         } finally {
             if (started) {
-                try { muxer?.stop() } catch (_: IllegalStateException) {}
-                started = false
+                runCatching { muxer?.stop() }
             }
-            muxer?.let { it.release() }
-            muxer = null
-            extractors.forEach { it.release() }
-            stagingFiles.forEach { it.delete() }
-            stagingDir.delete()
-            part?.let { it.delete() }
+            runCatching { muxer?.release() }
+            extractors.forEach { runCatching { it.release() } }
+            part?.delete()
+            stagingDir.deleteRecursively()
         }
     }
 
-    /** Fetches one stream's init segment (if any) followed by its segments, in playlist order. */
-    private suspend fun fetchStream(stream: StreamPlan, staging: File) {
-        FileOutputStream(staging, false).use { out ->
-            stream.init?.let { init ->
-                val range = init.byteRange
-                fetchRange(init.uri, range?.offset, range?.length, out)
-            }
-            for (segment in stream.segments) {
-                val range = segment.byteRange
-                fetchRange(segment.uri, range?.offset, range?.length, out)
+    private suspend fun appendChecked(source: File, output: FileOutputStream) {
+        source.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                output.write(buffer, 0, count)
             }
         }
     }
 
-    /** Fetches one byte range (or the whole resource when no range is declared) into [out]. */
-    private suspend fun fetchRange(
-        uri: String,
-        offset: Long?,
-        length: Long?,
-        out: OutputStream,
-    ) {
+    private suspend fun fetchInto(uri: String, range: ByteRange?, output: FileOutputStream) {
         http.withTransferResponse(
-            RequestContext(uri),
-            offset = offset ?: 0,
-            rangeLength = length,
-            consume = { response ->
-                if (response.code !in 200..299) {
-                    throw IOException("segment fetch failed: HTTP ${response.code}")
+            RequestContext(uri, referrer = referrer),
+            offset = range?.offset ?: 0,
+            rangeLength = range?.length,
+        ) { response ->
+            if (response.code !in 200..299) throw IOException("Segment fetch failed")
+            response.body?.byteStream()?.use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
                 }
-                response.body?.byteStream()?.use { input ->
-                    input.copyTo(out, 8192)
-                }
-            },
-        )
+            }
+        }
     }
 
-    /**
-     * Selects the first track whose MIME type matches [kind]. Returns null when the stream's
-     * content has no matching track (e.g. an audio-only rendition placed in a video stream).
-     */
     private fun selectTrackIndex(extractor: MediaExtractor, kind: TrackKind): Int? {
         val prefix = when (kind) {
             TrackKind.VIDEO -> "video/"
             TrackKind.AUDIO -> "audio/"
             TrackKind.SUBTITLE -> "text/"
         }
-        for (i in 0 until extractor.trackCount) {
-            val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: ""
-            if (mime.startsWith(prefix, ignoreCase = true)) return i
+        for (index in 0 until extractor.trackCount) {
+            val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME) ?: ""
+            if (mime.startsWith(prefix, ignoreCase = true)) return index
         }
         return null
     }
 
-    /**
-     * Copies every sample of [job] verbatim from the extractor to [muxer]. Samples are read
-     * with [MediaExtractor.readSampleData] and written with [MediaMuxer.writeSampleData] — no
-     * decoding or re-encoding occurs. Returns the number of bytes copied.
-     */
     private suspend fun copySamples(
         muxer: MediaMuxer,
         job: TrackJob,
@@ -227,9 +205,7 @@ class MediaMuxerAssembler private constructor(
         onProgress: suspend (done: Long, total: Long) -> Unit,
     ): Long {
         val extractor = job.extractor
-        // readSampleData(buffer, 0) does not advance buffer.position(), so size the buffer by
-        // KEY_MAX_INPUT_SIZE (min 1 MiB) and reset position/limit explicitly around each sample.
-        val format = job.extractor.getTrackFormat(job.sourceTrack)
+        val format = extractor.getTrackFormat(job.sourceTrack)
         val maxInputSize = (if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
             format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
         } else {
@@ -238,10 +214,9 @@ class MediaMuxerAssembler private constructor(
         val buffer = ByteBuffer.allocateDirect(maxInputSize)
         val info = MediaCodec.BufferInfo()
         var copied = 0L
-        var done = baseDone
-        var lastProgressMs = System.currentTimeMillis()
-        val progressThrottleMs = 250L
+        var lastProgress = 0L
         while (true) {
+            currentCoroutineContext().ensureActive()
             buffer.clear()
             val size = extractor.readSampleData(buffer, 0)
             if (size < 0) break
@@ -250,43 +225,25 @@ class MediaMuxerAssembler private constructor(
             info.offset = 0
             info.size = size
             val pts = extractor.sampleTime
-            // Skip samples with negative presentation times (e.g. pre-roll / garbage samples).
             if (pts >= 0) {
                 info.presentationTimeUs = pts
                 info.flags = extractor.sampleFlags
                 muxer.writeSampleData(job.muxerTrack, buffer, info)
             }
             copied += size
-            done += size
-            val now = System.currentTimeMillis()
-            if (now - lastProgressMs >= progressThrottleMs) {
-                lastProgressMs = now
-                onProgress(done, totalEstimate)
+            val now = System.nanoTime()
+            if (now - lastProgress >= 250_000_000L) {
+                lastProgress = now
+                onProgress(baseDone + copied, totalEstimate)
             }
             extractor.advance()
         }
         return copied
     }
 
-    private fun releaseMuxer(muxer: MediaMuxer?) {
-        if (muxer == null) return
-        try { muxer.stop() } catch (_: IllegalStateException) {}
-        muxer.release()
-    }
+    private fun isMp4SubtitleMime(mime: String): Boolean =
+        mime.equals("text/mp4v", true) || mime.equals("application/ttml+xml", true) ||
+            mime.equals("application/x-subrip", true)
 
-    /** True when the subtitle MIME type is acceptable in an MP4 container via MediaMuxer. */
-    private fun isMp4SubtitleMime(mime: String): Boolean {
-        return mime.equals("text/mp4v", ignoreCase = true) ||
-            mime.equals("application/ttml+xml", ignoreCase = true) ||
-            mime.equals("application/x-subrip", ignoreCase = true)
-    }
-
-    private data class TrackJob(
-        /** The track index assigned by MediaMuxer.addTrack. */
-        val muxerTrack: Int,
-        /** The extractor yielding this track's samples in PTS order. */
-        val extractor: MediaExtractor,
-        /** The source track index within the extractor (NOT the output track). */
-        val sourceTrack: Int,
-    )
+    private data class TrackJob(val muxerTrack: Int, val extractor: MediaExtractor, val sourceTrack: Int)
 }

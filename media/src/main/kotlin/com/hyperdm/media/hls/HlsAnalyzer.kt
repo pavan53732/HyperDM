@@ -70,6 +70,7 @@ object HlsAnalyzer {
 
         uri?.let { ensureAuthorized(policy, it, "media playlist") }
         media.segments.forEach { ensureAuthorized(policy, it.uri, "segment") }
+        media.keys.forEach { key -> key.uri?.let { ensureAuthorized(policy, it, "encryption key") } }
         media.initSegment?.let { ensureAuthorized(policy, it.uri, "initialization segment") }
 
         return HlsAnalysisResult.PlanReady(buildPlan(media, variant))
@@ -120,7 +121,6 @@ object HlsAnalyzer {
     private fun HlsKeyInfo.reason(): HlsUnsupportedReason? = when {
         isDrm -> HlsUnsupportedReason.DRM
         method == "SAMPLE-AES" -> HlsUnsupportedReason.SAMPLE_AES_ENCRYPTED
-        method == "AES-128" -> HlsUnsupportedReason.AES128_ENCRYPTED
         else -> null
     }
 }

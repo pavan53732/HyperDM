@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Web
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,7 +63,12 @@ import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 /** Stable row ids; navigation wiring keys off these instead of display titles. */
 object SettingsItemIds {
     const val AI_RANKING = "ai-ranking"
+    const val SEARCH_ENGINE = "search-engine"
+    const val BROWSER_SETTINGS = "browser-settings"
+    const val MEDIA_DETECTION = "media-detection"
     const val SITE_PROTECTION = "site-protection"
+    const val PRIVACY = "privacy"
+    const val FILTERS = "filters"
     const val SAVE_LOCATION = "save-location"
     const val TRANSFERS = "transfers"
     const val VERSION = "version"
@@ -102,6 +108,36 @@ fun settingsItems(versionLabel: String = "HyperDM"): List<SettingsItem> = listOf
         id = SettingsItemIds.SITE_PROTECTION,
         title = UiText.of(R.string.settings_site_title),
         subtitle = UiText.of(R.string.settings_site_subtitle),
+        group = SettingsGroups.BROWSING,
+    ),
+    SettingsItem(
+        id = SettingsItemIds.SEARCH_ENGINE,
+        title = UiText.of(R.string.settings_search_engine_title),
+        subtitle = UiText.of(R.string.settings_search_engine_subtitle),
+        group = SettingsGroups.BROWSING,
+    ),
+    SettingsItem(
+        id = SettingsItemIds.BROWSER_SETTINGS,
+        title = UiText.of(R.string.settings_browser_title),
+        subtitle = UiText.of(R.string.settings_browser_subtitle),
+        group = SettingsGroups.BROWSING,
+    ),
+    SettingsItem(
+        id = SettingsItemIds.MEDIA_DETECTION,
+        title = UiText.of(R.string.settings_media_detection_title),
+        subtitle = UiText.of(R.string.settings_media_detection_subtitle),
+        group = SettingsGroups.BROWSING,
+    ),
+    SettingsItem(
+        id = SettingsItemIds.PRIVACY,
+        title = UiText.of(R.string.privacy_title),
+        subtitle = UiText.of(R.string.privacy_save_data_description),
+        group = SettingsGroups.BROWSING,
+    ),
+    SettingsItem(
+        id = SettingsItemIds.FILTERS,
+        title = UiText.of(R.string.filter_manage),
+        subtitle = UiText.of(R.string.filter_supported_syntax),
         group = SettingsGroups.BROWSING,
     ),
     SettingsItem(
@@ -153,20 +189,35 @@ fun SettingsHubScreen(
     onOpenAiRanking: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSiteProtection: () -> Unit = {},
+    onOpenPrivacy: () -> Unit = {},
+    onManageFilters: () -> Unit = {},
     onOpenTransfers: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
+    onOpenSearchEngine: () -> Unit = {},
+    onOpenBrowserSettings: () -> Unit = {},
+    onOpenMediaDetection: () -> Unit = {},
     versionLabel: String = "HyperDM",
 ) {
     val actions = remember(
         onOpenAiRanking,
         onOpenDownloads,
         onOpenSiteProtection,
+        onOpenPrivacy,
+        onManageFilters,
         onOpenTransfers,
         onOpenAbout,
+        onOpenSearchEngine,
+        onOpenBrowserSettings,
+        onOpenMediaDetection,
     ) {
         mapOf(
             SettingsItemIds.AI_RANKING to onOpenAiRanking,
+            SettingsItemIds.SEARCH_ENGINE to onOpenSearchEngine,
+            SettingsItemIds.BROWSER_SETTINGS to onOpenBrowserSettings,
+            SettingsItemIds.MEDIA_DETECTION to onOpenMediaDetection,
             SettingsItemIds.SITE_PROTECTION to onOpenSiteProtection,
+            SettingsItemIds.PRIVACY to onOpenPrivacy,
+            SettingsItemIds.FILTERS to onManageFilters,
             SettingsItemIds.VERSION to onOpenAbout,
             SettingsItemIds.SAVE_LOCATION to onOpenDownloads,
             SettingsItemIds.TRANSFERS to onOpenTransfers,
@@ -412,6 +463,7 @@ private fun SettingsRow(item: SettingsItem, onClick: (() -> Unit)?) {
 private fun SettingsItem.icon(): ImageVector = when (id) {
     SettingsItemIds.AI_RANKING -> Icons.Filled.AutoAwesome
     SettingsItemIds.SITE_PROTECTION -> Icons.Filled.Shield
+    SettingsItemIds.BROWSER_SETTINGS -> Icons.Filled.Web
     SettingsItemIds.SAVE_LOCATION -> Icons.Filled.Folder
     SettingsItemIds.TRANSFERS -> Icons.Filled.SwapVert
     SettingsItemIds.VERSION -> Icons.Filled.Info

@@ -1,7 +1,6 @@
 package com.hyperdm.app.downloads
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -15,10 +14,17 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.hyperdm.app.MainActivity
 import com.hyperdm.app.R
+import com.hyperdm.app.features.notifications.DownloadNotificationCommandRouter
+import com.hyperdm.app.features.notifications.DownloadNotificationCommands
+import com.hyperdm.app.features.notifications.DownloadNotificationPlanner
+import com.hyperdm.app.features.notifications.JobDownloadNotificationCommand
+import com.hyperdm.app.features.notifications.NotificationControl
 import com.hyperdm.downloads.DownloadJob
 import com.hyperdm.downloads.DownloadJobRepository
 import com.hyperdm.downloads.DownloadQueue
 import com.hyperdm.downloads.DownloadState
+import com.hyperdm.downloads.TransferPreferencesModel
+import com.hyperdm.downloads.TransferPreferencesProvider
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,10 +38,10 @@ import javax.inject.Inject
 /**
  * Keeps the process foreground while transfers run.
  *
- * The summary notification (id [NOTIFICATION_ID]) shows one aggregate line with the
- * transferred/total progress, and each active job also gets its own progress notification
- * with per-job Pause and Cancel intents. Tapping any notification sends a deep link to the
- * Downloads destination. The service stops itself once the queue has no running job.
+ * The summary notification (id [NOTIFICATION_ID]) shows aggregate progress plus persistent
+ * Start all / Stop all controls, and each active or paused job also gets its own progress
+ * notification with per-job Pause/Resume and Cancel intents (subject to [TransferPreferencesModel.perJobActions]).
+ * Tapping any notification deep-links to Downloads. The service stops once the queue is idle.
  */
 @AndroidEntryPoint
 class DownloadForegroundService : Service() {
@@ -46,30 +52,59 @@ class DownloadForegroundService : Service() {
     @Inject
     lateinit var repo: DownloadJobRepository
 
+    @Inject
+    lateinit var preferences: TransferPreferencesProvider
+
+    /** Saved preferences, or defaults when the field was not injected (plain unit tests). */
+    private fun prefs(): TransferPreferencesModel =
+        runCatching { preferences.current() }.getOrNull() ?: TransferPreferencesModel()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-    // Notification id -> job id currently posted as a per-job notifications.
+    // Notification id -> job id currently posted as a per-job notification.
     private val postedJobNotifications = ConcurrentHashMap<Int, String>()
+
+    private val commandRouter: DownloadNotificationCommandRouter by lazy {
+        DownloadNotificationCommandRouter(
+            object : DownloadNotificationCommands {
+                override suspend fun resume(id: String) = resumeJob(id)
+                override suspend fun startAll() = queue.startAll()
+                override suspend fun stopAll() = queue.stopAll()
+            },
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()
-        createChannel()
+        syncLockScreenVisibility(this, prefs().showOnLockScreen)
         startInForeground(notification(getString(R.string.notification_starting), indeterminate = true))
+        if (::preferences.isInitialized) {
+            scope.launch {
+                preferences.changes.collectLatest { model ->
+                    syncLockScreenVisibility(this@DownloadForegroundService, model.showOnLockScreen)
+                }
+            }
+        }
         scope.launch {
             repo.observeAll().collectLatest { jobs ->
                 val active = jobs.filter { it.state in ACTIVE_STATES }
-                val activeIds = active.map { it.id }.toSet()
+                // Paused jobs keep a per-job notification with Resume while the service runs.
+                val notifiable = jobs.filter { it.state in NOTIFIABLE_STATES }
+                val notifiableIds = notifiable.map { it.id }.toSet()
                 // Drop per-job notifications for jobs that finished or were removed.
                 postedJobNotifications.entries
-                    .filter { it.value !in activeIds }
+                    .filter { it.value !in notifiableIds }
                     .forEach { (notificationId, _) ->
                         notifyManager().cancel(notificationId)
                         postedJobNotifications.remove(notificationId)
                     }
+                notifiable.forEach { job -> postJobNotification(job) }
                 if (active.isEmpty()) return@collectLatest
 
-                val (downloaded, total) = progressOf(active)
-                val percent = if (total > 0) ((downloaded * 100) / total).toInt().coerceIn(0, 100) else null
+                val summary = DownloadNotificationPlanner(
+                    showOnLockScreen = prefs().showOnLockScreen,
+                ).plan(active)
+                val percent = summary.summary.progressPercent
                 val countText = resources.getQuantityString(
                     R.plurals.notification_active_downloads,
                     active.size,
@@ -95,15 +130,22 @@ class DownloadForegroundService : Service() {
                         progress = percent,
                         indeterminate = percent == null,
                         lines = lines,
+                        allControls = true,
                     ),
                 )
-                active.forEach { job -> postJobNotification(job) }
             }
         }
         scope.launch {
             queue.activeCount.collect { count ->
                 if (count == 0) {
-                    ServiceCompat.stopForeground(this@DownloadForegroundService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    // Android 15+: leave no stale progress behind when nothing is active (2.20.5).
+                    postedJobNotifications.keys.forEach { notifyManager().cancel(it) }
+                    postedJobNotifications.clear()
+                    ServiceCompat.stopForeground(
+                        this@DownloadForegroundService,
+                        ServiceCompat.STOP_FOREGROUND_REMOVE,
+                    )
+                    notifyManager().cancel(NOTIFICATION_ID)
                     stopSelf()
                 }
             }
@@ -112,17 +154,32 @@ class DownloadForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_PAUSE -> scope.launch {
-                activeJobs().filter { it.state in PAUSEABLE_STATES }.forEach { queue.pause(it.id) }
+            ACTION_START -> scope.launch { queue.startAll() }
+            ACTION_PAUSE -> scope.launch { queue.pauseAll() }
+            ACTION_CANCEL -> scope.launch { queue.stopAll() }
+            ACTION_START_ALL -> scope.launch {
+                commandRouter.dispatch(
+                    JobDownloadNotificationCommand(null, NotificationControl.START_ALL),
+                )
             }
-            ACTION_CANCEL -> scope.launch {
-                activeJobs().forEach { queue.cancel(it.id) }
+            ACTION_STOP_ALL -> scope.launch {
+                commandRouter.dispatch(
+                    JobDownloadNotificationCommand(null, NotificationControl.STOP_ALL),
+                )
             }
             ACTION_PAUSE_JOB -> {
                 val id = intent.getStringExtra(EXTRA_JOB_ID) ?: return START_NOT_STICKY
                 scope.launch {
                     val job = repo.get(id)
                     if (job != null && job.state in PAUSEABLE_STATES) queue.pause(id)
+                }
+            }
+            ACTION_RESUME_JOB -> {
+                val id = intent.getStringExtra(EXTRA_JOB_ID) ?: return START_NOT_STICKY
+                scope.launch {
+                    commandRouter.dispatch(
+                        JobDownloadNotificationCommand(id, NotificationControl.RESUME),
+                    )
                 }
             }
             ACTION_CANCEL_JOB -> {
@@ -146,13 +203,12 @@ class DownloadForegroundService : Service() {
     }
 
     /**
-     * Stops immediately - the platform kills the process if the service lingers - and asks the
-     * queue to pause its runners on the queue's own scope, which outlives this service, so the
-     * transfers still checkpoint and appear as paused downloads.
+     * Stops immediately - the platform kills the service if it lingers - and asks the queue
+     * to pause its runners on the queue's own scope, which outlives this service.
      */
     private fun handleSystemTimeout() {
         queue.pauseActiveAsync()
-        ServiceCompat.stopForeground(this@DownloadForegroundService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
@@ -163,17 +219,13 @@ class DownloadForegroundService : Service() {
         super.onDestroy()
     }
 
-    private suspend fun activeJobs(): List<DownloadJob> =
-        repo.getAll().filter { it.state in ACTIVE_STATES }
-
-    private fun progressOf(jobs: List<DownloadJob>): Pair<Long, Long> {
-        var downloaded = 0L
-        var total = 0L
-        for (job in jobs) {
-            downloaded += job.downloadedBytes
-            if (job.totalBytes > 0) total += job.totalBytes
+    private suspend fun resumeJob(id: String) {
+        val job = repo.get(id) ?: return
+        if (job.state == DownloadState.HELD) {
+            queue.promoteHeld(id)
+        } else {
+            queue.retry(id)
         }
-        return downloaded to total
     }
 
     private fun jobPercent(job: DownloadJob): Int? =
@@ -186,31 +238,47 @@ class DownloadForegroundService : Service() {
     private fun postJobNotification(job: DownloadJob) {
         val notificationId = jobNotificationId(job.id)
         val percent = jobPercent(job)
+        val prefs = prefs()
+        val paused = job.state == DownloadState.PAUSED
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(job.fileName)
             .setContentText(
-                if (percent != null) getString(R.string.notification_job_progress, percent)
-                else getString(R.string.notification_starting),
+                when {
+                    paused -> getString(R.string.notification_job_paused)
+                    percent != null -> getString(R.string.notification_job_progress, percent)
+                    else -> getString(R.string.notification_starting)
+                },
             )
-            .setOngoing(true)
+            .setOngoing(!paused)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setGroup(GROUP_DOWNLOADS)
+            .setVisibility(NotificationChannels.visibility(prefs.showOnLockScreen))
             .setContentIntent(openAppIntent())
-        if (job.state in PAUSEABLE_STATES) {
+        // Action buttons on per-job notifications can be turned off (2.20.3).
+        if (prefs.perJobActions) {
+            if (paused || job.state in RESUMABLE_STATES) {
+                builder.addAction(
+                    android.R.drawable.ic_media_play,
+                    getString(R.string.notification_job_resume, job.fileName),
+                    serviceIntent(ACTION_RESUME_JOB, notificationId * 2, job.id),
+                )
+            } else if (job.state in PAUSEABLE_STATES) {
+                builder.addAction(
+                    android.R.drawable.ic_media_pause,
+                    getString(R.string.notification_job_pause, job.fileName),
+                    serviceIntent(ACTION_PAUSE_JOB, notificationId * 2, job.id),
+                )
+            }
             builder.addAction(
-                android.R.drawable.ic_media_pause,
-                getString(R.string.notification_job_pause, job.fileName),
-                serviceIntent(ACTION_PAUSE_JOB, notificationId * 2, job.id),
+                android.R.drawable.ic_menu_close_clear_cancel,
+                getString(R.string.notification_job_cancel, job.fileName),
+                serviceIntent(ACTION_CANCEL_JOB, notificationId * 2 + 1, job.id),
             )
         }
-        builder.addAction(
-            android.R.drawable.ic_menu_close_clear_cancel,
-            getString(R.string.notification_job_cancel, job.fileName),
-            serviceIntent(ACTION_CANCEL_JOB, notificationId * 2 + 1, job.id),
-        )
         when {
+            paused -> builder.setProgress(100, percent ?: 0, false)
             percent != null -> builder.setProgress(100, percent, false)
             else -> builder.setProgress(0, 0, true)
         }
@@ -232,6 +300,7 @@ class DownloadForegroundService : Service() {
         progress: Int? = null,
         indeterminate: Boolean = false,
         lines: List<String> = emptyList(),
+        allControls: Boolean = false,
     ): Notification {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
@@ -241,17 +310,37 @@ class DownloadForegroundService : Service() {
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setGroup(GROUP_DOWNLOADS)
+            .setVisibility(NotificationChannels.visibility(prefs().showOnLockScreen))
             .setContentIntent(openAppIntent())
-            .addAction(
+        if (allControls) {
+            // Persistent all-download controls (2.20.4): Start all and Stop all.
+            builder.addAction(
+                android.R.drawable.ic_media_play,
+                getString(R.string.notification_start_all),
+                serviceIntent(ACTION_START_ALL, 3),
+            )
+            builder.addAction(
+                android.R.drawable.ic_media_pause,
+                getString(R.string.notification_stop_all),
+                serviceIntent(ACTION_STOP_ALL, 4),
+            )
+        } else {
+            builder.addAction(
+                android.R.drawable.ic_media_play,
+                getString(R.string.notification_start_all),
+                serviceIntent(ACTION_START, 0),
+            )
+            builder.addAction(
                 android.R.drawable.ic_media_pause,
                 getString(R.string.notification_pause),
                 serviceIntent(ACTION_PAUSE, 1),
             )
-            .addAction(
+            builder.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
                 getString(R.string.notification_cancel),
                 serviceIntent(ACTION_CANCEL, 2),
             )
+        }
         if (lines.isNotEmpty()) {
             val inbox = NotificationCompat.InboxStyle().setBigContentTitle(getString(R.string.notification_title))
             lines.forEach { inbox.addLine(it) }
@@ -295,26 +384,19 @@ class DownloadForegroundService : Service() {
     private fun notifyManager(): NotificationManager =
         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-    private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.notification_channel_downloads),
-                NotificationManager.IMPORTANCE_LOW,
-            )
-            notifyManager().createNotificationChannel(channel)
-        }
-    }
-
     companion object {
-        private const val CHANNEL_ID = "hyperdm_downloads"
+        private const val CHANNEL_ID = NotificationChannels.DOWNLOADS
         private const val NOTIFICATION_ID = 4201
-        private const val GROUP_DOWNLOADS = "hyperdm_downloads_group"
+        private const val GROUP_DOWNLOADS = NotificationChannels.DOWNLOAD_GROUP
         private const val JOB_NOTIFICATION_BASE = 5200
+        private const val ACTION_START = "com.hyperdm.app.downloads.START"
         private const val ACTION_PAUSE = "com.hyperdm.app.downloads.PAUSE"
         private const val ACTION_CANCEL = "com.hyperdm.app.downloads.CANCEL"
         private const val ACTION_PAUSE_JOB = "com.hyperdm.app.downloads.PAUSE_JOB"
+        private const val ACTION_RESUME_JOB = "com.hyperdm.app.downloads.RESUME_JOB"
         private const val ACTION_CANCEL_JOB = "com.hyperdm.app.downloads.CANCEL_JOB"
+        private const val ACTION_START_ALL = "com.hyperdm.app.downloads.START_ALL"
+        private const val ACTION_STOP_ALL = "com.hyperdm.app.downloads.STOP_ALL"
         private const val EXTRA_JOB_ID = "hyperdm.job.id"
 
         /** Deep link action for the Downloads destination, consumed by MainActivity. */
@@ -333,6 +415,13 @@ class DownloadForegroundService : Service() {
             DownloadState.RUNNING,
             DownloadState.RETRY_PENDING,
         )
+        private val RESUMABLE_STATES = setOf(
+            DownloadState.PAUSED,
+            DownloadState.HELD,
+            DownloadState.FAILED,
+            DownloadState.ACTION_REQUIRED,
+        )
+        private val NOTIFIABLE_STATES = ACTIVE_STATES + DownloadState.PAUSED
 
         private fun jobNotificationId(jobId: String): Int =
             JOB_NOTIFICATION_BASE + (jobId.hashCode() and 0x7FFF)
@@ -340,6 +429,25 @@ class DownloadForegroundService : Service() {
         fun start(context: Context) {
             val intent = Intent(context, DownloadForegroundService::class.java)
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        /**
+         * Creates any missing channels and updates lock-screen visibility on existing ones.
+         * Recreating a channel alone does not change [android.app.NotificationChannel.lockscreenVisibility]
+         * once that channel exists, so the existing channel must be updated explicitly.
+         */
+        fun syncLockScreenVisibility(context: Context, showOnLockScreen: Boolean) {
+            NotificationChannels.createAll(context, showOnLockScreen)
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val visibility = NotificationChannels.visibility(showOnLockScreen)
+            listOf(NotificationChannels.DOWNLOADS, NotificationChannels.SERVICE, NotificationChannels.EVENTS)
+                .forEach { id ->
+                    val channel = manager.getNotificationChannel(id) ?: return@forEach
+                    if (channel.lockscreenVisibility != visibility) {
+                        channel.lockscreenVisibility = visibility
+                        manager.createNotificationChannel(channel)
+                    }
+                }
         }
     }
 }

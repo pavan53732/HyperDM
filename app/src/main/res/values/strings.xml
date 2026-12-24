@@ -19,8 +19,9 @@
         <item quantity="other">%1$d downloads</item>
     </plurals>
     <string name="notification_with_percent">%1$s · %2$d%%</string>
-    <string name="notification_pause">Pause</string>
-    <string name="notification_cancel">Cancel</string>
+    <string name="notification_start_all">Start all</string>
+    <string name="notification_pause">Pause all</string>
+    <string name="notification_cancel">Stop all</string>
 
     <!-- Downloads screen -->
     <string name="downloads_title">Downloads</string>
@@ -155,4 +156,65 @@
     <string name="downloads_state_failed">Failed</string>
     <string name="downloads_state_needs_action">Needs action</string>
     <string name="downloads_state_cancelled">Cancelled</string>
+    <string name="transfers_partial_merge_title">Safe partial merge</string>
+    <string name="transfers_partial_merge_description">Merge VOD when more than 95% of parts are complete and at most 25 are missing. Saved output may contain gaps.</string>
+    <string name="transfers_diagnostics_title">Download diagnostics</string>
+    <string name="transfers_diagnostics_description">Off by default. Local logs contain no raw URLs, credentials, cookies, filenames, or page content. Disabling deletes the log.</string>
+    <string name="transfers_diagnostics_share">Share sanitized logs</string>
+    <string name="transfers_diagnostics_share_subject">HyperDM download diagnostics</string>
+    <string name="transfers_diagnostics_empty">No diagnostics are recorded yet</string>
+    <string name="downloads_start_all">Start all</string>
+    <string name="downloads_pause_all">Pause all</string>
+    <string name="downloads_stop_all">Stop all</string>
+    <string name="downloads_duplicate_title">File already exists</string>
+    <string name="downloads_duplicate_body">%1$s already exists (%2$d bytes). Keep both files with an automatic name, or overwrite it?</string>
+    <string name="downloads_duplicate_auto_rename">Auto-rename</string>
+    <string name="downloads_duplicate_overwrite">Overwrite existing file</string>
+    <string name="downloads_properties_sha256">SHA-256</string>
+    <string name="downloads_hash_calculating">Calculating?</string>
+    <string name="downloads_hash_unavailable">Published file is unavailable</string>
+    <string name="downloads_hash_compare_clipboard">Compare clipboard SHA-256</string>
+    <string name="downloads_hash_comparison">Comparison</string>
+    <string name="downloads_hash_match">MATCH</string>
+    <string name="downloads_hash_mismatch">MISMATCH</string>
+    <string name="downloads_hash_no_reference">NO_REFERENCE ? copy a 64-character SHA-256 first</string>
+    <string name="downloads_properties_active_time">Active time</string>
+    <string name="downloads_properties_average_speed">Average speed</string>
+    <string name="downloads_menu_force_merge">Force merge with gaps</string>
+    <string name="capture_search">Search captures</string>
+
+    <string name="capture_regex">Regex search</string>
+
+    <string name="capture_search_help">Searches titles and safe media labels</string>
+
+    <string name="capture_regex_help">Search safe labels with a regular expression</string>
+
+    <string name="capture_filters">Filters and sniffer settings</string>
+
+    <string name="capture_type_all">All media</string>
+
+    <string name="capture_type_video">Video</string>
+
+    <string name="capture_type_audio">Audio</string>
+
+    <string name="capture_min_seconds">Min seconds</string>
+
+    <string name="capture_max_seconds">Max seconds</string>
+
+    <string name="capture_min_mib">Min size (MiB)</string>
+
+    <string name="capture_max_mib">Max size (MiB)</string>
+
+    <string name="capture_page_titles">Show page titles</string>
+
+    <string name="capture_skips">Sniffer skips (comma separated)</string>
+
+    <string name="capture_skip_extensions">Skipped file extensions</string>
+
+    <string name="capture_skip_types">Skipped content types</string>
+
+    <string name="capture_apply">Apply settings</string>
+
+    <string name="capture_invalid">Check filter ranges or regex</string>
+
 </resources>

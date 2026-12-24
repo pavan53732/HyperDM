@@ -1,160 +1,209 @@
 package com.hyperdm.app.features.scheduler
 
-import android.app.AlarmManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 import javax.inject.Inject
 
-/**
- * A download the user wants to start at a later time.
- *
- * [url] is stored without userinfo or fragment, so it never carries credentials and is stable
- * regardless of how the link was typed. [fileName] is null when the user did not supply one.
- */
+/** Backwards-compatible alias: schedule actions use the shared [ScheduledAction] enum. */
+typealias ScheduleAction = ScheduledAction
+
 data class ScheduledJob(
     val id: String,
     val url: String,
     val fileName: String?,
     val runAtEpochMs: Long,
     val createdAt: Long,
+    val enabled: Boolean = true,
+    val action: ScheduledAction = ScheduledAction.DOWNLOAD,
+    val retryOnFailure: Boolean = true,
+    /** Per-schedule download limit; null keeps the saved concurrency (2.19.3). */
+    val maxConcurrent: Int? = null,
+    val completion: CompletionAutomationOptions = CompletionAutomationOptions(),
 )
 
-/**
- * Dedicated DataStore for scheduled jobs. It is a separate file from the shared `hyperdm_prefs`
- * because DataStore refuses two active instances over the same file, and scheduler writes must
- * not contend with transfer/AI preference writes.
- */
 private val Context.schedulerDataStore by preferencesDataStore(name = "hyperdm_scheduler_prefs")
 
 /**
- * Persists scheduled downloads as a pipe-delimited string set.
- *
- * Nothing is logged: URLs can carry signed query parameters, so the raw input is never written
- * to logcat. Each stored record is `id|url|fileName|runAt|createdAt`; an empty fileName denotes
- * null, and a pipe anywhere in the input is rejected because it is the field separator.
+ * Persists scheduled jobs in a dedicated DataStore file and registers their system alarms
+ * through [SchedulerAlarmScheduler]. URLs are normalized to strip userinfo and fragments and
+ * are never logged.
  */
 class SchedulerStore @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-
     private val jobsKey = stringSetPreferencesKey("scheduled_jobs")
+    private val alarms by lazy { SchedulerAlarmScheduler(context) }
 
     /** Scheduled jobs in ascending run-at order. */
     val jobs: Flow<List<ScheduledJob>> = context.schedulerDataStore.data.map { prefs ->
-        (prefs[jobsKey] ?: emptySet())
-            .mapNotNull(::decode)
-            .sortedBy { it.runAtEpochMs }
+        prefs[jobsKey].orEmpty().mapNotNull { raw -> decode(raw) }.sortedBy { it.runAtEpochMs }
     }
 
-    /**
-     * Validates and stores a job. Returns false for a blank input, a non-http(s) scheme, a link
-     * without a host, a pipe in the URL or file name, or a write failure. Userinfo and the URL
-     * fragment are stripped before anything reaches disk.
-     */
-    suspend fun add(url: String, fileName: String?, runAtEpochMs: Long): Boolean {
+    suspend fun snapshot(): List<ScheduledJob> = jobs.first()
+
+    suspend fun add(
+        url: String,
+        fileName: String?,
+        runAtEpochMs: Long,
+        action: ScheduledAction = ScheduledAction.DOWNLOAD,
+        retryOnFailure: Boolean = true,
+        maxConcurrent: Int? = null,
+    ): Boolean = addWithCompletion(
+        url, fileName, runAtEpochMs, action, retryOnFailure, CompletionAutomationOptions(), maxConcurrent,
+    )
+
+    suspend fun addWithCompletion(
+        url: String,
+        fileName: String?,
+        runAtEpochMs: Long,
+        action: ScheduledAction = ScheduledAction.DOWNLOAD,
+        retryOnFailure: Boolean = true,
+        completion: CompletionAutomationOptions = CompletionAutomationOptions(),
+        maxConcurrent: Int? = null,
+    ): Boolean {
         val cleanUrl = normalizeUrl(url) ?: return false
         if (fileName?.contains(SEP) == true) return false
-        val name = fileName?.trim()?.takeIf { it.isNotEmpty() }
+        if (maxConcurrent != null && maxConcurrent !in 0..MAX_LIMIT) return false
+        val normalizedCompletion = completion.copy(
+            renameTo = completion.renameTo?.trim()?.takeIf { it.isNotEmpty() },
+            moveToTreeUri = completion.moveToTreeUri?.trim()?.takeIf { it.isNotEmpty() },
+        )
+        if (normalizedCompletion.renameTo?.contains(SEP) == true ||
+            normalizedCompletion.moveToTreeUri?.contains(SEP) == true
+        ) {
+            return false
+        }
         val job = ScheduledJob(
             id = UUID.randomUUID().toString(),
             url = cleanUrl,
-            fileName = name,
+            fileName = fileName?.trim()?.takeIf { it.isNotEmpty() },
             runAtEpochMs = runAtEpochMs,
             createdAt = System.currentTimeMillis(),
+            enabled = true,
+            action = action,
+            retryOnFailure = retryOnFailure,
+            maxConcurrent = maxConcurrent?.takeIf { it > 0 },
+            completion = normalizedCompletion,
         )
         context.schedulerDataStore.edit { prefs ->
             prefs[jobsKey] = prefs[jobsKey].orEmpty() + encode(job)
         }
-        scheduleAlarm(context, job)
+        alarms.schedule(job)
         return true
     }
 
-    /** Removes the job with [id]. Returns false when no record matched. */
     suspend fun remove(id: String): Boolean {
-        var removed = false
+        val found = snapshot().firstOrNull { it.id == id }
         context.schedulerDataStore.edit { prefs ->
-            val current = prefs[jobsKey].orEmpty()
-            val kept = current.filterNot { raw -> decode(raw)?.id == id }.toSet()
-            if (kept.size != current.size) {
-                prefs[jobsKey] = kept
-                removed = true
-            }
+            prefs[jobsKey] = prefs[jobsKey].orEmpty().filterNot { raw -> decode(raw)?.id == id }.toSet()
         }
-        return removed
+        found?.let(alarms::cancel)
+        return found != null
     }
 
-    /** Drops every scheduled job. */
     suspend fun clear() {
-        context.schedulerDataStore.edit { prefs ->
-            prefs.remove(jobsKey)
+        snapshot().forEach(alarms::cancel)
+        context.schedulerDataStore.edit { it.remove(jobsKey) }
+    }
+
+    suspend fun restoreAlarms() {
+        alarms.reschedule(snapshot().filter { it.enabled })
+    }
+
+    /** Re-registers alarms after boot or app update; kept for existing callers (2.19.2). */
+    suspend fun rescheduleAll() = restoreAlarms()
+
+    suspend fun updateRunAt(id: String, at: Long) {
+        if (at <= 0) return
+        snapshot().firstOrNull { it.id == id }?.let { old ->
+            val updated = old.copy(runAtEpochMs = at)
+            context.schedulerDataStore.edit { prefs ->
+                prefs[jobsKey] = prefs[jobsKey].orEmpty()
+                    .map { raw -> if (decode(raw)?.id == id) encode(updated) else raw }
+                    .toSet()
+            }
+            alarms.schedule(updated)
         }
     }
 
-    /**
-     * Validates [url] as an http(s) link with a host and returns a clean, DownloadJob-ready URL:
-     * normalized scheme/host, no userinfo (credentials), no fragment, pipes rejected. Returns null
-     * for blank, non-http(s), hostless, or pipe-containing input. The raw input is never logged.
-     *
-     * Intended for callers (e.g. MainActivity's `onRunNow`) that want to validate a scheduled
-     * job's URL before enqueuing a direct download. This store only validates and normalizes; it
-     * does not enqueue into DownloadQueue or trigger WorkManager. Browser navigation remains the
-     * caller's responsibility: `onRunNow` in MainActivity still does `PendingOpenUrl.set(url);
-     * go(ROUTE_BROWSER)`. Passing the URL through `cleanUrl` first keeps that browser-bound URL
-     * free of credentials and fragments.
-     */
     fun cleanUrl(url: String): String? = normalizeUrl(url)
 
-    private companion object {
-        fun scheduleAlarm(context: Context, job: ScheduledJob) {
-            val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-            val intent = Intent(context, SchedulerAlarmReceiver::class.java)
-            val pi = PendingIntent.getBroadcast(
-                context, job.id.hashCode(), intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            runCatching {
-                alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, job.runAtEpochMs, pi)
-            }
-        }
-
+    companion object {
         const val SEP = '|'
+        const val MAX_LIMIT = 10
 
-        fun encode(job: ScheduledJob): String = buildString {
-            append(job.id).append(SEP)
-            append(job.url).append(SEP)
-            append(job.fileName.orEmpty()).append(SEP)
-            append(job.runAtEpochMs).append(SEP)
-            append(job.createdAt)
-        }
+        fun encode(job: ScheduledJob): String = listOf(
+            job.id,
+            job.url,
+            job.fileName.orEmpty(),
+            job.runAtEpochMs.toString(),
+            job.createdAt.toString(),
+            job.enabled.toString(),
+            job.action.name,
+            job.retryOnFailure.toString(),
+            job.completion.renameTo.orEmpty(),
+            job.completion.moveToTreeUri.orEmpty(),
+            job.completion.removeLink.toString(),
+            job.maxConcurrent?.toString().orEmpty(),
+        ).joinToString(SEP.toString())
 
+        /** Decodes legacy 5-field, 8-field (both layouts) and 11/12-field rows. */
         fun decode(raw: String): ScheduledJob? {
             val parts = raw.split(SEP)
-            if (parts.size != 5) return null
+            if (parts.size != 5 && parts.size != 8 && parts.size != 11 && parts.size != 12) return null
             val runAt = parts[3].toLongOrNull() ?: return null
             val createdAt = parts[4].toLongOrNull() ?: return null
+            val modern = parts.size >= 11 || (parts.size == 8 && parts[5].toBooleanStrictOrNull() != null)
+            val baseAction = when {
+                parts.size == 5 -> ScheduledAction.DOWNLOAD
+                modern -> parts[6].toActionOrNull() ?: return null
+                else -> parts[5].toActionOrNull() ?: return null
+            }
+            val retry = when {
+                parts.size == 5 -> true
+                modern -> parts[7].toBooleanStrictOrNull() ?: return null
+                else -> parts[6].toBooleanStrictOrNull() ?: true
+            }
+            val enabled = if (modern) parts[5].toBooleanStrictOrNull() ?: return null else true
+            val completion = if (parts.size >= 11) {
+                CompletionAutomationOptions(
+                    renameTo = parts[8].takeIf { it.isNotEmpty() },
+                    moveToTreeUri = parts[9].takeIf { it.isNotEmpty() },
+                    removeLink = parts[10].toBooleanStrictOrNull() ?: return null,
+                )
+            } else {
+                CompletionAutomationOptions()
+            }
+            val maxConcurrent = when (parts.size) {
+                8 -> if (modern) null else parts[7].toIntOrNull()?.takeIf { it > 0 }
+                12 -> parts[11].toIntOrNull()?.takeIf { it > 0 }
+                else -> null
+            }
             return ScheduledJob(
                 id = parts[0],
                 url = parts[1],
                 fileName = parts[2].takeIf { it.isNotEmpty() },
                 runAtEpochMs = runAt,
                 createdAt = createdAt,
+                enabled = enabled,
+                action = baseAction,
+                retryOnFailure = retry,
+                maxConcurrent = maxConcurrent,
+                completion = completion,
             )
         }
 
-        /**
-         * Validates [input] as an http(s) link with a host, then rebuilds it from its parsed
-         * parts so userinfo (credentials) and the fragment are dropped. A pipe is rejected
-         * because it is the storage field separator. The raw input is never logged.
-         */
+        private fun String.toActionOrNull(): ScheduledAction? =
+            runCatching { ScheduledAction.valueOf(this) }.getOrNull()
+
         fun normalizeUrl(input: String): String? {
             val trimmed = input.trim()
             if (trimmed.isEmpty() || trimmed.contains(SEP)) return null

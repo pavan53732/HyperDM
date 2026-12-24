@@ -1,0 +1,277 @@
+package com.hyperdm.browser.protection
+
+import com.hyperdm.browser.manage.SiteControlStore
+import com.hyperdm.browser.navigation.redirect.DefaultSiteKeyProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import org.mozilla.geckoview.WebExtension
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Native endpoint for privacy/filter operations. Request URLs are evaluated, never logged.
+ *
+ * A runtime control port is intentionally global, but document operations require the exact
+ * Port.sender GeckoSession. HyperDMBrowser resolves that session through its installed-session
+ * lease, not numeric Gecko tab ids or the selected HyperDM tab.
+ */
+object BrowserExtensionPort {
+    private val ports = LinkedHashSet<WebExtension.Port>()
+    private val connections = HashMap<WebExtension.Port, () -> PageConnection?>()
+    private val activeRequests = AtomicInteger()
+    private const val MAX_ACTIVE_REQUESTS = 128
+    private val cosmeticByHost = ConcurrentHashMap<String, List<Pair<String, String>>>()
+
+    @Volatile var saveData = false
+    @Volatile var globalFilteringEnabled = true
+    @Volatile var hideRuleCreator: (SiteKey, String) -> Unit = { _, _ -> }
+    @Volatile var siteControls: SiteControlStore? = null
+    @Volatile var filterRegistry = BrowserFilterRegistry()
+    /** Optional hook for the native shell's mute bridge to clear its cached port. */
+    @Volatile var onPortDisconnected: (WebExtension.Port) -> Unit = {}
+
+    data class PageConnection(val site: () -> SiteKey, val controller: TabProtectionController)
+
+    @Synchronized fun onConnect(
+        port: WebExtension.Port,
+        scope: CoroutineScope,
+        connectionResolver: (WebExtension.Port) -> PageConnection? = { null },
+    ) {
+        if (port in ports) disconnect(port)
+        ports += port
+        connections[port] = { connectionResolver(port) }
+        port.setDelegate(object : WebExtension.PortDelegate {
+            override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                val json = message as? JSONObject ?: return
+                // Return from Gecko's blocking bridge immediately; its JS request is bounded
+                // and fails open after its timeout. Native work is bounded independently.
+                if (activeRequests.incrementAndGet() > MAX_ACTIVE_REQUESTS) {
+                    activeRequests.decrementAndGet()
+                    if (operation(json) == "filter") {
+                        reply(port, JSONObject().put("type", "filter-result")
+                            .put("requestId", json.optString("requestId")).put("cancel", false))
+                    }
+                    return
+                }
+                scope.launch {
+                    try {
+                        when (operation(json)) {
+                            "hide-rule" -> onHideRule(json, port)
+                            "filter" -> onFilterRequest(json, port)
+                            "cosmetic" -> onCosmeticRequest(json, port)
+                        }
+                    } catch (_: RuntimeException) {
+                        if (operation(json) == "filter") {
+                            reply(port, JSONObject().put("type", "filter-result")
+                                .put("requestId", json.optString("requestId")).put("cancel", false))
+                        }
+                    } finally {
+                        activeRequests.decrementAndGet()
+                    }
+                }
+            }
+
+            override fun onDisconnect(port: WebExtension.Port) = disconnect(port)
+        })
+        publishPrivacy()
+        publishFilters(filterRegistry.snapshot)
+    }
+
+    @Synchronized fun disconnect(port: WebExtension.Port) {
+        ports -= port
+        connections.remove(port)
+        runCatching { onPortDisconnected(port) }
+    }
+
+    @Synchronized fun clear() {
+        ports.toList().forEach { runCatching { it.disconnect() } }
+        ports.clear()
+        connections.clear()
+        hideRuleCreator = { _, _ -> }
+        siteControls = null
+        publishPrivacy()
+    }
+
+    @Synchronized fun publishPrivacy() = publish(JSONObject().put("type", "privacy")
+        .put("saveData", saveData).put("filteringEnabled", globalFilteringEnabled))
+
+    @Synchronized fun publish(message: JSONObject) {
+        ports.toList().forEach { candidate ->
+            runCatching { candidate.postMessage(message) }.onFailure { disconnect(candidate) }
+        }
+    }
+
+    private fun onHideRule(message: JSONObject, port: WebExtension.Port) {
+        val connection = connectionFor(port)?.takeIf { port.sender.session != null } ?: return
+        val host = message.optString("host").trim().lowercase().removeSuffix(".")
+        val selector = message.optString("selector").trim()
+        // Rules may not be created through a global control port or assigned to another page.
+        if (host != connection.site().value || selector.isBlank()) return
+        if (host.length <= 253 && selector.length <= 512 && '/' !in host) {
+            hideRuleCreator(SiteKey(host), selector)
+        }
+    }
+
+    private fun request(message: JSONObject): JSONObject? {
+        val request = message.optJSONObject("request")
+            ?: runCatching { JSONObject(message.toString()) }.getOrNull()
+            ?: return null
+        // Native correlation ids belong to the port, not Gecko's numeric request/tab id.
+        if (request.opt("id") == null) request.put("id", message.opt("id"))
+        return request.takeIf { it.optString("id").length in 1..160 }
+    }
+
+    private fun operation(message: JSONObject) = message.optString("operation")
+        .ifBlank { message.optString("kind") }
+
+    private fun failOpen(message: JSONObject, port: WebExtension.Port) {
+        if (operation(message) != "filter") return
+        reply(port, JSONObject().put("type", "filter-result")
+            .put("requestId", message.optString("requestId"))
+            .put("id", message.opt("id"))
+            .put("cancel", false))
+    }
+
+    private fun reply(port: WebExtension.Port, message: JSONObject) {
+        // A disconnected native sender must not receive a late result into a replacement.
+        if (!isConnected(port)) return
+        try {
+            port.postMessage(message)
+        } catch (_: RuntimeException) {
+            disconnect(port)
+        }
+    }
+
+    @Synchronized private fun isConnected(port: WebExtension.Port): Boolean = port in ports
+
+    private fun connectionFor(port: WebExtension.Port): PageConnection? =
+        synchronized(this) { connections[port]?.invoke() }
+
+    private fun onFilterRequest(message: JSONObject, port: WebExtension.Port) {
+        val request = request(message) ?: return
+        val topDocument = request.optInt("frameId", -1) == 0 &&
+            request.optString("type") == "main_document"
+        val connection = connectionFor(port)?.takeIf { port.sender.session != null } ?: return failOpen(message, port)
+        // request.tabId is Gecko-internal and never becomes a HyperDM tab identity.
+        val source = connection.site().let { sessionSource(it, BrowserRequestProvenance.from(request)) }
+        val cancel = source?.let {
+            FilterRequestRecorder.evaluate(request, it, filterRegistry, connection.controller, siteControls)
+        } ?: false
+        val saveData = topDocument && saveData && source != null
+        reply(port, JSONObject().put("type", "filter-result")
+            .put("requestId", message.optString("requestId")).put("id", message.opt("id"))
+            .put("saveData", saveData).put("cancel", cancel))
+    }
+
+    private fun onCosmeticRequest(message: JSONObject, port: WebExtension.Port) {
+        val request = request(message) ?: return
+        val connection = connectionFor(port)?.takeIf { port.sender.session != null } ?: return
+        val site = browserSiteKey(request.optString("url").take(8192)) ?: return
+        val enabled = BrowserExtensionPort.filterPolicyFor(connection.controller, site, siteControls).enabled &&
+            siteControls?.stateFor(site)?.let { it.cosmeticRulesEnabled && !it.relaxed } != false
+        val selectors = JSONArray()
+        if (enabled) cosmeticsForHost(site.value).forEach { (selector, _) -> selectors.put(selector) }
+        reply(port, JSONObject().put("type", "cosmetic-result")
+            .put("requestId", message.optString("requestId")).put("selectors", selectors))
+    }
+
+    fun publishFilters(snapshot: BrowserFilterSnapshot) {
+        val next = ConcurrentHashMap<String, List<Pair<String, String>>>()
+        snapshot.cosmetic.forEach { rule ->
+            val host = rule.host.lowercase().removeSuffix(".")
+            if (host.isNotBlank()) next.compute(host) { _, previous ->
+                (previous.orEmpty() + (rule.selector to rule.sourceName)).takeLast(200)
+            }
+        }
+        cosmeticByHost.keys.forEach(cosmeticByHost::remove)
+        cosmeticByHost.putAll(next)
+        val hosts = JSONArray()
+        cosmeticByHost.forEach { (host, rules) ->
+            val hidden = JSONArray()
+            rules.forEach { (selector, source) ->
+                hidden.put(JSONObject().put("selector", selector).put("source", source))
+            }
+            hosts.put(JSONObject().put("host", host).put("rules", hidden))
+        }
+        publish(JSONObject().put("type", "cosmetic-rules").put("hosts", hosts))
+    }
+
+    internal fun filterPolicyFor(controller: TabProtectionController, site: SiteKey, stores: SiteControlStore?): FilterPolicy =
+        FilterPolicy(globalFilteringEnabled && controller.snapshot().level == ProtectionLevel.STANDARD && stores?.stateFor(site)?.let {
+            it.networkFilteringEnabled && !it.relaxed
+        } != false)
+
+    fun cosmeticsFor(site: SiteKey): List<Pair<String, String>> = cosmeticsForHost(site.value)
+
+    private fun cosmeticsForHost(host: String): List<Pair<String, String>> {
+        val normalized = host.lowercase().removeSuffix(".")
+        return cosmeticByHost.filterKeys { normalized == it || normalized.endsWith(".$it") }
+            .values.flatten()
+    }
+}
+
+data class FilterPolicy(val enabled: Boolean)
+
+object FilterRequestRecorder {
+    fun evaluate(
+        message: JSONObject,
+        site: SiteKey,
+        registry: BrowserFilterRegistry,
+        controller: TabProtectionController,
+        stores: SiteControlStore? = null,
+    ): Boolean {
+        val rawUrl = message.optString("url")
+        if (rawUrl.isBlank() || rawUrl.length > 8192) return false
+        val host = browserPolicyLabel(rawUrl) ?: return false
+        val enabled = BrowserExtensionPort.filterPolicyFor(controller, site, stores).enabled
+        val rule = registry.snapshot.networkDecision(rawUrl, enabled) ?: return false
+        if (!rule.allow) {
+            controller.recordBlock(
+                BlockReason.NETWORK_REQUEST, host.take(253),
+                matchedRule = MatchedFilterRule(rule.sourceName, rule.original),
+            )
+            return true
+        }
+        return false
+    }
+}
+
+internal fun browserSiteKey(url: String): SiteKey? = try {
+    if (browserPolicyLabel(url) == null) null
+    else SiteKey(DefaultSiteKeyProvider.siteKey(url)).takeIf { it.value.isNotBlank() }
+} catch (_: RuntimeException) {
+    null
+}
+
+/** Immutable request fields only; no purported page URL is written back into a subresource URL. */
+internal data class BrowserRequestProvenance(
+    val url: String,
+    val sourceUrl: String,
+    val frameId: Int,
+    val type: String,
+) {
+    companion object {
+        fun from(request: JSONObject) = BrowserRequestProvenance(
+            url = request.optString("url").take(8192),
+            sourceUrl = request.optString("sourceUrl").take(8192),
+            frameId = request.optInt("frameId", -1),
+            type = request.optString("type"),
+        )
+    }
+}
+
+/**
+ * A main frame is its own top document; subresources keep Gecko's source top-document origin.
+ * If a main-frame source disagrees, the destination is the safer first-party/top-navigation site.
+ */
+internal fun sessionSource(sessionSite: SiteKey, request: BrowserRequestProvenance): SiteKey? {
+    val destination = browserSiteKey(request.url) ?: return null
+    if (request.frameId == 0 && request.type == "main_document") {
+        return destination
+    }
+    val suppliedSource = request.sourceUrl.take(8192)
+    if (suppliedSource.isBlank()) return sessionSite
+    return browserSiteKey(suppliedSource)
+}

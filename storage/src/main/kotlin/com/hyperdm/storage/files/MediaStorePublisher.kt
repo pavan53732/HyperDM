@@ -7,7 +7,9 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
+import com.hyperdm.downloads.DownloadConflict
 import com.hyperdm.downloads.DownloadJob
+import com.hyperdm.downloads.DuplicateConflictAction
 import com.hyperdm.downloads.OutputPublisher
 import com.hyperdm.storage.media.FilenameSanitizer
 import kotlinx.coroutines.Dispatchers
@@ -28,9 +30,9 @@ class MediaStorePublisher(private val context: Context) : OutputPublisher {
     ): String = withContext(Dispatchers.IO) {
         val displayName = publishName(job.fileName)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            publishMediaStore(displayName, tempFile, stage)
+            publishMediaStore(job, displayName, tempFile, stage)
         } else {
-            publishPrivate(displayName, tempFile, job.id, stage)
+            publishPrivate(job, displayName, tempFile, stage)
         }
     }
 
@@ -73,13 +75,64 @@ class MediaStorePublisher(private val context: Context) : OutputPublisher {
             false
         }
 
+    override suspend fun findConflicts(job: DownloadJob): List<DownloadConflict> = withContext(Dispatchers.IO) {
+        val name = publishName(job.fileName)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val found = mutableListOf<DownloadConflict>()
+            val resolver = context.contentResolver
+            runCatching {
+                resolver.query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads.SIZE),
+                    "${MediaStore.Downloads.RELATIVE_PATH}=?",
+                    arrayOf("${Environment.DIRECTORY_DOWNLOADS}/HyperDM/"),
+                    null,
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        if (!name.equals(cursor.getString(1), ignoreCase = true)) continue
+                        val id = cursor.getLong(0)
+                        found += DownloadConflict(
+                            fileName = cursor.getString(1) ?: name,
+                            sizeBytes = cursor.getLong(2).coerceAtLeast(0L),
+                            handle = android.content.ContentUris.withAppendedId(
+                                MediaStore.Downloads.EXTERNAL_CONTENT_URI, id,
+                            ).toString(),
+                        )
+                    }
+                }
+            }
+            found
+        } else {
+            val file = File(privateDirectory(), name)
+            if (file.isFile) {
+                val uri = FileProvider.getUriForFile(context, providerAuthority, file).toString()
+                listOf(DownloadConflict(name, file.length(), uri))
+            } else {
+                emptyList()
+            }
+        }
+    }
+
+    override suspend fun delete(uri: String): Boolean = withContext(Dispatchers.IO) {
+        val parsed = Uri.parse(uri)
+        when (parsed.authority) {
+            MediaStore.AUTHORITY -> context.contentResolver.delete(parsed, null, null) > 0
+            providerAuthority -> File(privateDirectory(), parsed.lastPathSegment ?: return@withContext false).delete()
+            else -> false
+        }
+    }
+
     private suspend fun publishMediaStore(
+        job: DownloadJob,
         name: String,
         file: File,
         stage: suspend (String) -> Unit,
     ): String {
         val resolver = context.contentResolver
         reconcileStalePending(resolver, name)
+        if (job.options.conflictAction == DuplicateConflictAction.OVERWRITE) {
+            findConflicts(job).forEach { runCatching { context.contentResolver.delete(Uri.parse(it.handle), null, null) } }
+        }
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, name)
             put(MediaStore.Downloads.MIME_TYPE, mimeType(name))
@@ -141,19 +194,23 @@ class MediaStorePublisher(private val context: Context) : OutputPublisher {
     }
 
     private suspend fun publishPrivate(
+        job: DownloadJob,
         name: String,
         file: File,
-        jobId: String,
         stage: suspend (String) -> Unit,
     ): String {
-        val directory = File(context.filesDir, "completed_downloads/$jobId")
-        directory.mkdirs()
+        if (job.options.conflictAction == DuplicateConflictAction.OVERWRITE) {
+            findConflicts(job).forEach { delete(it.handle) }
+        }
+        val directory = privateDirectory().apply { mkdirs() }
         val output = File(directory, name)
         val uri = FileProvider.getUriForFile(context, providerAuthority, output).toString()
         stage(uri)
         Files.move(file.toPath(), output.toPath(), StandardCopyOption.ATOMIC_MOVE)
         return uri
     }
+
+    private fun privateDirectory() = File(context.filesDir, "completed_downloads")
 
     private val providerAuthority: String get() = "${context.packageName}.fileprovider"
 

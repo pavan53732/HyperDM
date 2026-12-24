@@ -151,8 +151,9 @@ private fun remainingLabel(expiresAtEpochMs: Long, nowMs: Long): UiText {
 private fun describeBlock(event: BlockEvent): UiText {
     val host = hostText(event.destinationHost)
     return when (event.reason) {
-        BlockReason.AD_RULE -> UiText.of(R.string.protection_blocked_ad_on, host)
-        BlockReason.UNWANTED_NAVIGATION -> UiText.of(R.string.protection_blocked_navigation_on, host)
+        BlockReason.AD_RULE, BlockReason.FILTER_RULE -> UiText.of(R.string.protection_blocked_ad_on, host)
+        BlockReason.UNWANTED_NAVIGATION, BlockReason.NETWORK_REQUEST ->
+            UiText.of(R.string.protection_blocked_navigation_on, host)
         BlockReason.UNSOLICITED_POPUP -> UiText.of(R.string.protection_popup_blocked_on, host)
         BlockReason.EXTERNAL_APP_LAUNCH -> UiText.of(R.string.protection_app_launch_blocked_on, host)
         BlockReason.DRIVE_BY_DOWNLOAD -> UiText.of(R.string.protection_download_blocked_on, host)
@@ -195,8 +196,9 @@ private const val RelativeTimeRefreshMs = 15_000L
 
 /** Short label for a timeline row; mirrors the prefix of [describeBlock]. */
 private fun eventLabel(reason: BlockReason): UiText = when (reason) {
-    BlockReason.AD_RULE -> UiText.of(R.string.protection_event_ad)
-    BlockReason.UNWANTED_NAVIGATION -> UiText.of(R.string.protection_event_navigation)
+    BlockReason.AD_RULE, BlockReason.FILTER_RULE -> UiText.of(R.string.protection_event_ad)
+    BlockReason.UNWANTED_NAVIGATION, BlockReason.NETWORK_REQUEST ->
+        UiText.of(R.string.protection_event_navigation)
     BlockReason.UNSOLICITED_POPUP -> UiText.of(R.string.protection_event_popup)
     BlockReason.EXTERNAL_APP_LAUNCH -> UiText.of(R.string.protection_event_app_launch)
     BlockReason.DRIVE_BY_DOWNLOAD -> UiText.of(R.string.protection_event_download)
@@ -204,8 +206,8 @@ private fun eventLabel(reason: BlockReason): UiText = when (reason) {
 
 /** Icon for a timeline row, matching [eventLabel]. */
 private fun eventIcon(reason: BlockReason): ImageVector = when (reason) {
-    BlockReason.AD_RULE -> Icons.Default.Block
-    BlockReason.UNWANTED_NAVIGATION -> Icons.Default.SwapHoriz
+    BlockReason.AD_RULE, BlockReason.FILTER_RULE -> Icons.Default.Block
+    BlockReason.UNWANTED_NAVIGATION, BlockReason.NETWORK_REQUEST -> Icons.Default.SwapHoriz
     BlockReason.UNSOLICITED_POPUP -> Icons.Default.OpenInNew
     BlockReason.EXTERNAL_APP_LAUNCH -> Icons.Default.Launch
     BlockReason.DRIVE_BY_DOWNLOAD -> Icons.Default.Download

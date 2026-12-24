@@ -32,7 +32,10 @@ class HttpClient(
 
     private data class HeaderScope(val origin: HttpUrl, val names: Set<String>)
 
-    private val scopedClient = client.newBuilder().addNetworkInterceptor { chain ->
+    private val proxyClient = client.newBuilder().credentialScope().build()
+    private val directClient = client.newBuilder().proxy(java.net.Proxy.NO_PROXY).credentialScope().build()
+
+    private fun OkHttpClient.Builder.credentialScope(): OkHttpClient.Builder = addNetworkInterceptor { chain ->
         val request = chain.request()
         val scope = request.tag(HeaderScope::class.java)
         if (scope == null || request.url.sameOrigin(scope.origin)) {
@@ -42,7 +45,9 @@ class HttpClient(
             scope.names.forEach(safeRequest::removeHeader)
             chain.proceed(safeRequest.build())
         }
-    }.build()
+    }
+
+    private fun clientFor(ctx: RequestContext): OkHttpClient = if (ctx.useProxy) proxyClient else directClient
 
     data class ProbeResult(
         val code: Int,
@@ -58,7 +63,7 @@ class HttpClient(
     suspend fun probe(ctx: RequestContext, maxBytes: Long = DEFAULT_PROBE_BYTES): ProbeResult =
         withContext(Dispatchers.IO) {
             val request = buildRequest(ctx)
-            scopedClient.newCall(request).execute().use { response -> mapToProbeResult(response, maxBytes) }
+            clientFor(ctx).newCall(request).execute().use { response -> mapToProbeResult(response, maxBytes) }
         }
 
     /**
@@ -72,7 +77,7 @@ class HttpClient(
                 .header("Content-Type", "application/json")
                 .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
-            scopedClient.newCall(request).execute().use { response -> mapToProbeResult(response, maxBytes) }
+            clientFor(ctx).newCall(request).execute().use { response -> mapToProbeResult(response, maxBytes) }
         }
 
     private fun mapToProbeResult(response: Response, maxBytes: Long): ProbeResult {
@@ -114,7 +119,7 @@ class HttpClient(
         } else if (offset > 0 && validator != null) {
             builder.header("Range", "bytes=$offset-").header("If-Range", validator)
         }
-        val call = scopedClient.newCall(builder.build())
+        val call = clientFor(ctx).newCall(builder.build())
         val cancelCall = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()

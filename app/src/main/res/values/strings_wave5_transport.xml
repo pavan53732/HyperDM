@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wave5_domain_parts_title">Default parts by server domain</string>
+    <string name="wave5_domain_parts_description">Applies to new direct downloads. Per-download part choices are unchanged.</string>
+    <string name="wave5_domain_parts_global">Default number of parts</string>
+    <string name="wave5_domain_parts_domain">Server domain (not a full URL)</string>
+    <string name="wave5_domain_parts_value">Parts (1–32)</string>
+    <string name="wave5_domain_parts_add">Save domain default</string>
+    <string name="wave5_domain_parts_remove">Remove %1$s setting</string>
+    <string name="wave5_domain_parts_saved">Saved domain defaults</string>
+    <string name="wave5_domain_parts_empty">No domain-specific defaults</string>
+    <string name="wave5_domain_parts_invalid">Enter a valid domain and a whole number from 1 to 32.</string>
+
+    <string name="wave5_data_budget_title">Daily app data budget</string>
+    <string name="wave5_data_budget_description">Counts HyperDM’s recorded transfer bytes by UTC day. Zero or blank is unlimited. This does not measure other apps or the whole device.</string>
+    <string name="wave5_data_budget_input">Budget in MiB (0 = unlimited)</string>
+    <string name="wave5_data_budget_save">Save daily budget</string>
+    <string name="wave5_data_budget_invalid">Enter a non-negative decimal MiB value that fits in a byte count.</string>
+    <string name="wave5_data_budget_used" formatted="false">Used today: %1$s%s</string>
+    <string name="wave5_data_budget_limit">Limit: %1$s · Remaining: %2$s</string>
+    <string name="wave5_data_budget_unlimited">Unlimited</string>
+    <string name="wave5_data_budget_reached">Daily app data budget reached. Pause downloads until the next UTC day or increase the limit.</string>
+    <string name="wave5_data_budget_pause">Pause at budget</string>
+    <string name="wave5_speed_units">Display download speed in bits per second</string>
+    <string name="wave5_system_downloader_title">Use Android system downloader</string>
+    <string name="wave5_system_downloader_description">For eligible, non-empty direct HTTP(S) files only. Manifest fragments continue through HyperDM.</string>
+    <string name="wave5_system_downloader_failed">The system downloader could not accept this file. HyperDM cannot report it as started.</string>
+</resources>

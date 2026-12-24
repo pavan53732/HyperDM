@@ -40,7 +40,10 @@ sealed class TransferResult {
  * the server does not honor the range — a 200 full response, a malformed `Content-Range`, or a
  * 416 — falls back to one full request, and the partial file is rewritten from zero.
  */
-open class DirectTransfer(private val http: HttpClient) {
+open class DirectTransfer(
+    private val http: HttpClient,
+    private val preferences: TransferPreferencesProvider? = null,
+) {
 
     /** Shared client used to derive ranged segment fetchers for the same authorized request. */
     internal val httpClient: HttpClient get() = http
@@ -50,7 +53,12 @@ open class DirectTransfer(private val http: HttpClient) {
         file: File,
         onProgress: suspend (downloaded: Long, total: Long) -> Unit,
     ): TransferResult {
-        val context = RequestContext(job.url, job.headers, referrer = job.referrer)
+        val effective = EffectiveTransferOptions.resolve(
+            preferences?.current() ?: TransferPreferencesModel(),
+            job.options,
+        )
+        val context = RequestContext(job.url, job.headers, referrer = job.referrer, useProxy = effective.useProxy)
+        val throttle = TransferThrottle(effective.downloadLimitKbps * 1024L)
         val checkpoint = validatorFile(file)
         return try {
             val offset = file.length()
@@ -59,11 +67,11 @@ open class DirectTransfer(private val http: HttpClient) {
             val resumed = if (saved != null) {
                 http.withTransferResponse(context, offset, saved.ifRangeValue) { response ->
                     when {
-                        response.code == 200 -> writeFull(response, file, checkpoint, onProgress)
+                        response.code == 200 -> writeFull(response, file, checkpoint, onProgress, throttle)
                         response.code == 206 -> {
                             val total = validatePartial(response, offset, saved)
                             if (total == null) null
-                            else copy(response.body!!.byteStream(), file, offset, total, onProgress)
+                            else copy(response.body!!.byteStream(), file, offset, total, onProgress, throttle)
                         }
                         response.code == 416 -> null
                         else -> failure(response)
@@ -73,9 +81,11 @@ open class DirectTransfer(private val http: HttpClient) {
                 null
             }
             resumed ?: http.withTransferResponse(context) { response ->
-                if (response.code == 200) writeFull(response, file, checkpoint, onProgress)
+                if (response.code == 200) writeFull(response, file, checkpoint, onProgress, throttle)
                 else failure(response)
             }
+        } catch (e: OversizeFileException) {
+            throw e
         } catch (_: IOException) {
             currentCoroutineContext().ensureActive()
             TransferResult.Failed("Transfer interrupted. Check your connection or storage and retry.", retryable = true)
@@ -89,6 +99,7 @@ open class DirectTransfer(private val http: HttpClient) {
         file: File,
         checkpoint: File,
         onProgress: suspend (Long, Long) -> Unit,
+        throttle: TransferThrottle,
     ): TransferResult {
         val body = response.body ?: return TransferResult.Failed("Empty response")
         if (!response.isMedia() || !response.isIdentityEncoded()) {
@@ -97,7 +108,7 @@ open class DirectTransfer(private val http: HttpClient) {
         file.outputStream().use { /* Discard a previous representation before updating its validator. */ }
         checkpoint.delete()
         saveValidator(checkpoint, response)
-        return copy(body.byteStream(), file, 0L, body.contentLength(), onProgress)
+        return copy(body.byteStream(), file, 0L, body.contentLength(), onProgress, throttle)
     }
 
     /** Returns the total size when the 206 is a valid continuation, else null (fall back to full). */
@@ -114,6 +125,7 @@ open class DirectTransfer(private val http: HttpClient) {
         start: Long,
         total: Long,
         onProgress: suspend (Long, Long) -> Unit,
+        throttle: TransferThrottle,
     ): TransferResult {
         val coroutine = currentCoroutineContext()
         var written = start
@@ -126,6 +138,7 @@ open class DirectTransfer(private val http: HttpClient) {
                 if (count == -1) break
                 val next = written + count
                 if (total >= 0 && next > total) throw IOException("Response exceeded its advertised size")
+                throttle.beforeWrite(count)
                 output.write(buffer, 0, count)
                 written = next
                 onProgress(written, total)

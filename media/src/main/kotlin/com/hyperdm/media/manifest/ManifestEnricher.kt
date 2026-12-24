@@ -41,11 +41,13 @@ class ManifestEnricher(private val resolver: ManifestResolver) {
      * and its [EnrichedManifest.status] carries the fixed, redacted reason text. Only a candidate
      * that is not a manifest at all yields null.
      */
-    suspend fun enrich(candidate: MediaCandidate, context: RequestContext): EnrichedManifest? {
+    suspend fun enrich(candidate: MediaCandidate, context: RequestContext, catalog: com.hyperdm.media.MediaCatalog? = null): EnrichedManifest? {
         if (candidate.url.isBlank()) return null
         val source = manifestSourceFor(candidate) ?: return null
         val request = if (context.url == candidate.url) context else context.copy(url = candidate.url)
-        return mapResolution(source, resolver.resolve(source, request))
+        return mapResolution(source, resolver.resolve(source, request)).also { enriched ->
+            catalog?.applyEnrichment(candidate.id, enriched)
+        }
     }
 
     /** The manifest family of [candidate], or null when it is not HLS/DASH. */
@@ -87,6 +89,8 @@ class ManifestEnricher(private val resolver: ManifestResolver) {
                 selectedVariant = variants.getOrNull(selectedIndex),
                 availability = Availability.AVAILABLE,
                 status = resolution.displayText,
+                durationMs = resolution.plan.durationMs(),
+                estimatedSizeBytes = resolution.plan.estimatedBytes(),
             )
         }
 
@@ -120,6 +124,8 @@ class ManifestEnricher(private val resolver: ManifestResolver) {
                 .takeIf { it > 0 }
                 ?.coerceAtMost(Int.MAX_VALUE.toLong())
                 ?.toInt(),
+            width = width,
+            height = height,
         )
 
     private fun ManifestTrack.toMediaTrack(manifestUrl: String): MediaTrack =
@@ -143,5 +149,19 @@ data class EnrichedManifest(
     val tracks: List<MediaTrack> = emptyList(),
     val selectedVariant: MediaVariant? = null,
     val availability: Availability,
-    val status: String,
+    val status: String = "",
+    /** Total VOD duration from the resolved plan, when the manifest declared it. */
+    val durationMs: Long? = null,
+    /** Ballpark transfer size (~ duration x bandwidth / 8) from the resolved plan. */
+    val estimatedSizeBytes: Long? = null,
 )
+
+private fun ManifestPlan.durationMs(): Long? = when (this) {
+    is ManifestPlan.Hls -> plan.totalDurationMs.takeIf { it > 0L }
+    is ManifestPlan.Dash -> plan.totalDurationMs.takeIf { it > 0L }
+}
+
+private fun ManifestPlan.estimatedBytes(): Long? = when (this) {
+    is ManifestPlan.Hls -> plan.estimatedBytes?.takeIf { it > 0L }
+    is ManifestPlan.Dash -> plan.estimatedBytes?.takeIf { it > 0L }
+}

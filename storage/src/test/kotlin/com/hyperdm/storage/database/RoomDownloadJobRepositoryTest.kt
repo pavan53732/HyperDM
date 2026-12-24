@@ -104,4 +104,31 @@ class RoomDownloadJobRepositoryTest {
         assertThat(restored.headers).isEmpty()
         assertThat(restored.referrer).isNull()
     }
+
+    @Test
+    fun `round trip preserves per job options subtitle sources and active time`() = runTest {
+        val repository = RoomDownloadJobRepository(FakeDownloadJobDao())
+        val source = job().copy(
+            options = com.hyperdm.downloads.DownloadOptions(
+                parts = 32,
+                downloadLimitKbps = 256,
+                uploadLimitKbps = 64,
+                useProxy = true,
+                retryOnFailure = false,
+                wifiOnly = true,
+                allowPartialMerge = false,
+                forceMerge = true,
+            ),
+            subtitles = listOf(
+                com.hyperdm.downloads.SubtitleSource(
+                    "https://cdn.example.com/sub.vtt?sig=transport-only",
+                    "movie.en.vtt",
+                    "en",
+                ),
+            ),
+            activeTimeMs = 12_345L,
+        )
+        repository.upsert(source)
+        assertThat(repository.get("job-1")).isEqualTo(source)
+    }
 }

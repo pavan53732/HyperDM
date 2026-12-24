@@ -56,6 +56,40 @@ class ManifestResolver(private val fetcher: ManifestFetcher) {
             is ManifestSource.Dash -> resolveDash(source, context)
         }
 
+    private fun isStandaloneMediaPlaylist(text: String): Boolean =
+        text.lineSequence().any { line ->
+            val trimmed = line.trimStart()
+            trimmed.startsWith("#EXTINF:") || trimmed.startsWith("#EXT-X-MEDIA-SEQUENCE:")
+        }
+
+    /** A media playlist may be observed directly, without an intermediate master playlist. */
+    private fun resolveStandaloneHls(source: ManifestSource.Hls, text: String): ManifestResolution {
+        val resolution = try {
+            HlsAnalyzer.analyzeMedia(text, source.url, source.policy)
+        } catch (e: HlsRejectedException) {
+            return invalidManifest(source.url, "HLS", e.reason.name)
+        }
+        return when (resolution) {
+            is HlsAnalysisResult.Unsupported -> resolution.reason.toResolution(resolution.detail, source.url)
+            is HlsAnalysisResult.MasterReady -> invalidManifest(source.url, "HLS", "unexpected master")
+            is HlsAnalysisResult.PlanReady -> {
+                if (resolution.plan.segments.isEmpty()) {
+                    return ManifestResolution.Unsupported(
+                        reason = ManifestUnsupportedReason.NO_SEGMENT_INFO,
+                        sourceLabel = UrlRedaction.hostLabel(source.url),
+                    )
+                }
+                val variant = resolution.plan.variant.toManifestVariant(0)
+                ManifestResolution.Ready(
+                    plan = ManifestPlan.Hls(resolution.plan),
+                    variants = listOf(variant),
+                    tracks = emptyList(),
+                    selectedVariant = variant,
+                )
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ HLS
 
     private suspend fun resolveHls(
@@ -66,6 +100,8 @@ class ManifestResolver(private val fetcher: ManifestFetcher) {
             is Fetched.Failure -> return fetched.toResolution(source.url)
             is Fetched.Body -> fetched.text
         }
+
+        if (isStandaloneMediaPlaylist(masterText)) return resolveStandaloneHls(source, masterText)
 
         val master = try {
             HlsAnalyzer.analyzeMaster(masterText, source.url, source.policy)

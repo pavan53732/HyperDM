@@ -139,6 +139,8 @@ data class HlsSegment(
 data class HlsInitSegment(
     val uri: String,
     val byteRange: HlsByteRange?,
+    /** Encryption in effect for this initialization map. */
+    val key: HlsKeyInfo? = null,
 )
 
 /** A parsed HLS media playlist (RFC 8216 §4.3.3). */
@@ -168,8 +170,6 @@ data class HlsMediaPlaylist(
         keys.firstOrNull { it.isDrm }?.let { return HlsUnsupportedReason.DRM }
         keys.firstOrNull { it.method == "SAMPLE-AES" }
             ?.let { return HlsUnsupportedReason.SAMPLE_AES_ENCRYPTED }
-        keys.firstOrNull { it.method == "AES-128" }
-            ?.let { return HlsUnsupportedReason.AES128_ENCRYPTED }
         return null
     }
 }

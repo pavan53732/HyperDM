@@ -158,6 +158,14 @@ class HyperDmPermissionDelegate(
      */
     val heldRequest: StateFlow<PermissionPrompt?> = _heldRequest.asStateFlow()
 
+    /** Applies saved defaults without changing the one-shot prompt/answer contract. */
+    fun configure(
+        defaults: com.hyperdm.browser.security.SitePermissionDefaults,
+        sites: com.hyperdm.browser.manage.SiteControlStore?,
+    ) {
+        (policy as? BrowserPermissionDelegate)?.configure(defaults, sites)
+    }
+
     private var pending: PendingPermission? = null
 
     // ------------------------------------------------------------- content permissions

@@ -9,8 +9,8 @@ import com.hyperdm.browser.protection.BlockReason
 // the JVM tests can exercise it directly; the strings themselves live in resources.
 
 internal fun BlockReason.label(): UiText = when (this) {
-    BlockReason.AD_RULE -> UiText.of(R.string.protection_reason_ad_rule)
-    BlockReason.UNWANTED_NAVIGATION -> UiText.of(R.string.protection_reason_unwanted_navigation)
+    BlockReason.AD_RULE, BlockReason.FILTER_RULE -> UiText.of(R.string.protection_reason_ad_rule)
+    BlockReason.UNWANTED_NAVIGATION, BlockReason.NETWORK_REQUEST -> UiText.of(R.string.protection_reason_unwanted_navigation)
     BlockReason.UNSOLICITED_POPUP -> UiText.of(R.string.protection_reason_unsolicited_popup)
     BlockReason.EXTERNAL_APP_LAUNCH -> UiText.of(R.string.protection_reason_external_launch)
     BlockReason.DRIVE_BY_DOWNLOAD -> UiText.of(R.string.protection_reason_drive_by)

@@ -15,8 +15,8 @@ enum class DownloadState {
 }
 
 /**
- * A single persisted transfer. The job snapshots its source, destination, and the request headers
- * the authorized transfer needs. Cookies and other credentials stay in memory and are never stored.
+ * A single persisted transfer. Cookies and other credentials stay in memory and are never stored.
+ * Network overrides, timing, and selected subtitle sources survive process recovery.
  */
 data class DownloadJob(
     val id: String,
@@ -36,4 +36,7 @@ data class DownloadJob(
     val documentId: String? = null,
     val headers: Map<String, String> = emptyMap(),
     val referrer: String? = null,
+    val options: DownloadOptions = DownloadOptions(),
+    val subtitles: List<SubtitleSource> = emptyList(),
+    val activeTimeMs: Long = 0L,
 )

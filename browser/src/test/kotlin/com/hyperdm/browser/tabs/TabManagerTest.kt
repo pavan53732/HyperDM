@@ -8,6 +8,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -509,6 +510,164 @@ class TabManagerTest {
         )
     }
 
+    // ------------------------------------------------------------------ ergonomics
+
+    @Test
+    fun `a new tab anchored to a parent is inserted directly after it`() = runTest {
+        val manager = newManager(FakeEngineFactory(), FakeTabStore())
+        manager.openTabs(listOf("https://a.test", "https://c.test"))
+        advanceUntilIdle()
+        val a = manager.entries.value[0].tabId
+        val c = manager.entries.value[1].tabId
+
+        val b = manager.openTab("https://b.test", afterTabId = a)
+        advanceUntilIdle()
+
+        assertNotNull(b)
+        assertEquals(listOf(a, b, c), manager.entries.value.map { it.tabId })
+    }
+
+    @Test
+    fun `a blank tab holds no renderer and submits no load`() = runTest {
+        val factory = FakeEngineFactory()
+        val manager = newManager(factory, FakeTabStore())
+        manager.openTabs(listOf("https://a.test"))
+        advanceUntilIdle()
+        val a = manager.entries.value.single().tabId
+
+        val blank = manager.openTab("")
+        assertNotNull(blank)
+        manager.select(blank!!)
+        advanceUntilIdle()
+
+        assertEquals(blank, manager.selected.value?.tabId)
+        assertEquals(TabLoadState.QUEUED, manager.entry(blank).state)
+        assertNull(manager.engineFor(blank))
+        assertTrue(factory.created(blank).isEmpty())
+        assertEquals(TabLoadState.LOADED, manager.entry(a).state)
+    }
+
+    @Test
+    fun `moveTab reorders the strip and keeps the selected tab`() = runTest {
+        val manager = newManager(FakeEngineFactory(), FakeTabStore())
+        manager.openTabs(listOf("https://a.test", "https://b.test", "https://c.test"))
+        advanceUntilIdle()
+        val (a, b, c) = manager.entries.value.map { it.tabId }
+        manager.select(b)
+        runCurrent()
+
+        manager.moveTab(a, 2)
+        runCurrent()
+
+        assertEquals(listOf(b, c, a), manager.entries.value.map { it.tabId })
+        assertEquals(b, manager.selected.value?.tabId)
+    }
+
+    @Test
+    fun `closeTabs records a batch and undo restores original positions`() = runTest {
+        val manager = newManager(FakeEngineFactory(), FakeTabStore())
+        val events = collectEvents(manager)
+        manager.openTabs(listOf("https://a.test", "https://b.test", "https://c.test"))
+        advanceUntilIdle()
+        val (a, b, c) = manager.entries.value.map { it.tabId }
+
+        manager.closeTabs(listOf(b, c))
+        runCurrent()
+
+        assertEquals(listOf(a), manager.entries.value.map { it.tabId })
+        val closed = events.filterIsInstance<TabEvent.TabClosed>().single()
+        assertEquals(listOf(b, c), closed.closed.map { it.tabId })
+        assertEquals(listOf(c, b), manager.recentlyClosedTabs.value.map { it.tabId })
+
+        val restored = manager.undoLastClose()
+        advanceUntilIdle()
+
+        assertEquals(listOf(b, c), restored)
+        assertEquals(listOf(a, b, c), manager.entries.value.map { it.tabId })
+        assertEquals(b, manager.selected.value?.tabId)
+        assertTrue(manager.recentlyClosedTabs.value.isEmpty())
+    }
+
+    @Test
+    fun `restoreClosed reopens one recently closed tab`() = runTest {
+        val manager = newManager(FakeEngineFactory(), FakeTabStore())
+        manager.openTabs(listOf("https://a.test", "https://b.test", "https://c.test"))
+        advanceUntilIdle()
+        val (a, b, c) = manager.entries.value.map { it.tabId }
+
+        manager.close(b)
+        runCurrent()
+        val restored = manager.restoreClosed(b)
+        advanceUntilIdle()
+
+        assertEquals(b, restored)
+        assertEquals(listOf(a, b, c), manager.entries.value.map { it.tabId })
+        assertTrue(manager.recentlyClosedTabs.value.isEmpty())
+    }
+
+    @Test
+    fun `setMuted updates the entry and the live engine`() = runTest {
+        val factory = FakeEngineFactory()
+        val manager = newManager(factory, FakeTabStore())
+        manager.openTabs(listOf("https://a.test"))
+        advanceUntilIdle()
+        val a = manager.entries.value.single().tabId
+
+        manager.setMuted(a, true)
+        runCurrent()
+
+        assertTrue(manager.entry(a).muted)
+        assertTrue(factory.latest(a)?.muted == true)
+
+        manager.setMuted(a, false)
+        runCurrent()
+        assertTrue(!manager.entry(a).muted)
+        assertTrue(factory.latest(a)?.muted == false)
+    }
+
+    @Test
+    fun `per tab desktop override is stored and applied to the engine`() = runTest {
+        val factory = FakeEngineFactory()
+        val manager = newManager(factory, FakeTabStore())
+        manager.openTab("https://a.test", desktopMode = true)
+        advanceUntilIdle()
+        val a = manager.entries.value.single().tabId
+
+        assertEquals(true, manager.entry(a).desktopMode)
+        assertEquals(true, factory.latest(a)?.desktopOverride)
+    }
+
+    @Test
+    fun `reload forwards to a live engine`() = runTest {
+        val factory = FakeEngineFactory()
+        val manager = newManager(factory, FakeTabStore())
+        manager.openTabs(listOf("https://a.test"))
+        advanceUntilIdle()
+        val a = manager.entries.value.single().tabId
+
+        manager.reload(a)
+        runCurrent()
+
+        assertEquals(1, factory.latest(a)?.reloadCount)
+    }
+
+    @Test
+    fun `a new window request opens next to its parent tab`() = runTest {
+        val factory = FakeEngineFactory()
+        val manager = newManager(factory, FakeTabStore())
+        manager.openTabs(listOf("https://a.test", "https://b.test"))
+        advanceUntilIdle()
+        val (a, b) = manager.entries.value.map { it.tabId }
+
+        factory.latest(a)?.newTabRequestsFlow?.tryEmit("https://popup.test")
+        advanceUntilIdle()
+
+        assertEquals(3, manager.entries.value.size)
+        assertEquals(a, manager.entries.value[0].tabId)
+        assertEquals("https://popup.test", manager.entries.value[1].url)
+        assertEquals(b, manager.entries.value[2].tabId)
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private fun readyTitle(url: String): String = "ready:$url"
@@ -584,10 +743,19 @@ private class FakeTabEngine(
     val stateFlow = MutableStateFlow(TabEngineState())
     override val state: Flow<TabEngineState> get() = stateFlow
 
+    val newTabRequestsFlow = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    override val newTabRequests: Flow<String> get() = newTabRequestsFlow
+
     var loadCount = 0
         private set
     val loadedUrls = mutableListOf<String>()
     var closed = false
+        private set
+    var muted = false
+        private set
+    var desktopOverride: Boolean? = null
+        private set
+    var reloadCount = 0
         private set
 
     private var pendingGate: CompletableDeferred<Unit>? = null
@@ -642,7 +810,17 @@ private class FakeTabEngine(
 
     override fun goForward() = Unit
 
-    override fun reload() = Unit
+    override fun reload() {
+        reloadCount++
+    }
+
+    override fun setMuted(muted: Boolean) {
+        this.muted = muted
+    }
+
+    override fun setDesktopMode(desktop: Boolean?) {
+        desktopOverride = desktop
+    }
 
     override fun close() {
         closed = true

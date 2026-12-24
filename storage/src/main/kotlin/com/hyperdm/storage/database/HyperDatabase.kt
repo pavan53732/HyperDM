@@ -25,7 +25,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SiteControlEntity::class,
         PopupExceptionEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class HyperDatabase : RoomDatabase() {
@@ -77,9 +77,32 @@ abstract class HyperDatabase : RoomDatabase() {
             }
         }
 
+        /** Per-job transfer overrides, privacy policy columns, subtitle sidecar choices, and active-time accounting. */
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE download_jobs ADD COLUMN parts INTEGER")
+                db.execSQL("ALTER TABLE download_jobs ADD COLUMN downloadLimitKbps INTEGER")
+                db.execSQL("ALTER TABLE download_jobs ADD COLUMN uploadLimitKbps INTEGER")
+                db.execSQL("ALTER TABLE download_jobs ADD COLUMN useProxy INTEGER")
+                db.execSQL("ALTER TABLE download_jobs ADD COLUMN retryOnFailure INTEGER")
+                db.execSQL("ALTER TABLE download_jobs ADD COLUMN wifiOnly INTEGER")
+                db.execSQL("ALTER TABLE download_jobs ADD COLUMN allowPartialMerge INTEGER")
+                db.execSQL("ALTER TABLE download_jobs ADD COLUMN forceMerge INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE download_jobs ADD COLUMN conflictAction TEXT NOT NULL DEFAULT 'AUTO_RENAME'")
+                db.execSQL("ALTER TABLE download_jobs ADD COLUMN subtitlesEncoded TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE download_jobs ADD COLUMN activeTimeMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `site_controls` ADD COLUMN `saveDataEnabled` INTEGER")
+                db.execSQL("ALTER TABLE `site_controls` ADD COLUMN `webRtcBlocked` INTEGER")
+                listOf("cameraPermission", "microphonePermission", "locationPermission", "externalAppPermission")
+                    .forEach { column ->
+                        db.execSQL("ALTER TABLE `site_controls` ADD COLUMN `$column` TEXT")
+                    }
+            }
+        }
+
         fun create(context: Context): HyperDatabase =
             Room.databaseBuilder(context.applicationContext, HyperDatabase::class.java, "hyperdm.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

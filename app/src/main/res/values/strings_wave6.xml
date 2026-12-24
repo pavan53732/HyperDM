@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="scheduler_action_download">Download</string>
+    <string name="scheduler_action_open_url">Open URL</string>
+    <string name="scheduler_action_pause_all">Pause all</string>
+    <string name="scheduler_retry_on_failure">Retry on failure</string>
+    <string name="downloads_invalid_extension_title">Choose a filename extension</string>
+    <string name="downloads_invalid_extension_text">This extension is not a supported download format. Choose an extension explicitly before continuing.</string>
+    <string name="downloads_extension_choose">Use extension</string>
+    <string name="downloads_import_title">Import download links</string>
+    <string name="downloads_import_links_label">Links, one per line. Numeric ranges like [1-10] are supported.</string>
+    <string name="downloads_import_preview">Preview and select links</string>
+    <string name="downloads_import_count">%1$d selected</string>
+    <string name="downloads_import_warning">Some input was rejected or exceeded the batch limit; it will not be imported.</string>
+    <string name="downloads_import_clipboard">Paste clipboard</string>
+    <string name="downloads_import_file">Import text file</string>
+    <string name="downloads_import_read_failed">The import file could not be read.</string>
+    <string name="downloads_action_multi_link">Add multiple links</string>
+    <string name="downloads_import_added" formatted="false">%1$d links added</string>
+    <string name="downloads_download_added">Download added</string>
+    <string name="downloads_skip_editor_title">Skip download editor</string>
+    <string name="downloads_skip_browser">Browser downloads</string>
+    <string name="downloads_skip_image">Captured images</string>
+    <string name="downloads_skip_captured">Other captured downloads</string>
+    <string name="downloads_no_active">No active downloads</string>
+    <string name="downloads_lockscreen_notifications">Show download notifications on lock screen</string>
+    <string name="downloads_properties_not_available">Not available</string>
+    <string name="scheduler_alarm_permission_title">Exact alarms are unavailable</string>
+    <string name="scheduler_alarm_permission_text">Allow exact alarms in system settings so scheduled downloads can run on time.</string>
+    <string name="downloads_show_lockscreen">Show downloads on lock screen</string>
+    <string name="downloads_show_lockscreen_on">Lock-screen download progress is enabled</string>
+    <string name="downloads_show_lockscreen_off">Lock-screen download progress is hidden</string>
+    <string name="downloads_known_size">%1$s (%2$d measured)</string>
+    <string name="downloads_notification_channel_progress">Download progress</string>
+    <string name="downloads_notification_channel_completions">Download completions</string>
+    <string name="downloads_notification_channel_service">Download service</string>
+    <string name="downloads_notification_channel_scheduler">Scheduled downloads</string>
+    <string name="downloads_notification_channel_other">Other notifications</string>
+    <string name="wave6_scheduler_waiting">Waiting for %1$d scheduled download(s)</string>
+    <string name="scheduler_completion_rename">Rename after completion (optional)</string>
+    <string name="scheduler_completion_move">Choose a folder to move completed file</string>
+    <string name="scheduler_completion_folder_selected">Completion folder selected</string>
+    <string name="scheduler_completion_remove_link">Remove list link after successful completion</string>
+    <string name="scheduler_completion_permission_error">Could not retain access to the selected folder.</string>
+</resources>

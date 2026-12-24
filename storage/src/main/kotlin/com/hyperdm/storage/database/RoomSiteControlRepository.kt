@@ -48,6 +48,12 @@ class RoomSiteControlRepository(private val dao: SiteControlDao) : SiteControlPe
         javascript = javascript.name,
         cookies = cookies.name,
         notifications = notifications.name,
+        saveDataEnabled = saveDataEnabled,
+        webRtcBlocked = webRtcBlocked,
+        cameraPermission = permissionDefaults?.camera?.name,
+        microphonePermission = permissionDefaults?.microphone?.name,
+        locationPermission = permissionDefaults?.location?.name,
+        externalAppPermission = permissionDefaults?.externalApps?.name,
     )
 
     private fun SiteControlEntity.toDomain() = SiteControlState(
@@ -59,6 +65,18 @@ class RoomSiteControlRepository(private val dao: SiteControlDao) : SiteControlPe
         javascript = enumOr(JavascriptPolicy.ENABLED, javascript),
         cookies = enumOr(CookiesPolicy.ACCEPT_ALL, cookies),
         notifications = enumOr(NotificationsPolicy.BLOCK, notifications),
+        saveDataEnabled = saveDataEnabled,
+        webRtcBlocked = webRtcBlocked,
+        permissionDefaults = if (listOf(cameraPermission, microphonePermission, locationPermission, externalAppPermission).all { it == null }) {
+            null
+        } else {
+            com.hyperdm.browser.security.SitePermissionDefaults(
+                camera = enumOr(com.hyperdm.browser.security.SitePermissionDecision.ASK, cameraPermission),
+                microphone = enumOr(com.hyperdm.browser.security.SitePermissionDecision.ASK, microphonePermission),
+                location = enumOr(com.hyperdm.browser.security.SitePermissionDecision.ASK, locationPermission),
+                externalApps = enumOr(com.hyperdm.browser.security.SitePermissionDecision.ASK, externalAppPermission),
+            )
+        },
     )
 
     private fun SavedPopupException.toEntity() = PopupExceptionEntity(
@@ -72,6 +90,6 @@ class RoomSiteControlRepository(private val dao: SiteControlDao) : SiteControlPe
     )
 
     /** A stored enum name that no longer exists falls back to the current default. */
-    private inline fun <reified T : Enum<T>> enumOr(default: T, name: String): T =
+    private inline fun <reified T : Enum<T>> enumOr(default: T, name: String?): T =
         enumValues<T>().firstOrNull { it.name == name } ?: default
 }

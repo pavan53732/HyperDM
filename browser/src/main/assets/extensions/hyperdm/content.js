@@ -13,6 +13,9 @@
   const MAX_MUTATION_NODES = 256;
   const reported = new Set();
 
+  // Document policy actions live in cosmetic.js at document_start. This script remains
+  // a passive media observer and never opens a second session native port.
+
   // Resolves against the document base URL and keeps only absolute http(s) links.
   // blob:, data:, javascript: and other schemes are rejected: they are not
   // directly downloadable.
@@ -243,6 +246,68 @@
       observerTimer = null;
       if (observer) stopObserver();
     }, MUTATION_BUDGET_MS);
+  }
+
+  // --- Tab mute --------------------------------------------------------------
+  // Matches the native shell's Java String.hashCode() of the tab URL so only a hash
+  // crosses the extension bridge, never the page address itself.
+  function urlHash(value) {
+    let hash = 0;
+    for (let i = 0; i < value.length; i++) {
+      hash = (Math.imul(31, hash) + value.charCodeAt(i)) | 0;
+    }
+    return String(hash);
+  }
+
+  let tabMuted = false;
+  const mutedByUs = new WeakSet();
+
+  function applyTabMute() {
+    let nodes;
+    try {
+      nodes = document.querySelectorAll("video, audio");
+    } catch (e) {
+      return;
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      const media = nodes[i];
+      try {
+        if (tabMuted) {
+          if (!media.muted) {
+            media.muted = true;
+            mutedByUs.add(media);
+          }
+        } else if (mutedByUs.has(media)) {
+          media.muted = false;
+          mutedByUs.delete(media);
+        }
+      } catch (e) {
+        // Ignore media elements that reject the property write.
+      }
+    }
+  }
+
+  try {
+    const mutePort = browser.runtime.connect({ name: "hyperdm-mute:" + urlHash(location.href) });
+    mutePort.onMessage.addListener(function (message) {
+      if (!message || message.kind !== "setMuted") return;
+      tabMuted = !!message.muted;
+      applyTabMute();
+    });
+  } catch (e) {
+    // Mute is best effort; pages still browse normally without the port.
+  }
+  document.addEventListener("play", applyTabMute, true);
+  try {
+    const muteObserver = new MutationObserver(function () {
+      if (tabMuted) applyTabMute();
+    });
+    muteObserver.observe(document.documentElement || document, {
+      childList: true,
+      subtree: true,
+    });
+  } catch (e) {
+    // Ignore observation failures on unusual documents.
   }
 
   if (document.readyState === "loading") {

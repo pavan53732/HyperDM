@@ -2,7 +2,6 @@ package com.hyperdm.media.filter
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FilterRuleParserTest {
@@ -70,5 +69,14 @@ class FilterRuleParserTest {
         assertNull(FilterRuleParser.parseLine("||a b.com^"))
         assertNull(FilterRuleParser.parseLine("||a.com:80^"))
         assertNull(FilterRuleParser.parseLine("||a.com/path^"))
+    }
+
+    @Test
+    fun `parses an exception rule as an allow action`() {
+        val rule = FilterRuleParser.parseLine("@@||cdn.media.test^/player.js")
+
+        assertEquals(FilterAction.ALLOW, rule?.action)
+        assertEquals(FilterRuleCategory.SUBRESOURCE, rule?.category)
+        assertEquals("cdn.media.test", rule?.hostPattern)
     }
 }

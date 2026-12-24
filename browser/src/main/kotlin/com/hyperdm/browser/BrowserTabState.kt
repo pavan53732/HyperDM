@@ -17,6 +17,7 @@ data class BrowserTabState(
     val finished: Boolean = false,
     /** True when the last page stop reported an unsuccessful load (network/error page). */
     val loadFailed: Boolean = false,
+    val certificate: com.hyperdm.browser.security.CertificateDetails? = null,
     /** True when the content process backing this tab died. */
     val crashed: Boolean = false,
     val canGoBack: Boolean = false,

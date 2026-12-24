@@ -119,4 +119,22 @@ class HttpSegmentFetcherTest {
 
         assertThat(outcome.success).isFalse()
     }
+
+    @Test
+    fun `ranged response must match declared and requested lengths`() = runTest {
+        val tooWide = HttpSegmentFetcher(
+            client { req -> response(req, 206, ByteArray(995), mapOf("Content-Range" to "bytes 5-999/1000")) },
+            job(),
+        ).fetch(SegmentRequest(url, byteRangeOffset = 5, byteRangeLength = 15), File(tmp.newFolder(), "part"))
+
+        val oversized = HttpSegmentFetcher(
+            client { req -> response(req, 206, ByteArray(16), mapOf("Content-Range" to "bytes 5-19/1000")) },
+            job(),
+        ).fetch(SegmentRequest(url, byteRangeOffset = 5, byteRangeLength = 15), File(tmp.newFolder(), "part"))
+
+        assertThat(tooWide.success).isFalse()
+        assertThat(tooWide.bytesTransferred).isEqualTo(0L)
+        assertThat(oversized.success).isFalse()
+    }
+
 }

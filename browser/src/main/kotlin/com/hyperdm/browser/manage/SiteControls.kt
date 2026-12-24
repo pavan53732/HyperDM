@@ -78,6 +78,9 @@ data class SiteControlState(
     val networkFilteringEnabled: Boolean = true,
     val cosmeticRulesEnabled: Boolean = true,
     val overlayNeutralizationEnabled: Boolean = true,
+    val saveDataEnabled: Boolean? = null,
+    val webRtcBlocked: Boolean? = null,
+    val permissionDefaults: com.hyperdm.browser.security.SitePermissionDefaults? = null,
     val javascript: JavascriptPolicy = JavascriptPolicy.ENABLED,
     val cookies: CookiesPolicy = CookiesPolicy.ACCEPT_ALL,
     val notifications: NotificationsPolicy = NotificationsPolicy.BLOCK,
@@ -147,6 +150,17 @@ class SiteControlStore(
 
     fun setOverlayNeutralization(site: SiteKey, enabled: Boolean): SiteControlState =
         update(site) { it.copy(overlayNeutralizationEnabled = enabled) }
+
+    fun setSaveData(site: SiteKey, enabled: Boolean?): SiteControlState =
+        update(site) { it.copy(saveDataEnabled = enabled) }
+
+    fun setWebRtcBlocked(site: SiteKey, blocked: Boolean?): SiteControlState =
+        update(site) { it.copy(webRtcBlocked = blocked) }
+
+    fun setPermissionDefaults(
+        site: SiteKey,
+        defaults: com.hyperdm.browser.security.SitePermissionDefaults,
+    ): SiteControlState = update(site) { it.copy(permissionDefaults = defaults) }
 
     fun setJavascript(site: SiteKey, policy: JavascriptPolicy): SiteControlState =
         update(site) { it.copy(javascript = policy) }
