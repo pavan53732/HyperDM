@@ -1,6 +1,6 @@
 # HyperDM instructions for Claude Code
 
-Read [AGENTS.md](AGENTS.md), [the project plan](docs/PROJECT_PLAN.md), [architecture](docs/ARCHITECTURE.md), and [project structure](docs/PROJECT_STRUCTURE.md) before editing. System and dependency pins in the current build files take precedence over early setup snapshots. Preserve existing changes and use browser/media/download/storage module boundaries.
+Read [AGENTS.md](AGENTS.md) and [docs/WAVE_6_INTEGRATION.md](docs/WAVE_6_INTEGRATION.md) before editing. System and dependency pins in the current build files take precedence over early setup snapshots. Preserve existing changes and use browser/media/download/storage module boundaries.
 
 ## Starting point
 

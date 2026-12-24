@@ -1,6 +1,6 @@
 # HyperDM agent instructions
 
-These instructions apply throughout the repository. Read [the project plan](docs/PROJECT_PLAN.md), [the architecture](docs/ARCHITECTURE.md), and [the project structure](docs/PROJECT_STRUCTURE.md) before changing their implementation.
+These instructions apply throughout the repository. Read [CLAUDE.md](CLAUDE.md) and [docs/WAVE_6_INTEGRATION.md](docs/WAVE_6_INTEGRATION.md) for the current handoff and open integration checks before changing the implementation.
 
 ## Start here
 
@@ -29,7 +29,7 @@ The debug build and direct MP4 flow have been verified on the API 37 emulator. R
 
 | Component | Current baseline |
 |---|---|
-| Android SDK | `minSdk = 26`, `compileSdk = 37` with `compileSdkMinor = 2`, `targetSdk = 36`, as defined in the project plan |
+| Android SDK | `minSdk = 26`, `compileSdk = 37` with `compileSdkMinor = 2`, `targetSdk = 36`, as defined in `app/build.gradle.kts` |
 | Gradle daemon JDK | Installed Microsoft JDK 21. Set **Gradle JDK** in Android Studio and match it in the shell. JDK 25 is suitable for the IDE itself. |
 | Gradle Wrapper | 9.9.4. Check in the wrapper scripts, JAR, properties, and the official distribution SHA-256. |
 | Android Gradle Plugin | 9.5.3 |
