@@ -702,7 +702,7 @@ fun DownloadsScreen(
                 prefilledUrl = ""
                 moveAfterDownload = false
             },
-            onAdd = { urls, fileName, referrer, moveAfter, selectedOptions ->
+            onAdd = { urls, fileName, referrer, moveAfter, selectedOptions, editorOrigin ->
                 if (target != null) {
                     viewModel.saveTransferOptions(selectedOptions)
                     viewModel.redownload(target, fileName)
@@ -710,7 +710,14 @@ fun DownloadsScreen(
                     true
                 } else {
                     val added = if (urls.size > 1) {
-                        viewModel.addLinks(urls, fileName, referrer, moveAfter, selectedOptions)
+                        viewModel.addLinks(
+                            urls,
+                            fileName,
+                            referrer,
+                            moveAfter,
+                            selectedOptions,
+                            origin = editorOrigin,
+                        )
                     } else if (
                         urls.isNotEmpty() &&
                         viewModel.addLink(
@@ -719,6 +726,7 @@ fun DownloadsScreen(
                             referrer = referrer,
                             optionsSnapshot = selectedOptions,
                             moveAfterCompletion = moveAfter,
+                            origin = editorOrigin,
                         )
                     ) {
                         1

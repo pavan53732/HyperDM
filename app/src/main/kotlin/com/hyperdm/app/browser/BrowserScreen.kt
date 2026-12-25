@@ -1468,6 +1468,14 @@ private fun BrowserOverflowMenu(
                 expanded = false
                 onNewIncognitoTab()
             }
+            // Below TAB_CHIP_MIN_WIDTH the tab action lives here; keep it near the top so it
+            // stays reachable without scrolling a long overflow menu.
+            if (showTabsItem) {
+                OverflowItem(stringResource(R.string.browser_tabs_count, tabCount)) {
+                    expanded = false
+                    onOpenTabs()
+                }
+            }
             OverflowItem(stringResource(R.string.browser_open_downloads)) {
                 expanded = false
                 onOpenDownloads()
@@ -1559,12 +1567,6 @@ private fun BrowserOverflowMenu(
             OverflowItem(stringResource(R.string.browser_site_protection)) {
                 expanded = false
                 onProtection()
-            }
-            if (showTabsItem) {
-                OverflowItem(stringResource(R.string.browser_tabs_count, tabCount)) {
-                    expanded = false
-                    onOpenTabs()
-                }
             }
             OverflowItem(stringResource(R.string.browser_fullscreen)) {
                 expanded = false

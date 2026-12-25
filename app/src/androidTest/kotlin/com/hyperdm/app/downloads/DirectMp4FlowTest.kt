@@ -197,7 +197,9 @@ class DirectMp4FlowTest {
             awaitNode(tabsItem)
             composeRule.onNode(tabsItem).performClick()
         }
-        awaitNode(hasText(countPrefix, substring = true))
+        // The switcher title can be either "Tabs (N)" or "N / M tabs" depending on the
+        // selected tab, so wait on its stable top-bar action instead of title text.
+        awaitNode(hasContentDescription(label(R.string.tabs_more_actions)))
     }
 
     /** Runs the switcher's Close all action and confirms the dialog. */

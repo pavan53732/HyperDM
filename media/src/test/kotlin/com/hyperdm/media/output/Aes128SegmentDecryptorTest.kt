@@ -38,4 +38,16 @@ class Aes128SegmentDecryptorTest {
         assertThat(failure).isInstanceOf(IllegalArgumentException::class.java)
         assertThat(failure!!.message).doesNotContain("not hex")
     }
+
+    @Test
+    fun `invalid IV hex and wrong key sizes are rejected`() {
+        val key = ByteArray(16)
+        val failures = listOf(
+            runCatching { Aes128SegmentDecryptor.decrypt(ByteArray(16), key, "zzzz", 1) }.exceptionOrNull(),
+            runCatching { Aes128SegmentDecryptor.decrypt(ByteArray(16), key, "0x" + "1".repeat(33), 1) }.exceptionOrNull(),
+            runCatching { Aes128SegmentDecryptor.decrypt(ByteArray(16), ByteArray(15), null, 1) }.exceptionOrNull(),
+            runCatching { Aes128SegmentDecryptor.decrypt(ByteArray(16), ByteArray(17), null, 1) }.exceptionOrNull(),
+        )
+        failures.forEach { assertThat(it).isInstanceOf(IllegalArgumentException::class.java) }
+    }
 }

@@ -44,6 +44,23 @@ class TransferHardeningTest {
     }
 
     @Test
+    fun `filename sanitize handles every reserved windows name and utf8 byte limit`() {
+        for (reserved in listOf("CON", "PRN", "COM1", "LPT9", "NUL.mp4")) {
+            assertThat(DownloadFilename.sanitize(reserved)).startsWith("_")
+        }
+        val forbidden = "a/b\\c:d*e?f\"g<h>i|j.mp4"
+        val cleaned = DownloadFilename.sanitize(forbidden)
+        assertThat(cleaned).doesNotContain("\\")
+        assertThat(cleaned).doesNotContain("/")
+        assertThat(cleaned).doesNotContain(":")
+        assertThat(cleaned).isEqualTo("a b c d e f g h i j.mp4")
+        val longName = "x".repeat(255) + ".mp4"
+        assertThat(DownloadFilename.sanitize(longName).toByteArray(Charsets.UTF_8).size).isAtMost(255)
+        val multibyte = "え".repeat(90) + ".mp4"
+        assertThat(DownloadFilename.sanitize(multibyte).toByteArray(Charsets.UTF_8).size).isAtMost(255)
+    }
+
+    @Test
     fun `filename sort is natural and alphanumeric`() {
         val names = mutableListOf("file10.mkv", "File2.mkv", "file1.mkv")
         names.sortWith(DownloadFilename.naturalComparator())

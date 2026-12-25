@@ -29,9 +29,16 @@ object FilenameExtensionEditor {
             suggestedName?.let { EditorFileName.sanitized(it) }?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
                 ?: link.substringAfterLast('/').substringBefore('?').substringBeforeLast('.').ifBlank { "download" }
         }
-        val mimeExtensions = mapOf("video/mp4" to "mp4", "video/webm" to "webm", "application/vnd.android.package-archive" to "apk")
-        val preferred = mimeExtensions[suggestedMimeType?.lowercase()] ?: "mp4"
+        val preferred = extensionForMime(suggestedMimeType) ?: "mp4"
         val choices = (listOf(preferred, "mkv", "img", "mp3") + supported).distinct().map { ".$it" }
         return ExtensionEdit("$stem.$preferred", choices, true)
+    }
+
+    /** Extension ranked from a real HEAD Content-Type, or null when the MIME type is unknown. */
+    fun extensionForMime(mimeType: String?): String? = when (mimeType?.substringBefore(';')?.trim()?.lowercase()) {
+        "video/mp4" -> "mp4"
+        "video/webm" -> "webm"
+        "application/vnd.android.package-archive" -> "apk"
+        else -> null
     }
 }

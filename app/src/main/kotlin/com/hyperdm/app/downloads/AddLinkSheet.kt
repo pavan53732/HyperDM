@@ -58,6 +58,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hyperdm.app.R
+import com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin
+import com.hyperdm.app.features.downloadeditor.FilenameExtensionEditor
 import com.hyperdm.app.features.downloadeditor.MultiLinkBatchParser
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.app.ui.theme.data
@@ -92,6 +94,7 @@ fun AddLinkSheet(
         referrer: String?,
         moveAfter: Boolean,
         options: TransferPreferencesModel,
+        origin: DownloadEditorOrigin,
     ) -> Boolean,
     initialUrl: String = "",
     initialFileName: String = "",
@@ -99,6 +102,7 @@ fun AddLinkSheet(
     editing: Boolean = false,
     moveAfterDownload: Boolean = false,
     onMoveAfterDownloadChange: (Boolean) -> Unit = {},
+    origin: DownloadEditorOrigin = DownloadEditorOrigin.MANUAL,
 ) {
     // Deliberately not rememberSaveable: a typed URL must not survive process death.
     var url by remember { mutableStateOf(initialUrl) }
@@ -166,7 +170,19 @@ fun AddLinkSheet(
 
     fun resolvedFileName(): String? {
         val typed = fileName.trim().takeIf { it.isNotEmpty() } ?: return null
-        val picked = extension ?: return typed
+        val picked = extension ?: run {
+            // 2.9.4: rank a missing extension from the probed HEAD Content-Type, without
+            // silently guessing one when the MIME type is unknown.
+            val mime = probeResult?.mimeType
+            if (FilenameExtensionEditor.extensionForMime(mime) == null) return typed
+            val ranked = FilenameExtensionEditor.resolve(
+                typed,
+                suggestedName,
+                url.trim(),
+                mime,
+            )
+            ".${ranked.fileName.substringAfterLast('.')}"
+        }
         return if (DownloadFileTypes.extensionFrom(typed) == null) "$typed$picked" else typed
     }
 
@@ -202,6 +218,7 @@ fun AddLinkSheet(
                         referrer.trim().takeIf { it.isNotEmpty() },
                         moveAfterDownload,
                         options,
+                        origin,
                     )
                 ) {
                     submitting = false
@@ -217,6 +234,7 @@ fun AddLinkSheet(
                         referrer.trim().takeIf { it.isNotEmpty() },
                         moveAfterDownload,
                         options,
+                        origin,
                     )
                 ) {
                     submitting = false

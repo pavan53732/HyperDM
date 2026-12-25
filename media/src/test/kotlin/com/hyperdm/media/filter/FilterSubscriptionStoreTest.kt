@@ -23,7 +23,26 @@ class FilterSubscriptionStoreTest {
         assertTrue(restored.cachedRuleCount.value == 0)
         restored.resetDefaults()
         assertEquals(1, restored.sources.value.size)
+        assertEquals("builtin", restored.sources.value.single().id)
         assertTrue(restored.manualRules.value.isEmpty())
+    }
+
+    @Test fun `non http or https subscription URIs are rejected`() {
+        val store = FilterSubscriptionStore(MemoryFilterPreferenceStorage())
+        for (uri in listOf("javascript:alert(1)", "file:///etc/hosts", "content://evil", "ftp://example.invalid/list.txt")) {
+            assertTrue(store.addSubscription("Bad", uri) is FilterEditResult.Invalid)
+        }
+        assertTrue(store.sources.value.size == 1)
+    }
+
+    @Test fun `clearCache preserves manual rules`() {
+        val storage = MemoryFilterPreferenceStorage()
+        val store = FilterSubscriptionStore(storage)
+        store.saveManualRules("||ads.example^\n")
+        store.cacheSubscription("builtin", "||tracker.example^\n")
+        store.clearCache()
+        assertEquals("||ads.example^\n", store.manualRules.value)
+        assertEquals(null, store.cachedText("builtin"))
     }
 }
 

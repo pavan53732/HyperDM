@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.hyperdm.app.R
+import com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin
 import com.hyperdm.core.network.UrlRedaction
 import com.hyperdm.downloads.DownloadConflict
 import com.hyperdm.downloads.DownloadHash
@@ -220,7 +221,8 @@ class DownloadsViewModel @Inject constructor(
             val length = connection.contentLengthLong.takeIf { it > 0 }
             val disposition = connection.getHeaderField("Content-Disposition")
             val suggested = disposition?.let(::fileNameFromDisposition)
-            LinkProbe(contentLength = length, suggestedFileName = suggested)
+            val mimeType = connection.getHeaderField("Content-Type")?.takeIf { it.isNotEmpty() }
+            LinkProbe(contentLength = length, suggestedFileName = suggested, mimeType = mimeType)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -244,6 +246,9 @@ class DownloadsViewModel @Inject constructor(
         conflictAction: DuplicateConflictAction = DuplicateConflictAction.ASK,
         optionsSnapshot: TransferPreferencesModel? = null,
         moveAfterCompletion: Boolean = false,
+        origin: DownloadEditorOrigin = DownloadEditorOrigin.MANUAL,
+        tabId: String? = null,
+        documentId: String? = null,
     ): Boolean {
         _addError.value = null
         val link = url.trim()
@@ -272,8 +277,9 @@ class DownloadsViewModel @Inject constructor(
             errorReason = null,
             createdAt = now,
             updatedAt = now,
-            tabId = null,
-            documentId = null,
+            // Only non-manual origins may claim browser/document attribution.
+            tabId = tabId.takeIf { origin != DownloadEditorOrigin.MANUAL },
+            documentId = documentId.takeIf { origin != DownloadEditorOrigin.MANUAL },
             referrer = cleanReferrer,
             options = DownloadOptions(
                 parts = currentOptions.segments,
@@ -323,6 +329,9 @@ class DownloadsViewModel @Inject constructor(
         referrer: String?,
         moveAfterCompletion: Boolean,
         optionsSnapshot: TransferPreferencesModel? = null,
+        origin: DownloadEditorOrigin = DownloadEditorOrigin.MANUAL,
+        tabId: String? = null,
+        documentId: String? = null,
     ): Int {
         var added = 0
         for (url in urls) {
@@ -334,6 +343,9 @@ class DownloadsViewModel @Inject constructor(
                     referrer = referrer,
                     optionsSnapshot = optionsSnapshot,
                     moveAfterCompletion = moveAfterCompletion,
+                    origin = origin,
+                    tabId = tabId,
+                    documentId = documentId,
                 )
             ) {
                 added++
@@ -516,7 +528,11 @@ class DownloadsViewModel @Inject constructor(
 data class TransferRate(val bytesPerSecond: Long, val etaSeconds: Long?)
 
 /** Result of a HEAD probe for the add-link editor; never contains the raw URL. */
-data class LinkProbe(val contentLength: Long?, val suggestedFileName: String?)
+data class LinkProbe(
+    val contentLength: Long?,
+    val suggestedFileName: String?,
+    val mimeType: String? = null,
+)
 
 
 data class DuplicatePrompt(
