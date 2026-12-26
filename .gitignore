@@ -40,3 +40,14 @@ Thumbs.db
 /tools/verify/logs/
 /captures/
 /*.log
+
+# Local SpannerCG index cache and config
+.spannercg/
+spannercg.json
+
+# Local verification artifacts and generated reports
+.verify/
+reports/
+
+# Stray APKs anywhere in the repo
+*.apk
