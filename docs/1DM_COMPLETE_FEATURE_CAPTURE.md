@@ -7,7 +7,7 @@ maintainer on 23 December 2026, covering **v21.0 (19 Dec 2026) back to v11.0 (15
 ## How to use this file
 
 1. Every capability has a checkbox. `[ ]` = not started, `[~]` = partially present in HyperDM,
-   `[x]` = implemented and verified on device/emulator, `[-]` = deliberately excluded (must state why).
+   `[x]` = implemented and verified on the connected physical phone, `[-]` = deliberately excluded (must state why).
 2. Version tags in parentheses (for example `(v21.0)`) record when 1DM introduced the capability.
 3. Section 2 is the canonical implementation checklist, organised by product domain.
 4. Section 5 preserves the full per-version changelog so nothing is lost in grouping.
@@ -1925,11 +1925,11 @@ intentional: Section 2 is the implementation checklist; this section is the trac
 
 1. Each Section 2 checkbox flips to `[x]` only after: unit tests for logic, instrumentation/UI test or device verification for the surface, and a recorded result.
 2. Every Section 5 fix line is a candidate regression test or documented non-applicable item (must state why).
-3. Run on API 26 (minimum) and API 37 emulator; note older-device items (Android 8.1, 10, 11, 12, 13, 15, 16/17) where relevant.
+3. Run on the connected physical phone (`ZA223MZ5LX`, API 37); note older-device items (Android 8.1, 10, 11, 12, 13, 15, 16/17) where relevant. Do not use an emulator for any of this.
 4. No feature ships with `TODO`, `FIXME`, placeholder, stub or `UnavailableAction`; placeholder scan per `docs/1DM_FEATURE_PARITY.md` §6.
 5. Privacy: never log raw URLs, signed parameters, credentials, cookies or page contents. Download diagnostics must stay local and user-shared only.
 6. Preserve module boundary rules from `AGENTS.md`; `:testing` fixtures never enter production APKs.
-7. After integration changes, rerun the verified direct-MP4 emulator regression and Gradle test suites.
+7. After integration changes, rerun the verified direct-MP4 phone regression on `ZA223MZ5LX` and the Gradle test suites.
 
 ---
 
@@ -2009,7 +2009,7 @@ reference build to 21.0 and diff the row list (§8.3 item 5 of that file).
 | 2 | P0 core loop parity (browser, media, direct downloads, player, adblock) | Device regression passes | [ ] |
 | 3 | P1 features (start page, menus, Grabber, scheduler/automation, backup, themes, DNS, translate, hide element) | Feature gates + screenshots | [ ] |
 | 4 | P2 subsystems (torrent, cloud, password manager, userscripts, SDK, QR, diagnostics) | Feature gates + screenshots | [ ] |
-| 5 | P3 polish and regression sweep of Section 5 fixes | Full suite + emulator matrix | [ ] |
+| 5 | P3 polish and regression sweep of Section 5 fixes | Full suite + phone verification on `ZA223MZ5LX` | [ ] |
 
 ### Change log for this document
 
