@@ -1,0 +1,191 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shared -->
+    <string name="wave9_back">Back</string>
+    <string name="wave9_cancel">Cancel</string>
+    <string name="wave9_ok">OK</string>
+    <string name="wave9_more_options">More options</string>
+    <string name="wave9_no_browser_available">No browser app available</string>
+    <string name="wave9_no_torrent_app">No app available to open magnet links</string>
+
+    <!-- Link Grabber -->
+    <string name="wave9_grabber_title">Link Grabber</string>
+    <string name="wave9_grabber_url_label">Page or site URL</string>
+    <string name="wave9_grabber_paste">Paste</string>
+    <string name="wave9_grabber_scan">Scan</string>
+    <string name="wave9_grabber_cancel">Cancel</string>
+    <string name="wave9_grabber_options">Options</string>
+    <string name="wave9_grabber_scan_progress">Depth %1$d · %2$d pages · %3$d links</string>
+    <string name="wave9_grabber_filters">Filters</string>
+    <string name="wave9_grabber_full_filename">Use full filename</string>
+    <string name="wave9_grabber_empty">Enter a URL and tap Scan to collect links.</string>
+    <string name="wave9_grabber_no_matches">No links match the current filters.</string>
+    <string name="wave9_grabber_export">Export</string>
+    <string name="wave9_grabber_export_links">Export links</string>
+    <string name="wave9_grabber_export_page_links">Export page links</string>
+    <string name="wave9_grabber_copy_links">Copy links</string>
+    <string name="wave9_grabber_share_links">Share links</string>
+    <string name="wave9_grabber_clear">Clear results</string>
+    <string name="wave9_grabber_copied">Links copied</string>
+    <string name="wave9_grabber_export_failed">Could not export links</string>
+    <string name="wave9_grabber_select_all">Select all</string>
+    <string name="wave9_grabber_selected_count">%1$d selected</string>
+    <string name="wave9_grabber_download_selected">Download selected (%1$d)</string>
+    <string name="wave9_grabber_save_options">Save options</string>
+    <string name="wave9_grabber_save_editor">Open in download editor</string>
+    <string name="wave9_grabber_save_prefix">Filename prefix</string>
+    <string name="wave9_grabber_save_suffix">Filename suffix</string>
+    <string name="wave9_grabber_save_skip_dup">Skip duplicate links</string>
+    <string name="wave9_grabber_close">Close</string>
+    <string name="wave9_grabber_depth">Recursion depth: %1$d</string>
+    <string name="wave9_grabber_threads">Threads: %1$d</string>
+    <string name="wave9_grabber_include_rules">Include rules (one per line)</string>
+    <string name="wave9_grabber_skip_rules">Skip rules (one per line)</string>
+    <string name="wave9_grabber_ext_rules">Extensions to include (comma separated)</string>
+    <string name="wave9_grabber_skip_existing">Skip if file exists</string>
+    <string name="wave9_grabber_follow_pages">Follow page links</string>
+    <string name="wave9_grabber_probe_files">Probe files (HEAD)</string>
+    <string name="wave9_grabber_filter_filename">Filename contains</string>
+    <string name="wave9_grabber_filter_regex">Regex filter</string>
+    <string name="wave9_grabber_invalid_filter">Invalid filter expression</string>
+    <string name="wave9_grabber_min_size">Min size</string>
+    <string name="wave9_grabber_max_size">Max size</string>
+    <string name="wave9_grabber_min_time">Min time</string>
+    <string name="wave9_grabber_max_time">Max time</string>
+    <string name="wave9_grabber_kind_all">All</string>
+    <string name="wave9_grabber_kind_video">Video</string>
+    <string name="wave9_grabber_kind_audio">Audio</string>
+    <string name="wave9_grabber_kind_image">Image</string>
+    <string name="wave9_grabber_kind_doc">Document</string>
+    <string name="wave9_grabber_kind_archive">Archive</string>
+    <string name="wave9_grabber_kind_subtitle">Subtitle</string>
+    <string name="wave9_grabber_kind_page">Page</string>
+    <string name="wave9_grabber_kind_other">Other</string>
+    <string name="wave9_grabber_no_urls">No URLs to scan</string>
+    <string name="wave9_grabber_open">Open</string>
+    <string name="wave9_grabber_preview">Preview</string>
+    <string name="wave9_grabber_handoff_loaded">Links from the browser were loaded</string>
+    <string name="wave9_grabber_scan_finished">Scan finished</string>
+    <string name="wave9_grabber_scan_cancelled">Scan cancelled</string>
+
+    <!-- Link Previews & reverse image search -->
+    <string name="wave9_preview_back">Back</string>
+    <string name="wave9_preview_forward">Forward</string>
+    <string name="wave9_preview_find">Find</string>
+    <string name="wave9_preview_open_original">Open original URL</string>
+    <string name="wave9_preview_open_current">Open current URL</string>
+    <string name="wave9_preview_refresh">Refresh</string>
+    <string name="wave9_preview_disable_dark_mode">Disable dark mode</string>
+    <string name="wave9_preview_enable_dark_mode">Enable dark mode</string>
+    <string name="wave9_preview_blockers_bypassed">Blockers bypassed</string>
+    <string name="wave9_preview_bypass_hint">Bypass blockers</string>
+    <string name="wave9_preview_user_agent">User agent</string>
+    <string name="wave9_preview_ua_placeholder">Default user agent</string>
+    <string name="wave9_preview_copy_url">Copy URL</string>
+    <string name="wave9_preview_download">Download</string>
+    <string name="wave9_preview_magnet_found">Magnet link found</string>
+    <string name="wave9_preview_magnet_title">Open magnet link</string>
+    <string name="wave9_preview_open_magnet">Open magnet</string>
+    <string name="wave9_preview_dialog_title">Link preview</string>
+    <string name="wave9_preview_long_press_hint">Long-press a link to open the preview menu.</string>
+    <string name="wave9_preview_long_press_short">Long-press for options</string>
+    <string name="wave9_reverse_image_title">Reverse image search</string>
+    <string name="wave9_search_by_image">Search by image</string>
+    <string name="wave9_google_lens_tag">Google Lens</string>
+    <string name="wave9_open_in_google_lens">Open in Google Lens</string>
+
+    <!-- Homepage / shortcuts -->
+    <string name="wave9_homepage_title">Homepage shortcuts</string>
+    <string name="wave9_homepage_shortcut_count">%1$d of %2$d shortcuts</string>
+    <string name="wave9_homepage_add_shortcut">Add shortcut</string>
+    <string name="wave9_homepage_edit_reorder">Edit / reorder</string>
+    <string name="wave9_homepage_multi_select">Multi-select</string>
+    <string name="wave9_homepage_search_by_image">Search by image</string>
+    <string name="wave9_homepage_simple_toggle">Use simple homepage (search only)</string>
+    <string name="wave9_homepage_selected_count">%1$d selected</string>
+    <string name="wave9_homepage_delete">Delete</string>
+    <string name="wave9_homepage_done">Done</string>
+    <string name="wave9_homepage_reorder_hint">Use the arrows to reorder shortcuts.</string>
+    <string name="wave9_shortcut_limit_reached">Shortcut limit of 100 reached</string>
+    <string name="wave9_homepage_confirm_delete">Delete %1$d selected shortcuts?</string>
+    <string name="wave9_homepage_image_url_label">Image URL</string>
+    <string name="wave9_homepage_search_hint">Search or enter address</string>
+    <string name="wave9_homepage_move_up">Move up</string>
+    <string name="wave9_homepage_move_down">Move down</string>
+    <string name="wave9_homepage_move_to_top">Move to top</string>
+    <string name="wave9_homepage_edit_shortcut">Edit shortcut</string>
+    <string name="wave9_homepage_tab_website">Website</string>
+    <string name="wave9_homepage_tab_internal">Internal screen</string>
+    <string name="wave9_homepage_tab_bookmark">Bookmark</string>
+    <string name="wave9_homepage_field_title">Title</string>
+    <string name="wave9_homepage_field_url">URL</string>
+    <string name="wave9_homepage_field_icon">Icon URL (optional)</string>
+    <string name="wave9_homepage_choose_screen">Choose internal screen</string>
+    <string name="wave9_homepage_bookmarks_filter">Filter bookmarks</string>
+    <string name="wave9_homepage_bookmarks_empty">No bookmarks available</string>
+    <string name="wave9_homepage_save">Save</string>
+    <string name="wave9_shortcut_added">Shortcut added</string>
+    <string name="wave9_shortcut_invalid_url">Invalid URL</string>
+
+    <!-- Internal screen labels -->
+    <string name="wave9_screen_bookmarks">Bookmarks</string>
+    <string name="wave9_screen_history">History</string>
+    <string name="wave9_screen_downloads">Downloads</string>
+    <string name="wave9_screen_userscripts">Userscripts</string>
+    <string name="wave9_screen_link_grabber">Link Grabber</string>
+    <string name="wave9_screen_scheduler">Scheduler</string>
+    <string name="wave9_screen_clipboard_links">Clipboard links</string>
+    <string name="wave9_screen_page_resources">Page resources</string>
+    <string name="wave9_screen_qr_scan">QR scanner</string>
+    <string name="wave9_screen_settings">Settings</string>
+    <string name="wave9_screen_search_engine">Search engine</string>
+    <string name="wave9_screen_browser_settings">Browser settings</string>
+    <string name="wave9_screen_privacy">Privacy</string>
+    <string name="wave9_screen_filters">Filters</string>
+    <string name="wave9_screen_site_controls">Site controls</string>
+    <string name="wave9_screen_media_detection">Media detection</string>
+    <string name="wave9_screen_ai_ranking">AI ranking</string>
+    <string name="wave9_screen_about">About</string>
+
+    <!-- Video player -->
+    <string name="wave9_player_notification_channel">Playback</string>
+    <string name="wave9_player_forward_short">Forward</string>
+    <string name="wave9_player_rewind_short">Rewind</string>
+
+    <!-- Overlay player failures: never built from the exception message, which can carry the URL -->
+    <string name="wave9_player_error_network">Playback stopped: the network connection failed.</string>
+    <string name="wave9_player_error_http">Playback stopped: the server refused the media request.</string>
+    <string name="wave9_player_error_parsing">Playback stopped: this file format could not be read.</string>
+    <string name="wave9_player_error_decoding">Playback stopped: the video or audio track could not be decoded.</string>
+    <string name="wave9_player_error_audio_track">Playback stopped: the audio track could not be played.</string>
+    <string name="wave9_player_error_drm">Playback stopped: this media is protected by DRM.</string>
+    <string name="wave9_player_error_io_local">Playback stopped: the media file could not be opened.</string>
+    <string name="wave9_player_error_unknown">Playback stopped because of an unexpected error.</string>
+
+    <!-- Overlay player controls -->
+    <string name="wave9_player_speed">Playback speed</string>
+    <string name="wave9_player_loop">Loop this video</string>
+    <string name="wave9_player_aspect">Aspect ratio</string>
+    <string name="wave9_player_lock">Lock controls</string>
+    <string name="wave9_player_unlock">Unlock controls</string>
+    <string name="wave9_player_rotate">Lock landscape</string>
+    <string name="wave9_player_rotate_auto">Follow device rotation</string>
+    <string name="wave9_player_pip">Picture in picture</string>
+    <string name="wave9_player_subtitles">Subtitles</string>
+    <string name="wave9_player_subtitle_pick">Load subtitle file</string>
+    <string name="wave9_player_subtitle_off">Turn subtitles off</string>
+    <string name="wave9_player_subtitle_loaded">Subtitle file loaded</string>
+    <string name="wave9_player_subtitle_failed">That subtitle file could not be read</string>
+    <string name="wave9_player_controls">More player controls</string>
+    <string name="wave9_player_seek_back">Seek back</string>
+    <string name="wave9_player_seek_forward">Seek forward</string>
+    <string name="wave9_player_aspect_fit">Fit</string>
+    <string name="wave9_player_aspect_fill">Fill</string>
+    <string name="wave9_player_aspect_zoom">Zoom</string>
+    <string name="wave9_player_pip_unsupported">This device cannot show picture in picture here</string>
+    <string name="wave9_settings_link_grabber_subtitle">Scan pages for links and media</string>
+    <string name="wave9_settings_homepage_subtitle">Edit start page shortcuts</string>
+    <string name="browser_add_to_shortcuts">Add to shortcuts</string>
+    <string name="browser_save_page">Save page</string>
+    <string name="browser_save_page_pdf">Save as PDF</string>
+</resources>

@@ -110,6 +110,7 @@ import com.hyperdm.app.R
 import com.hyperdm.app.downloads.DownloadSheetContent
 import com.hyperdm.app.downloads.MediaPreview
 import com.hyperdm.app.downloads.VideoReadyBanner
+import com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.browser.chrome.MenuStripController
 import com.hyperdm.browser.chrome.MenuStripState
@@ -126,6 +127,7 @@ import com.hyperdm.browser.session.PrivacyMode
 import com.hyperdm.browser.tabs.ClosedTab
 import com.hyperdm.browser.tabs.TabEvent
 import com.hyperdm.browser.tabs.TabLoadState
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withTimeoutOrNull
@@ -158,12 +160,20 @@ fun BrowserScreen(
     onOpenScheduler: () -> Unit = {},
     onOpenClipboardLinks: () -> Unit = {},
     onOpenPageResources: () -> Unit = {},
+    onOpenLinkGrabber: () -> Unit = {},
+    onOpenSavedPages: () -> Unit = {},
     onOpenQr: () -> Unit = {},
     onOpenClearData: () -> Unit = {},
     onOpenPlayer: (String) -> Unit = {},
     onTranslatePage: (String) -> Unit = {},
     onOpenPrivacy: () -> Unit = {},
     onManageFilters: () -> Unit = {},
+    onOpenLinkEditor: (
+        url: String,
+        origin: DownloadEditorOrigin,
+        tabId: String?,
+        documentId: String?,
+    ) -> Unit = { _, _, _, _ -> },
 ) {
     val tabs by viewModel.tabs.collectAsStateWithLifecycle()
     val selected by viewModel.selectedTab.collectAsStateWithLifecycle()
@@ -176,6 +186,11 @@ fun BrowserScreen(
     val revealed by viewModel.revealed.collectAsStateWithLifecycle()
     val sheetOpen by viewModel.sheetOpen.collectAsStateWithLifecycle()
     val pendingPrivateDownload by viewModel.pendingPrivateDownload.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        viewModel.editorRequests.collect { request ->
+            onOpenLinkEditor(request.url, request.origin, request.tabId, request.documentId)
+        }
+    }
     val batchSelected by viewModel.batchSelected.collectAsStateWithLifecycle()
     val contextTarget by viewModel.contextMenuTarget.collectAsStateWithLifecycle()
     val contextPreview by viewModel.contextPreview.collectAsStateWithLifecycle()
@@ -508,6 +523,8 @@ fun BrowserScreen(
                     PendingPageResources.set(rows)
                     onOpenPageResources()
                 },
+                onOpenLinkGrabber = onOpenLinkGrabber,
+                onOpenSavedPages = onOpenSavedPages,
                 onOpenQr = onOpenQr,
                 onOpenClearData = onOpenClearData,
                 onOpenPlayer = onOpenPlayer,
@@ -524,6 +541,8 @@ fun BrowserScreen(
                     keyboard?.hide()
                     fullscreen = true
                 },
+                currentTitle = selected?.title.orEmpty(),
+                capturedLinks = sheetState.videos.flatMap { g -> g.qualities.map { it.url } },
             )
             if (!layout.isBottom && addressFocused) {
                 AddressSuggestionsPanel(
@@ -836,6 +855,13 @@ fun BrowserScreen(
             },
             onDownloadNow = { videoId -> viewModel.downloadNow(videoId) },
             onSaveForLater = { videoId -> viewModel.saveForLater(videoId) },
+            onOpenInEditor = { videoId, qualityId ->
+                val group = sheetState.videos.firstOrNull { it.id == videoId }
+                    ?: return@DownloadSheetContent
+                val url = group.qualities.firstOrNull { it.id == qualityId }?.url
+                    ?: return@DownloadSheetContent
+                onOpenLinkEditor(url, DownloadEditorOrigin.CAPTURED, group.tabId, group.documentId)
+            },
             onReveal = { videoId, qualityId -> viewModel.revealUrl(videoId, qualityId) },
             onCopy = { videoId, qualityId -> viewModel.copyUrl(videoId, qualityId) },
             onHideReveal = { viewModel.clearReveal() },
@@ -960,6 +986,10 @@ private fun BrowserToolbar(
     onToggleFullscreen: () -> Unit,
     onOpenPrivacy: () -> Unit = {},
     onManageFilters: () -> Unit = {},
+    currentTitle: String = "",
+    capturedLinks: List<String> = emptyList(),
+    onOpenLinkGrabber: () -> Unit = {},
+    onOpenSavedPages: () -> Unit = {},
 ) {
     Surface(
         modifier = Modifier.semantics { testTag = "browser_toolbar" },
@@ -1074,6 +1104,10 @@ private fun BrowserToolbar(
                                 onOpenRecentlyClosed = onOpenRecentlyClosed,
                                 onOpenTabs = onOpenTabs,
                                 onToggleFullscreen = onToggleFullscreen,
+                                currentTitle = currentTitle,
+                                capturedLinks = capturedLinks,
+                                onOpenLinkGrabber = onOpenLinkGrabber,
+                                onOpenSavedPages = onOpenSavedPages,
                             )
                         }
                     }
@@ -1451,8 +1485,29 @@ private fun BrowserOverflowMenu(
     onSecurityDetails: () -> Unit = {},
     onOpenPrivacy: () -> Unit = {},
     onManageFilters: () -> Unit = {},
+    currentTitle: String = "",
+    capturedLinks: List<String> = emptyList(),
+    onOpenLinkGrabber: () -> Unit = {},
+    onOpenSavedPages: () -> Unit = {},
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var pendingNavigation by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // Run navigation after the popup window has dismissed; navigating in the same frame
+    // as the menu click can stall the NavHost transition until the next input event.
+    LaunchedEffect(expanded) {
+        if (!expanded) {
+            val action = pendingNavigation
+            pendingNavigation = null
+            if (action != null) {
+                // Let the menu popup window finish dismissing and the activity window regain
+                // focus; navigating earlier can leave the NavHost transition visually stalled.
+                kotlinx.coroutines.delay(350)
+                action()
+            }
+        }
+    }
     Box {
         ToolbarIconButton(
             onClick = { expanded = true },
@@ -1499,6 +1554,87 @@ private fun BrowserOverflowMenu(
             OverflowItem(stringResource(R.string.browser_page_resources)) {
                 expanded = false
                 onOpenPageResources()
+            }
+            OverflowItem(
+                stringResource(R.string.browser_add_to_shortcuts),
+                enabled = currentUrl.isNotBlank(),
+            ) {
+                expanded = false
+                com.hyperdm.app.features.homepage.BrowserShortcutActions.addToShortcutsWithFeedback(
+                    context,
+                    currentTitle,
+                    currentUrl,
+                )
+            }
+            OverflowItem(
+                stringResource(R.string.wave9_grabber_title),
+                enabled = currentUrl.isNotBlank(),
+            ) {
+                expanded = false
+                pendingNavigation = {
+                    com.hyperdm.app.features.linkgrabber.PendingLinkGrabberLaunch.set(
+                        com.hyperdm.app.features.linkgrabber.GrabberLaunchRequest.fromTabs(
+                            listOf(Triple(currentUrl, currentTitle, capturedLinks)),
+                        ),
+                    )
+                    onOpenLinkGrabber()
+                }
+            }
+            OverflowItem(
+                stringResource(R.string.browser_save_page),
+                enabled = currentUrl.isNotBlank(),
+            ) {
+                expanded = false
+                scope.launch {
+                    val html = com.hyperdm.app.features.savedpages.PageArchiveFetcher.fetchHtml(currentUrl)
+                    if (html == null) {
+                        android.widget.Toast.makeText(
+                            context,
+                            R.string.wave8_sp_save_failed,
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                        return@launch
+                    }
+                    pendingNavigation = {
+                        com.hyperdm.app.features.savedpages.PendingSavedPage.set(
+                            com.hyperdm.app.features.savedpages.PendingSavedPageRequest(
+                                title = currentTitle,
+                                url = currentUrl,
+                                html = html,
+                                asPdf = false,
+                            ),
+                        )
+                        onOpenSavedPages()
+                    }
+                }
+            }
+            OverflowItem(
+                stringResource(R.string.browser_save_page_pdf),
+                enabled = currentUrl.isNotBlank(),
+            ) {
+                expanded = false
+                scope.launch {
+                    val html = com.hyperdm.app.features.savedpages.PageArchiveFetcher.fetchHtml(currentUrl)
+                    if (html == null) {
+                        android.widget.Toast.makeText(
+                            context,
+                            R.string.wave8_sp_save_failed,
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                        return@launch
+                    }
+                    pendingNavigation = {
+                        com.hyperdm.app.features.savedpages.PendingSavedPage.set(
+                            com.hyperdm.app.features.savedpages.PendingSavedPageRequest(
+                                title = currentTitle,
+                                url = currentUrl,
+                                html = html,
+                                asPdf = true,
+                            ),
+                        )
+                        onOpenSavedPages()
+                    }
+                }
             }
             OverflowItem(stringResource(R.string.browser_scan_qr)) {
                 expanded = false

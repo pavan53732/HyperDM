@@ -39,6 +39,8 @@ fun MediaCandidate.toSheetCandidate(): SheetCandidate = SheetCandidate(
             if (duration > Long.MAX_VALUE / bandwidth) null else duration * bandwidth / 8000
         } },
     pageTitle = displayName,
+    segmentCount = segmentCount,
+    firstSegmentFileName = firstSegmentFileName,
 )
 
 /**

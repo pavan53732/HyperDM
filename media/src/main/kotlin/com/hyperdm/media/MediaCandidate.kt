@@ -48,4 +48,8 @@ data class MediaCandidate(
     val availability: Availability = Availability.AVAILABLE,
     /** Ballpark size for manifests, derived from duration and bandwidth; never an exact length. */
     val estimatedSizeBytes: Long? = null,
+    /** Number of segments/parts declared by a resolved HLS/DASH manifest (e.g. 1888). */
+    val segmentCount: Int? = null,
+    /** Plain filename of the first segment (e.g. segment0.mp4) when safe, never a full URL. */
+    val firstSegmentFileName: String? = null,
 )

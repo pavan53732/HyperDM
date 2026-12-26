@@ -16,6 +16,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *   [MIGRATION_1_2] (no destructive fallback is configured).
  * - 3: adds `site_controls` and `popup_exceptions`; earlier tables are preserved by
  *   [MIGRATION_2_3].
+ * - 4: per-job transfer overrides and extended site-control columns; see [MIGRATION_3_4].
+ * - 5: adds `bm_folders`, `bm_placements` and `saved_pages`; earlier tables are preserved by
+ *   [MIGRATION_4_5].
  */
 @Database(
     entities = [
@@ -24,8 +27,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HistoryEntity::class,
         SiteControlEntity::class,
         PopupExceptionEntity::class,
+        com.hyperdm.storage.database.wave8.BookmarkFolderEntity::class,
+        com.hyperdm.storage.database.wave8.BookmarkPlacementEntity::class,
+        com.hyperdm.storage.database.wave8.SavedPageEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class HyperDatabase : RoomDatabase() {
@@ -36,6 +42,10 @@ abstract class HyperDatabase : RoomDatabase() {
     abstract fun historyDao(): HistoryDao
 
     abstract fun siteControlDao(): SiteControlDao
+
+    abstract fun wave8BookmarkDao(): com.hyperdm.storage.database.wave8.Wave8BookmarkDao
+
+    abstract fun savedPageDao(): com.hyperdm.storage.database.wave8.SavedPageDao
 
     companion object {
 
@@ -100,9 +110,33 @@ abstract class HyperDatabase : RoomDatabase() {
             }
         }
 
+        /** Adds bookmark folders/placements and the offline saved-pages index. */
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `bm_folders` (" +
+                        "`id` TEXT NOT NULL, `parentId` TEXT, `name` TEXT NOT NULL, " +
+                        "`position` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `bm_placements` (" +
+                        "`bookmarkId` TEXT NOT NULL, `folderId` TEXT NOT NULL, " +
+                        "`position` INTEGER NOT NULL, PRIMARY KEY(`bookmarkId`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `saved_pages` (" +
+                        "`id` TEXT NOT NULL, `title` TEXT NOT NULL, `fileName` TEXT NOT NULL, " +
+                        "`locationUri` TEXT NOT NULL, `sourceUrl` TEXT NOT NULL, " +
+                        "`urlLabel` TEXT NOT NULL, `mimeType` TEXT NOT NULL, " +
+                        "`savedAtEpochMs` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, " +
+                        "`readerMode` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+                )
+            }
+        }
+
         fun create(context: Context): HyperDatabase =
             Room.databaseBuilder(context.applicationContext, HyperDatabase::class.java, "hyperdm.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
     }
 }

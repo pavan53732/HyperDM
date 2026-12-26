@@ -116,6 +116,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hyperdm.app.R
+import com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin
 import com.hyperdm.app.features.downloadeditor.MultiLinkImportSheet
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.app.ui.theme.data
@@ -220,7 +221,22 @@ fun DownloadsScreen(
     var showAddLink by rememberSaveable { mutableStateOf(false) }
     var showMultiLinkImport by rememberSaveable { mutableStateOf(false) }
     var prefilledUrl by remember { mutableStateOf("") }
+    var editorOrigin by remember { mutableStateOf(DownloadEditorOrigin.MANUAL) }
+    var editorTabId by remember { mutableStateOf<String?>(null) }
+    var editorDocumentId by remember { mutableStateOf<String?>(null) }
     var moveAfterDownload by remember { mutableStateOf(false) }
+    val pendingEditor by PendingEditorRequest.request.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingEditor) {
+        pendingEditor?.let { request ->
+            PendingEditorRequest.consume()
+            editorOrigin = request.origin
+            editorTabId = request.tabId
+            editorDocumentId = request.documentId
+            prefilledUrl = request.url
+            moveAfterDownload = false
+            showAddLink = true
+        }
+    }
     var editingJob by remember { mutableStateOf<DownloadJob?>(null) }
     var propertiesJob by remember { mutableStateOf<DownloadJob?>(null) }
     var removeJob by remember { mutableStateOf<DownloadJob?>(null) }
@@ -695,14 +711,18 @@ fun DownloadsScreen(
             initialReferrer = target?.referrer ?: "",
             editing = target != null,
             moveAfterDownload = moveAfterDownload,
+            origin = editorOrigin,
             onMoveAfterDownloadChange = { moveAfterDownload = it },
             onDismiss = {
                 showAddLink = false
                 editingJob = null
                 prefilledUrl = ""
+                editorOrigin = DownloadEditorOrigin.MANUAL
+                editorTabId = null
+                editorDocumentId = null
                 moveAfterDownload = false
             },
-            onAdd = { urls, fileName, referrer, moveAfter, selectedOptions, editorOrigin ->
+            onAdd = { urls, fileName, referrer, moveAfter, selectedOptions, addOrigin ->
                 if (target != null) {
                     viewModel.saveTransferOptions(selectedOptions)
                     viewModel.redownload(target, fileName)
@@ -716,7 +736,9 @@ fun DownloadsScreen(
                             referrer,
                             moveAfter,
                             selectedOptions,
-                            origin = editorOrigin,
+                            origin = addOrigin,
+                            tabId = editorTabId,
+                            documentId = editorDocumentId,
                         )
                     } else if (
                         urls.isNotEmpty() &&
@@ -726,7 +748,9 @@ fun DownloadsScreen(
                             referrer = referrer,
                             optionsSnapshot = selectedOptions,
                             moveAfterCompletion = moveAfter,
-                            origin = editorOrigin,
+                            origin = addOrigin,
+                            tabId = editorTabId,
+                            documentId = editorDocumentId,
                         )
                     ) {
                         1
@@ -743,6 +767,9 @@ fun DownloadsScreen(
                         }
                         showAddLink = false
                         prefilledUrl = ""
+                        editorOrigin = DownloadEditorOrigin.MANUAL
+                        editorTabId = null
+                        editorDocumentId = null
                         moveAfterDownload = false
                     } else if (duplicatePrompt == null) {
                         Toast.makeText(

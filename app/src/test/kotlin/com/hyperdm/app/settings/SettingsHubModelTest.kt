@@ -25,6 +25,18 @@ class SettingsHubModelTest {
             SettingsGroups.BROWSING,
             SettingsGroups.DOWNLOADS,
             SettingsGroups.DOWNLOADS,
+            SettingsGroups.GENERAL,
+            SettingsGroups.GENERAL,
+            SettingsGroups.GENERAL,
+            SettingsGroups.GENERAL,
+            SettingsGroups.GENERAL,
+            SettingsGroups.GENERAL,
+            SettingsGroups.GENERAL,
+            SettingsGroups.GENERAL,
+            SettingsGroups.ABOUT,
+            SettingsGroups.ABOUT,
+            SettingsGroups.ABOUT,
+            SettingsGroups.ABOUT,
             SettingsGroups.ABOUT,
             SettingsGroups.ABOUT,
         ).inOrder()
@@ -35,7 +47,7 @@ class SettingsHubModelTest {
         val ids = settingsItems().map { it.id }
 
         assertThat(ids).containsNoDuplicates()
-        assertThat(ids).hasSize(11)
+        assertThat(ids).hasSize(23)
     }
 
     @Test
@@ -69,7 +81,12 @@ class SettingsHubModelTest {
         val grouped = groupItems(settingsItems())
 
         assertThat(grouped.keys)
-            .containsExactly(SettingsGroups.BROWSING, SettingsGroups.DOWNLOADS, SettingsGroups.ABOUT)
+            .containsExactly(
+                SettingsGroups.BROWSING,
+                SettingsGroups.DOWNLOADS,
+                SettingsGroups.GENERAL,
+                SettingsGroups.ABOUT,
+            )
             .inOrder()
         assertThat(grouped.getValue(SettingsGroups.BROWSING).map { it.id })
             .containsExactly(
@@ -82,8 +99,27 @@ class SettingsHubModelTest {
                 SettingsItemIds.FILTERS,
             )
             .inOrder()
+        assertThat(grouped.getValue(SettingsGroups.GENERAL).map { it.id })
+            .containsExactly(
+                SettingsItemIds.THEMES,
+                SettingsItemIds.HIDDEN_MESSAGES,
+                SettingsItemIds.ANDROID_INTEGRATION,
+                SettingsItemIds.CUSTOM_INTENT_HELP,
+                SettingsItemIds.LINK_GRABBER,
+                SettingsItemIds.HOMEPAGE,
+                SettingsItemIds.SAVED_PAGES,
+                SettingsItemIds.BACKUP,
+            )
+            .inOrder()
         assertThat(grouped.getValue(SettingsGroups.ABOUT).map { it.id })
-            .containsExactly(SettingsItemIds.VERSION, SettingsItemIds.OPEN_SOURCE)
+            .containsExactly(
+                SettingsItemIds.VERSION,
+                SettingsItemIds.CHANGELOG,
+                SettingsItemIds.PRIVACY_POLICY,
+                SettingsItemIds.LINK_DIRECTORY,
+                SettingsItemIds.LIMITATIONS,
+                SettingsItemIds.OPEN_SOURCE,
+            )
             .inOrder()
     }
 

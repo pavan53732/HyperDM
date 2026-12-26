@@ -8,9 +8,11 @@ import com.hyperdm.downloads.transfer.ResumeValidator
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import okhttp3.Response
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.PushbackInputStream
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -102,18 +104,45 @@ open class DirectTransfer(
         throttle: TransferThrottle,
     ): TransferResult {
         val body = response.body ?: return TransferResult.Failed("Empty response")
-        if (!response.isMedia() || !response.isIdentityEncoded()) {
+        val encoding = ContentDecoding.encodingOf(response.header("Content-Encoding"))
+        if (!response.isMedia() || encoding == ContentEncoding.UNSUPPORTED) {
             return TransferResult.Failed("The server did not return a supported media file")
         }
         file.outputStream().use { /* Discard a previous representation before updating its validator. */ }
         checkpoint.delete()
         saveValidator(checkpoint, response)
-        return copy(body.byteStream(), file, 0L, body.contentLength(), onProgress, throttle)
+        return if (encoding == ContentEncoding.IDENTITY) {
+            copy(body.byteStream(), file, 0L, body.contentLength(), onProgress, throttle)
+        } else {
+            writeDecoded(ContentDecoding.wrap(body.byteStream(), encoding), file, onProgress, throttle)
+        }
     }
 
-    /** Returns the total size when the 206 is a valid continuation, else null (fall back to full). */
+    /**
+     * Writes an already-decoded stream whose final length is unknown. The reported total is -1 so a
+     * compressed `Content-Length` (encoded bytes) is never compared with decoded byte counts.
+     */
+    private suspend fun writeDecoded(
+        decoded: InputStream,
+        file: File,
+        onProgress: suspend (Long, Long) -> Unit,
+        throttle: TransferThrottle,
+    ): TransferResult {
+        val total = -1L
+        val result = decoded.use { copy(it, file, 0L, total, onProgress, throttle) }
+        if (result is TransferResult.Completed && result.totalBytes != file.length()) {
+            return TransferResult.Failed("The server delivered an incomplete file")
+        }
+        return result
+    }
+
+    /**
+     * Returns the total size when the 206 is a valid continuation, else null (fall back to full).
+     * Byte-range offsets are only meaningful on raw bytes, so a compressed 206 is never resumed.
+     */
     private fun validatePartial(response: Response, offset: Long, saved: Validator): Long? {
-        if (!response.isIdentityEncoded() || !response.isMedia()) return null
+        if (ContentDecoding.encodingOf(response.header("Content-Encoding")) != ContentEncoding.IDENTITY) return null
+        if (!response.isMedia()) return null
         if (!saved.matches(response)) return null
         val bodyLength = response.body?.contentLength() ?: return null
         return ResumeValidator.validatePartial(response.header("Content-Range"), offset, bodyLength)

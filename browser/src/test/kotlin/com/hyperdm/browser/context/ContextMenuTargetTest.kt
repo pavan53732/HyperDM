@@ -16,15 +16,16 @@ class ContextMenuTargetTest {
     // --------------------------------------------------------------- per-kind action lists
 
     @Test
-    fun `link-only target yields exactly the six link actions`() {
+    fun `link-only target yields exactly the seven link actions`() {
         val target = ContextMenuTarget(kind = ContextMenuTargetKind.LINK, linkUri = link)
 
         val actions = target.actions()
 
-        assertEquals(6, actions.size)
+        assertEquals(7, actions.size)
         assertEquals(
             listOf(
                 ContextMenuActionId.DOWNLOAD,
+                ContextMenuActionId.OPEN_IN_EDITOR,
                 ContextMenuActionId.OPEN_IN_NEW_TAB,
                 ContextMenuActionId.OPEN_IN_BACKGROUND_TAB,
                 ContextMenuActionId.OPEN_IN_INCOGNITO_TAB,
@@ -47,6 +48,7 @@ class ContextMenuTargetTest {
         assertEquals(
             listOf(
                 ContextMenuActionId.DOWNLOAD,
+                ContextMenuActionId.OPEN_IN_EDITOR,
                 ContextMenuActionId.OPEN_IN_NEW_TAB,
                 ContextMenuActionId.OPEN_IN_BACKGROUND_TAB,
                 ContextMenuActionId.OPEN_IN_INCOGNITO_TAB,
@@ -70,6 +72,7 @@ class ContextMenuTargetTest {
         assertEquals(
             listOf(
                 ContextMenuActionId.DOWNLOAD,
+                ContextMenuActionId.OPEN_IN_EDITOR,
                 ContextMenuActionId.OPEN_IN_NEW_TAB,
                 ContextMenuActionId.OPEN_IN_BACKGROUND_TAB,
                 ContextMenuActionId.OPEN_IN_INCOGNITO_TAB,
@@ -93,7 +96,11 @@ class ContextMenuTargetTest {
         )
 
         assertEquals(
-            listOf(ContextMenuActionId.DOWNLOAD, ContextMenuActionId.PREVIEW),
+            listOf(
+                ContextMenuActionId.DOWNLOAD,
+                ContextMenuActionId.OPEN_IN_EDITOR,
+                ContextMenuActionId.PREVIEW,
+            ),
             target.actionIds(),
         )
     }
@@ -126,6 +133,7 @@ class ContextMenuTargetTest {
         assertEquals(
             listOf(
                 "download",
+                "open_in_editor",
                 "open_in_new_tab",
                 "open_in_background_tab",
                 "open_in_incognito_tab",
@@ -176,6 +184,7 @@ class ContextMenuTargetTest {
         )
         actions.filter { it.id in linkRows }.forEach { assertEquals(link, it.uri) }
         assertEquals(media, actions.first { it.id == ContextMenuActionId.DOWNLOAD }.uri)
+        assertEquals(media, actions.first { it.id == ContextMenuActionId.OPEN_IN_EDITOR }.uri)
     }
 
     @Test
@@ -223,6 +232,7 @@ class ContextMenuTargetTest {
                 "share_link",
                 "preview",
                 "download_image",
+                "open_in_editor",
             ),
             ContextMenuActionId.entries.map { it.id },
         )

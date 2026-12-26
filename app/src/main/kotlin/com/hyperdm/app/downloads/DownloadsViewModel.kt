@@ -263,6 +263,7 @@ class DownloadsViewModel @Inject constructor(
             else -> ".$requestedName"
         }
         val cleanReferrer = referrer?.trim()?.takeIf { isSupportedLink(it) }
+        val (jobTabId, jobDocumentId) = attributionFor(origin, tabId, documentId)
         val job = DownloadJob(
             id = UUID.randomUUID().toString(),
             url = link,
@@ -278,8 +279,8 @@ class DownloadsViewModel @Inject constructor(
             createdAt = now,
             updatedAt = now,
             // Only non-manual origins may claim browser/document attribution.
-            tabId = tabId.takeIf { origin != DownloadEditorOrigin.MANUAL },
-            documentId = documentId.takeIf { origin != DownloadEditorOrigin.MANUAL },
+            tabId = jobTabId,
+            documentId = jobDocumentId,
             referrer = cleanReferrer,
             options = DownloadOptions(
                 parts = currentOptions.segments,
@@ -526,6 +527,14 @@ class DownloadsViewModel @Inject constructor(
 
 /** Display-only transfer speed for one job; [etaSeconds] is null when the size is unknown. */
 data class TransferRate(val bytesPerSecond: Long, val etaSeconds: Long?)
+
+/** Only browser/captured origins may claim tab/document attribution; manual adds never do. */
+internal fun attributionFor(
+    origin: DownloadEditorOrigin,
+    tabId: String?,
+    documentId: String?,
+): Pair<String?, String?> =
+    if (origin == DownloadEditorOrigin.MANUAL) null to null else tabId to documentId
 
 /** Result of a HEAD probe for the add-link editor; never contains the raw URL. */
 data class LinkProbe(

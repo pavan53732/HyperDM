@@ -20,6 +20,10 @@ data class QualityOption(
     val availability: SheetAvailability,
     /** Ballpark size for this rendition (~ duration × bandwidth / 8), when derivable. */
     val estimatedSizeBytes: Long? = null,
+    /** Number of segments/parts in this rendition's manifest (e.g. 1888). */
+    val segmentCount: Int? = null,
+    /** Safe filename of the first segment (e.g. segment0.mp4), when available. */
+    val firstSegmentFileName: String? = null,
 )
 
 data class VideoGroup(
@@ -45,6 +49,10 @@ data class VideoGroup(
     val searchLabels: List<String> = emptyList(),
     /** Meaningful redacted technical label (e.g. "1080p · HLS · 5.0 Mbps"), never a URL or host. */
     val technicalMetadata: String? = null,
+    /** Number of segments/parts in a resolved manifest (e.g. 1888). */
+    val segmentCount: Int? = null,
+    /** Safe filename of the first segment (e.g. segment0.mp4), when available. */
+    val firstSegmentFileName: String? = null,
 ) {
     val displaySizeBytes: Long? get() = contentLength ?: estimatedSizeBytes
     val isEstimatedSize: Boolean get() = contentLength == null && estimatedSizeBytes != null

@@ -55,13 +55,13 @@ class ManifestEnricher(private val resolver: ManifestResolver) {
         when (candidate.sourceType) {
             SourceType.HLS -> ManifestSource.Hls(
                 url = candidate.url,
-                policy = HlsSourcePolicy.sameOriginAs(candidate.url),
+                policy = HlsSourcePolicy.anyHttp(),
                 quality = HlsQualityContext(),
             )
 
             SourceType.DASH -> ManifestSource.Dash(
                 url = candidate.url,
-                policy = DashSourcePolicy.sameOriginAs(candidate.url),
+                policy = DashSourcePolicy.anyHttp(),
                 quality = DashQualityContext(),
             )
 
@@ -91,6 +91,8 @@ class ManifestEnricher(private val resolver: ManifestResolver) {
                 status = resolution.displayText,
                 durationMs = resolution.plan.durationMs(),
                 estimatedSizeBytes = resolution.plan.estimatedBytes(),
+                segmentCount = resolution.plan.segmentCount.takeIf { it > 0 },
+                firstSegmentFileName = resolution.plan.firstSegmentFileName(),
             )
         }
 
@@ -154,6 +156,10 @@ data class EnrichedManifest(
     val durationMs: Long? = null,
     /** Ballpark transfer size (~ duration x bandwidth / 8) from the resolved plan. */
     val estimatedSizeBytes: Long? = null,
+    /** Total segment/part count from the resolved manifest plan (e.g. 1888). */
+    val segmentCount: Int? = null,
+    /** Safe filename of the first media segment (e.g. segment0.mp4), when declared. */
+    val firstSegmentFileName: String? = null,
 )
 
 private fun ManifestPlan.durationMs(): Long? = when (this) {
@@ -165,3 +171,17 @@ private fun ManifestPlan.estimatedBytes(): Long? = when (this) {
     is ManifestPlan.Hls -> plan.estimatedBytes?.takeIf { it > 0L }
     is ManifestPlan.Dash -> plan.estimatedBytes?.takeIf { it > 0L }
 }
+
+private fun ManifestPlan.firstSegmentFileName(): String? {
+    val rawUri = when (this) {
+        is ManifestPlan.Hls -> plan.segments.firstOrNull()?.uri
+        is ManifestPlan.Dash -> plan.segments.firstOrNull()?.uri
+    } ?: return null
+    val path = runCatching { java.net.URI(rawUri).rawPath ?: java.net.URI(rawUri).path }.getOrNull() ?: return null
+    val last = path.substringAfterLast('/')
+    return last.takeIf { name ->
+        name.length in 1..48 && SAFE_SEGMENT_NAME_REGEX.matches(name)
+    }
+}
+
+private val SAFE_SEGMENT_NAME_REGEX = Regex("^[A-Za-z0-9._-]+\\.(?:mp4|ts|m4s|m4v|m4a|aac|webm|mkv)$", RegexOption.IGNORE_CASE)

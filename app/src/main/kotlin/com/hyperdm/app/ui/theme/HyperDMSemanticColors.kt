@@ -2,7 +2,15 @@ package com.hyperdm.app.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+
+/**
+ * Active custom theme tokens when custom theming is enabled in [HyperDMTheme]; null otherwise.
+ * Reading it in [HyperDMSemanticColors] lets existing toolbar, address-bar, tab-highlight and
+ * progress call sites follow custom tokens without signature changes.
+ */
+val LocalCustomThemeTokens = staticCompositionLocalOf<CustomThemeTokens?> { null }
 
 /**
  * The semantic palette from [docs/UI_BRAND_1DM.md] §1.3, plus the browser-chrome tokens from
@@ -17,8 +25,14 @@ object HyperDMSemanticColors {
     private val dark: Boolean
         @Composable get() = isSystemInDarkTheme()
 
+    private val custom: CustomThemeTokens?
+        @Composable get() = LocalCustomThemeTokens.current
+
     private val palette: SemanticPalette
         @Composable get() = if (dark) DarkSemantic else LightSemantic
+
+    private val defaults: CustomThemeTokens
+        @Composable get() = CustomThemeTokens.defaultFor(dark)
 
     /** Completed transfer, successful check. */
     val success: Color
@@ -66,19 +80,55 @@ object HyperDMSemanticColors {
 
     /** Thin underline of the active status tab. */
     val tabIndicator: Color
-        @Composable get() = palette.tabIndicator
+        @Composable get() = custom?.let { Color(it.currentTabSelection) } ?: palette.tabIndicator
 
     /** Address-field fill in the browser chrome. */
     val addressField: Color
-        @Composable get() = palette.addressField
+        @Composable get() = custom?.let { Color(it.addressBarInnerBackground) } ?: palette.addressField
 
-    /** Solid brand toolbar, the same in both schemes. */
+    /** Solid brand toolbar, or custom toolbar token when custom theme is enabled. */
     val toolbar: Color
-        @Composable get() = palette.toolbar
+        @Composable get() = custom?.let { Color(it.toolbar) } ?: palette.toolbar
 
-    /** Content on [toolbar]. */
+    /** Content on [toolbar] (guaranteed high contrast for custom tokens). */
     val onToolbar: Color
-        @Composable get() = palette.onToolbar
+        @Composable get() = custom?.let { Color(it.onToolbar) } ?: palette.onToolbar
+
+    val statusBar: Color
+        @Composable get() = Color((custom ?: defaults).statusBar or 0xFF000000L)
+
+    val navigationBar: Color
+        @Composable get() = Color((custom ?: defaults).navigationBar or 0xFF000000L)
+
+    val progressBackground: Color
+        @Composable get() = Color((custom ?: defaults).progressBackground)
+
+    val progressFinished: Color
+        @Composable get() = Color((custom ?: defaults).progressFinished)
+
+    val progressPaused: Color
+        @Composable get() = Color((custom ?: defaults).progressPaused)
+
+    val progressStopped: Color
+        @Composable get() = Color((custom ?: defaults).progressStopped)
+
+    val fab: Color
+        @Composable get() = Color((custom ?: defaults).fab)
+
+    val dialogBackground: Color
+        @Composable get() = Color((custom ?: defaults).dialogBackground)
+
+    val addressBarFocusOverlay: Color
+        @Composable get() = Color((custom ?: defaults).addressBarFocusOverlay)
+
+    val addressBarProgress: Color
+        @Composable get() = Color((custom ?: defaults).addressBarProgress)
+
+    val popupWindow: Color
+        @Composable get() = Color((custom ?: defaults).popupWindow)
+
+    val customIconColor: Color
+        @Composable get() = Color((custom ?: defaults).customIconColor)
 }
 
 /**

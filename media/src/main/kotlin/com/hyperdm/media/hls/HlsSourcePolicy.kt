@@ -23,6 +23,16 @@ interface HlsSourcePolicy {
 
         /** A policy allowing only the origin of the playlist URL itself. */
         fun sameOriginAs(playlistUrl: String): HlsSourcePolicy = AllowOriginSourcePolicy(listOf(playlistUrl))
+
+        /**
+         * A policy allowing any valid HTTP(S) origin referenced by an authorized playlist
+         * (e.g., master playlist pointing to variants or segments on a separate CDN host).
+         * Non-HTTP(S) schemes remain rejected. Cross-origin credential stripping is enforced
+         * downstream by `:core` HttpClient.
+         */
+        fun anyHttp(): HlsSourcePolicy = object : HlsSourcePolicy {
+            override fun isAuthorized(url: String): Boolean = Origin.parse(url) != null
+        }
     }
 }
 

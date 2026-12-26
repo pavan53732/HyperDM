@@ -36,9 +36,10 @@ import java.util.UUID
 import javax.inject.Inject
 
 /**
- * Runs due scheduled jobs. Started by [SchedulerAlarmReceiver], [SchedulerBootReceiver],
- * [SchedulerRecoveryReceiver] and the app. Re-registers alarms on start, dispatches due jobs
- * through [ScheduledDownloadDispatcher], and applies per-job completion automation.
+ * Runs due scheduled jobs. Started by [SchedulerAlarmReceiver] and the app.
+ * [SchedulerRecoveryReceiver] re-registers alarms after boot but never starts the service.
+ * Re-registers alarms on start, dispatches due jobs through [ScheduledDownloadDispatcher],
+ * and applies per-job completion automation.
  */
 @AndroidEntryPoint
 class SchedulerRunService : Service() {

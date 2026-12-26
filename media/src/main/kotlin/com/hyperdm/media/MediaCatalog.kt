@@ -123,7 +123,7 @@ class MediaCatalog(initialSkip: MediaSnifferSkip = MediaSnifferSkip()) {
         // Every rejection is attributed before returning, so `intercepted` always accounts for
         // itself through the tally. The classifier is evaluated in rejection order: a segment is
         // a segment even when its content type is a plain video type.
-        val sourceType = classify(observation.contentType)
+        val sourceType = classify(observation.contentType, observation.url)
         if (sourceType == null) {
             recordRejection(
                 if (isSegmentContentType(observation.contentType) || observation.isSegment ||
@@ -248,6 +248,8 @@ class MediaCatalog(initialSkip: MediaSnifferSkip = MediaSnifferSkip()) {
                 tracks = enrichment.tracks,
                 durationMs = enrichment.durationMs ?: target.durationMs,
                 estimatedSizeBytes = enrichment.estimatedSizeBytes?.takeIf { confirmed },
+                segmentCount = enrichment.segmentCount ?: target.segmentCount,
+                firstSegmentFileName = enrichment.firstSegmentFileName ?: target.firstSegmentFileName,
             )
             if (confirmed) {
                 val host = runCatching { java.net.URI(target.url).host }.getOrNull()
@@ -320,7 +322,7 @@ class MediaCatalog(initialSkip: MediaSnifferSkip = MediaSnifferSkip()) {
                 return@withLock
             }
 
-            val sourceType = classify(observation.contentType) ?: SourceType.UNKNOWN
+            val sourceType = classify(observation.contentType, url) ?: SourceType.UNKNOWN
             byUrl[url] = MediaCandidate(
                 id = idFor(url),
                 url = url,
@@ -449,15 +451,22 @@ class MediaCatalog(initialSkip: MediaSnifferSkip = MediaSnifferSkip()) {
     private fun isPermutation(order: List<String>, ids: List<String>): Boolean =
         order.size == ids.size && order.distinct().size == order.size && order.toSet() == ids.toSet()
 
-    private fun classify(contentType: String?): SourceType? {
-        val base = contentType?.substringBefore(';')?.trim()?.lowercase() ?: return null
-        if (isSegmentContentType(base)) return null
-        return when {
-            base.startsWith("video/") || base.startsWith("audio/") -> SourceType.DIRECT
-            base == "application/vnd.apple.mpegurl" || base == "application/x-mpegurl" -> SourceType.HLS
-            base == "application/dash+xml" -> SourceType.DASH
-            else -> null
+    private fun classify(contentType: String?, url: String? = null): SourceType? {
+        val base = contentType?.substringBefore(';')?.trim()?.lowercase()
+        if (base != null && isSegmentContentType(base)) return null
+        when {
+            base != null && (base.startsWith("video/") || base.startsWith("audio/")) &&
+                base !in HLS_CONTENT_TYPES && base !in DASH_CONTENT_TYPES -> return SourceType.DIRECT
+            base != null && base in HLS_CONTENT_TYPES -> return SourceType.HLS
+            base != null && base in DASH_CONTENT_TYPES -> return SourceType.DASH
         }
+        if (url != null && (base.isNullOrEmpty() || base in GENERIC_MANIFEST_TYPES)) {
+            val ext = runCatching { java.net.URI(url).path.orEmpty().substringBefore('?').lowercase() }
+                .getOrDefault("").substringAfterLast('.', "")
+            if (ext == "m3u8") return SourceType.HLS
+            if (ext == "mpd") return SourceType.DASH
+        }
+        return null
     }
 
     /**
@@ -510,6 +519,28 @@ class MediaCatalog(initialSkip: MediaSnifferSkip = MediaSnifferSkip()) {
 
         /** Below this a DIRECT response is a partial clip, not a full main video. */
         internal const val MIN_FULL_VIDEO_BYTES = 1_000_000L
+
+        internal val HLS_CONTENT_TYPES = setOf(
+            "application/vnd.apple.mpegurl",
+            "application/x-mpegurl",
+            "application/mpegurl",
+            "audio/mpegurl",
+            "audio/x-mpegurl",
+        )
+
+        internal val DASH_CONTENT_TYPES = setOf(
+            "application/dash+xml",
+            "application/x-mpeg-dash+xml",
+            "video/vnd.mpeg.dash.mpd",
+        )
+
+        internal val GENERIC_MANIFEST_TYPES = setOf(
+            "text/plain",
+            "application/octet-stream",
+            "binary/octet-stream",
+            "application/xml",
+            "text/xml",
+        )
 
         internal val SEGMENT_CONTENT_TYPES = setOf(
             "video/mp2t",

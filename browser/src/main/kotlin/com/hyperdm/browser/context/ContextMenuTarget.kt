@@ -54,6 +54,7 @@ data class ContextMenuTarget(
 
         return buildList {
             downloadUri?.let { add(ContextMenuAction(ContextMenuActionId.DOWNLOAD, it)) }
+            downloadUri?.let { add(ContextMenuAction(ContextMenuActionId.OPEN_IN_EDITOR, it)) }
             if (link != null) {
                 add(ContextMenuAction(ContextMenuActionId.OPEN_IN_NEW_TAB, link))
                 add(ContextMenuAction(ContextMenuActionId.OPEN_IN_BACKGROUND_TAB, link))
@@ -108,7 +109,8 @@ enum class ContextMenuActionId(val id: String) {
     COPY_LINK("copy_link"),
     SHARE_LINK("share_link"),
     PREVIEW("preview"),
-    DOWNLOAD_IMAGE("download_image");
+    DOWNLOAD_IMAGE("download_image"),
+    OPEN_IN_EDITOR("open_in_editor");
 
     companion object {
 

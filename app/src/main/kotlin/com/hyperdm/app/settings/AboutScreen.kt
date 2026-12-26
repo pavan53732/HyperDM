@@ -16,6 +16,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.ReportProblem
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,8 +34,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -38,8 +50,12 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hyperdm.app.BuildConfig
 import com.hyperdm.app.R
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
+import com.hyperdm.app.ui.theme.ThemeSettingsStore
+import com.hyperdm.core.preferences.ThemeMode
 
 /**
  * Local-storage summary. Each line mirrors the durable-record table in
@@ -75,7 +91,16 @@ fun AboutScreen(
     packageName: String = "com.hyperdm.app",
     buildTypeLabel: String = "",
     engineLabel: String = GeckoViewEngineLabel,
+    onOpenFilters: (() -> Unit)? = null,
+    onOpenPrivacySettings: (() -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var activeInfoPage by remember { mutableStateOf<AboutInfoPage?>(null) }
+    var copiedAbout by remember { mutableStateOf(false) }
+    val themeStore = remember(context) { ThemeSettingsStore.of(context) }
+    val themeState by themeStore.state.collectAsStateWithLifecycle()
+
     val resolvedVersion = versionLabel.ifBlank { stringResource(R.string.app_name) }
     val resolvedBuildType = buildTypeLabel.ifBlank {
         stringResource(
@@ -123,7 +148,49 @@ fun AboutScreen(
                 engineLabel = engineLabel,
             )
 
-            LinksCard(onOpenLicenses = onOpenLicenses)
+
+            LinksCard(
+                onOpenLicenses = {
+                    if (onOpenLicenses != null) onOpenLicenses() else activeInfoPage = AboutInfoPage.LICENSES
+                },
+            )
+
+            InfoDirectoryCard(onSelect = { activeInfoPage = it })
+
+            ThemeDetailsCard(
+                modeLabel = when (themeState.mode) {
+                    ThemeMode.SYSTEM -> stringResource(R.string.w10_mode_system)
+                    ThemeMode.LIGHT -> stringResource(R.string.w10_mode_light)
+                    ThemeMode.DARK -> stringResource(R.string.w10_mode_dark)
+                },
+                customEnabled = themeState.customThemeEnabled,
+            )
+
+            val packageLabel = stringResource(R.string.about_package)
+            val buildLabel = stringResource(R.string.about_build_type)
+            val engineLabelText = stringResource(R.string.about_browser_engine)
+            Button(
+                onClick = {
+                    val info = listOf(
+                        "HyperDM $resolvedVersion",
+                        "$packageLabel: $packageName",
+                        "$buildLabel: $resolvedBuildType",
+                        "$engineLabelText: $engineLabel",
+                        "Version code: ${BuildConfig.VERSION_CODE}",
+                        "Android SDK: ${android.os.Build.VERSION.SDK_INT}",
+                        "Theme mode: ${themeState.mode.name}",
+                        "Custom theme: ${themeState.customThemeEnabled}",
+                    ).joinToString("\n")
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(info))
+                    copiedAbout = true
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .padding(top = 4.dp),
+            ) {
+                Text(stringResource(if (copiedAbout) R.string.w10_about_copied else R.string.w10_copy_about_info))
+            }
 
             Text(
                 text = stringResource(R.string.about_built_with),
@@ -135,6 +202,96 @@ fun AboutScreen(
                     .padding(horizontal = 8.dp, vertical = 8.dp),
             )
         }
+    }
+
+    activeInfoPage?.let { page ->
+        AboutInfoDialog(
+            page = page,
+            onDismiss = { activeInfoPage = null },
+            onOpenFilters = onOpenFilters?.let { action ->
+                {
+                    activeInfoPage = null
+                    action()
+                }
+            },
+            onOpenPrivacySettings = onOpenPrivacySettings?.let { action ->
+                {
+                    activeInfoPage = null
+                    action()
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun InfoDirectoryCard(onSelect: (AboutInfoPage) -> Unit) {
+    val rows = listOf(
+        Triple(AboutInfoPage.CHANGELOG, R.string.w10_changelog_title, Icons.Filled.List),
+        Triple(AboutInfoPage.PRIVACY_POLICY, R.string.w10_privacy_policy_title, Icons.Filled.Policy),
+        Triple(AboutInfoPage.LINK_DIRECTORY, R.string.w10_link_directory_title, Icons.Filled.Description),
+        Triple(AboutInfoPage.LIMITATIONS, R.string.w10_limitations_title, Icons.Filled.ReportProblem),
+    )
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column {
+            rows.forEachIndexed { index, (page, titleRes, icon) ->
+                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                InfoNavRow(
+                    icon = icon,
+                    title = stringResource(titleRes),
+                    onClick = { onSelect(page) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeDetailsCard(modeLabel: String, customEnabled: Boolean) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.w10_about_theme_details_title),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            FactRow(label = stringResource(R.string.w10_about_theme_mode), value = modeLabel)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            FactRow(
+                label = stringResource(R.string.w10_enable_custom),
+                value = stringResource(if (customEnabled) R.string.w10_on_label else R.string.w10_off_label),
+            )
+        }
+    }
+}
+
+@Composable
+private fun InfoNavRow(icon: ImageVector, title: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Text(text = title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Icon(
+            imageVector = Icons.Filled.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

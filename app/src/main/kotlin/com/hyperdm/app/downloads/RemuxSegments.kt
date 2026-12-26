@@ -38,16 +38,19 @@ import com.hyperdm.media.output.TrackOption
  * place that turns a manifest into a remux plan.
  */
 internal suspend fun remuxSegments(
+    http: HttpClient,
     mediaAssembler: MediaAssembler,
     job: com.hyperdm.downloads.DownloadJob,
     target: String,
     onProgress: suspend (Long, Long) -> Unit,
 ): String? {
-    val http = HttpClient()
     val manifestUrl = job.url
+    // Reuse the caller's shared client and replay the job's authorized headers/referrer so
+    // session-gated manifests still resolve. Cross-origin referrer stripping stays in HttpClient.
+    val manifestContext = RequestContext(manifestUrl, job.headers, referrer = job.referrer)
     val manifestText = runCatching {
-        http.probe(RequestContext(manifestUrl), maxBytes = 8 shl 20).bytes?.toString(Charsets.UTF_8)
-    }.getOrNull() ?: return null
+        http.probe(manifestContext, maxBytes = 8 shl 20).bytes?.toString(Charsets.UTF_8)
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
 
     val input: AssemblyInput? = if (looksLikeDash(manifestText)) dashInput(manifestText, manifestUrl) else hlsInput(manifestText, manifestUrl)
     val inputNonNull = input ?: return null
@@ -55,7 +58,6 @@ internal suspend fun remuxSegments(
     val plan = when (planned) {
         is AssemblyPlanResult.Ready -> planned.plan
         is AssemblyPlanResult.Rejected -> return null
-        else -> return null
     }
     val result = mediaAssembler.assemble(plan, target, onProgress)
     return if (result is AssemblyResult.Completed) result.outputFile else null

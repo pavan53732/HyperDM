@@ -1,8 +1,22 @@
 <resources>
     <string name="sheet_title">Download</string>
-    <string name="sheet_files_detected">Files detected!</string>
+    <string name="sheet_files_detected">File(s) detected!</string>
     <string name="sheet_select_any_file">Select any file to download</string>
     <string name="sheet_reset">RESET</string>
+    <string name="sheet_convert_ts_to_mp4">Convert ts files to mp4 (video) and aac (audio) (Note: If you enable file conversion external subtitles might get out of sync in some cases)</string>
+    <string name="sheet_select_files_to_download">Select files to download</string>
+    <string name="sheet_select_all">Select all</string>
+    <string name="sheet_preview_advisory_prefix">Note: Always preview link using the </string>
+    <string name="sheet_preview_advisory_stream">Stream</string>
+    <string name="sheet_preview_advisory_or"> or </string>
+    <string name="sheet_preview_advisory_preview">Preview</string>
+    <string name="sheet_preview_advisory_suffix"> option from the 3 dot menu before downloading to avoid any issue (like no sound, blank screen etc) after download</string>
+    <string name="sheet_stream">Stream</string>
+    <string name="sheet_filter_toggle">Filter detected files</string>
+    <plurals name="sheet_parts_count">
+        <item quantity="one">%1$d part</item>
+        <item quantity="other">%1$d parts</item>
+    </plurals>
     <string name="sheet_sort">SORT</string>
     <string name="sheet_clear_all">CLEAR ALL</string>
     <string name="sheet_footer_close">CLOSE</string>
@@ -31,6 +45,7 @@
     <string name="sheet_not_selected_state">Not selected</string>
     <string name="sheet_preview">Preview</string>
     <string name="sheet_download_now">Download now</string>
+    <string name="sheet_open_in_editor">Open in download editor</string>
     <string name="sheet_save_for_later">Save for later</string>
     <string name="sheet_reveal">Reveal</string>
     <string name="sheet_copy">Copy</string>

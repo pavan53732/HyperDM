@@ -312,10 +312,16 @@ private fun AppNav(
                     onOpenScheduler = { navController.navigate(ROUTE_SCHEDULER) },
                     onOpenClipboardLinks = { navController.navigate(ROUTE_CLIPBOARD) },
                     onOpenPageResources = { navController.navigate(ROUTE_PAGE_RESOURCES) },
+                    onOpenLinkGrabber = { navController.navigate(ROUTE_LINK_GRABBER) },
+                    onOpenSavedPages = { navController.navigate(ROUTE_SAVED_PAGES) },
                     onOpenQr = { navController.navigate(ROUTE_QR) },
                     onOpenClearData = { navController.navigate(ROUTE_CLEAR_DATA) },
                     onOpenPrivacy = { openDetail("settings/privacy") },
                     onManageFilters = { openDetail("settings/filters") },
+                    onOpenLinkEditor = { url, origin, tabId, documentId ->
+                        com.hyperdm.app.downloads.PendingEditorRequest.accept(url, origin, tabId, documentId)
+                        go(ROUTE_DOWNLOADS)
+                    },
                     onOpenPlayer = { url ->
                         PendingPlayerUrl.set(url)
                         navController.navigate(ROUTE_PLAYER)
@@ -394,6 +400,10 @@ private fun AppNav(
                     onOpenSearchEngine = { openDetail(ROUTE_SEARCH_ENGINE) },
                     onOpenBrowserSettings = { openDetail(ROUTE_BROWSER_SETTINGS) },
                     onOpenMediaDetection = { openDetail(ROUTE_MEDIA_DETECTION) },
+                    onOpenLinkGrabber = { navController.navigate(ROUTE_LINK_GRABBER) },
+                    onOpenHomepage = { navController.navigate(ROUTE_HOMEPAGE) },
+                    onOpenSavedPages = { navController.navigate(ROUTE_SAVED_PAGES) },
+                    onOpenBackup = { navController.navigate(ROUTE_BACKUP) },
                     versionLabel = "${stringResource(R.string.app_name)} ${BuildConfig.VERSION_NAME}",
                 )
             }
@@ -524,6 +534,57 @@ private fun AppNav(
             }
             composable(ROUTE_CLEAR_DATA) {
                 ClearBrowsingDataScreen(onBack = { navController.popBackStack() })
+            }
+            composable(ROUTE_BACKUP) {
+                com.hyperdm.app.features.backup.BackupScreen(
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(ROUTE_SAVED_PAGES) {
+                com.hyperdm.app.features.savedpages.SavedPagesScreen(
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(ROUTE_LINK_GRABBER) {
+                com.hyperdm.app.features.linkgrabber.LinkGrabberScreen(
+                    onBack = { navController.popBackStack() },
+                    onPreviewLink = { link ->
+                        com.hyperdm.app.features.browseractions.PendingLinkPreview.set(
+                            com.hyperdm.app.features.browseractions.LinkPreviewRequest(url = link.url),
+                        )
+                        navController.navigate(ROUTE_LINK_PREVIEW)
+                    },
+                    onOpenUrl = { url -> PendingOpenUrl.set(url); go(ROUTE_BROWSER) },
+                )
+            }
+            composable(ROUTE_HOMEPAGE) {
+                com.hyperdm.app.features.homepage.HomepageScreen(
+                    onOpenUrl = { url -> PendingOpenUrl.set(url); go(ROUTE_BROWSER) },
+                    onOpenUrls = { urls ->
+                        if (urls.size == 1) {
+                            PendingOpenUrl.set(urls.first()); go(ROUTE_BROWSER)
+                        } else if (urls.isNotEmpty()) {
+                            com.hyperdm.app.browser.PendingUrlBurst.set(urls); go(ROUTE_BROWSER)
+                        }
+                    },
+                )
+            }
+            composable(ROUTE_LINK_PREVIEW) {
+                val request by com.hyperdm.app.features.browseractions.PendingLinkPreview.request
+                    .collectAsStateWithLifecycle()
+                val current = request
+                if (current == null) {
+                    LaunchedEffect(Unit) { navController.popBackStack() }
+                } else {
+                    com.hyperdm.app.features.browseractions.LinkPreviewScreen(
+                        request = current,
+                        onBack = {
+                            com.hyperdm.app.features.browseractions.PendingLinkPreview.clear()
+                            navController.popBackStack()
+                        },
+                        onOpenUrl = { url -> PendingOpenUrl.set(url); go(ROUTE_BROWSER) },
+                    )
+                }
             }
         }
         LaunchedEffect(Unit) {
@@ -675,6 +736,11 @@ private const val ROUTE_PAGE_RESOURCES = "feature/page-resources"
 private const val ROUTE_QR = "feature/qr"
 private const val ROUTE_PLAYER = "feature/player"
 private const val ROUTE_CLEAR_DATA = "feature/clear-data"
+private const val ROUTE_BACKUP = "feature/backup"
+private const val ROUTE_SAVED_PAGES = "feature/saved-pages"
+private const val ROUTE_LINK_GRABBER = "feature/link-grabber"
+private const val ROUTE_HOMEPAGE = "feature/homepage"
+private const val ROUTE_LINK_PREVIEW = "feature/link-preview"
 
 // Material motion timings, in milliseconds.
 private const val MOTION_QUICK_MS = 90

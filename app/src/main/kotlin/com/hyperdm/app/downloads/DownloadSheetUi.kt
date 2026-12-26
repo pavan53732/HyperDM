@@ -84,6 +84,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -147,6 +153,7 @@ fun DownloadSheetContent(
     onClearBatch: () -> Unit = {},
     onResetSelection: () -> Unit = {},
     captureControls: (@Composable () -> Unit)? = null,
+    onOpenInEditor: (videoId: String, qualityId: String) -> Unit = { _, _ -> },
 ) {
     val model = remember { DownloadSheetModel() }
     var previewKey by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -159,6 +166,10 @@ fun DownloadSheetContent(
     var filterMinSize by rememberSaveable { mutableStateOf("") }
     var filterMaxSize by rememberSaveable { mutableStateOf("") }
     var filtersExpanded by rememberSaveable { mutableStateOf(false) }
+    var filterBarVisible by rememberSaveable { mutableStateOf(false) }
+    var convertTsToMp4 by rememberSaveable { mutableStateOf(true) }
+    var multiSelectMode by rememberSaveable { mutableStateOf(false) }
+    var selectedQualityKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     val filter = CaptureListFilter(
         query = filterQuery,
         useRegex = filterRegex,
@@ -225,6 +236,13 @@ fun DownloadSheetContent(
     // file-detector sheet. The label only appears when several videos share the sheet.
     val showGroupLabels = visibleState.videos.size > 1
 
+    val allVisibleQualityKeys = remember(visibleState.videos) {
+        visibleState.videos.flatMap { group ->
+            group.qualities.map { quality -> "${group.id}:${quality.id}" }
+        }.toSet()
+    }
+    val allSelected = allVisibleQualityKeys.isNotEmpty() && selectedQualityKeys.containsAll(allVisibleQualityKeys)
+
     ModalBottomSheet(onDismissRequest = { closePreview(); onDismiss() }) {
         Column(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -232,7 +250,12 @@ fun DownloadSheetContent(
                     detectedCount = detectedCount,
                     tally = state.tally,
                     hasAnyFiles = hasAnyFiles,
+                    filterActive = filterActive || filterBarVisible,
+                    onToggleFilter = { filterBarVisible = !filterBarVisible },
                     onReset = {
+                        clearFilters()
+                        selectedQualityKeys = emptySet()
+                        multiSelectMode = false
                         closePreview()
                         onHideReveal()
                         onResetSelection()
@@ -240,6 +263,130 @@ fun DownloadSheetContent(
                     onClose = { closePreview(); onDismiss() },
                 )
                 captureControls?.invoke()
+                if (hasAnyFiles) {
+                    // Convert ts -> mp4/aac toggle row (1DM Plus reference layout)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { convertTsToMp4 = !convertTsToMp4 }
+                            .padding(top = 6.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = convertTsToMp4,
+                            onCheckedChange = { convertTsToMp4 = it },
+                            modifier = Modifier.size(32.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.sheet_convert_ts_to_mp4),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    // Multi-select + Select all row (1DM Plus reference layout)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            Modifier
+                                .weight(1f)
+                                .clickable {
+                                    multiSelectMode = !multiSelectMode
+                                    if (!multiSelectMode) selectedQualityKeys = emptySet()
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = multiSelectMode,
+                                onCheckedChange = {
+                                    multiSelectMode = it
+                                    if (!it) selectedQualityKeys = emptySet()
+                                },
+                                modifier = Modifier.size(32.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.sheet_select_files_to_download),
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Row(
+                            Modifier.clickable(enabled = multiSelectMode && allVisibleQualityKeys.isNotEmpty()) {
+                                selectedQualityKeys = if (allSelected) emptySet() else allVisibleQualityKeys
+                            },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(
+                                checked = multiSelectMode && allSelected,
+                                enabled = multiSelectMode && allVisibleQualityKeys.isNotEmpty(),
+                                onCheckedChange = { checked ->
+                                    selectedQualityKeys = if (checked) allVisibleQualityKeys else emptySet()
+                                },
+                                modifier = Modifier.size(32.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.sheet_select_all),
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                color = if (multiSelectMode) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            )
+                        }
+                    }
+                    // Orange advisory banner (1DM Plus reference layout)
+                    val advisory = buildAnnotatedString {
+                        append(stringResource(R.string.sheet_preview_advisory_prefix))
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                            append(stringResource(R.string.sheet_preview_advisory_stream))
+                        }
+                        append(stringResource(R.string.sheet_preview_advisory_or))
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                            append(stringResource(R.string.sheet_preview_advisory_preview))
+                        }
+                        append(stringResource(R.string.sheet_preview_advisory_suffix))
+                    }
+                    Text(
+                        text = advisory,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        ),
+                        color = Color(0xFFE07A2F),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp),
+                    )
+                    if (multiSelectMode && selectedQualityKeys.isNotEmpty()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Button(
+                                onClick = {
+                                    selectedQualityKeys.forEach { key ->
+                                        val vid = key.substringBefore(':')
+                                        val qid = key.substringAfter(':')
+                                        onSelectQuality(vid, qid)
+                                        onDownloadNow(vid)
+                                    }
+                                    selectedQualityKeys = emptySet()
+                                    multiSelectMode = false
+                                },
+                                shape = RoundedCornerShape(4.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                            ) {
+                                Text(stringResource(R.string.sheet_download_now) + " (${selectedQualityKeys.size})")
+                            }
+                        }
+                    }
+                }
                 if (previewKey != null &&
                     activePreviewQuality != null &&
                     activePreviewSource != null &&
@@ -252,7 +399,11 @@ fun DownloadSheetContent(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     )
                 }
-                if (hasAnyFiles) {
+                AnimatedVisibility(
+                    visible = hasAnyFiles && (filterBarVisible || filterActive),
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
+                ) {
                     SheetFilterBar(
                         query = filterQuery,
                         onQueryChange = { filterQuery = it },
@@ -302,6 +453,8 @@ fun DownloadSheetContent(
                                     selectedUrl = quality.url,
                                     availability = group.availability,
                                 )
+                                val rowKey = "${group.id}:${quality.id}"
+                                val isBatchChecked = rowKey in selectedQualityKeys
                                 QualityFileRow(
                                     group = group,
                                     quality = quality,
@@ -309,11 +462,23 @@ fun DownloadSheetContent(
                                     sheetState = state,
                                     isSelected = quality.id ==
                                         model.selectedQuality(state, group).id,
+                                    multiSelectMode = multiSelectMode,
+                                    batchChecked = isBatchChecked,
                                     canDownload = group.availability == SheetAvailability.AVAILABLE,
                                     saveForLaterSupported = saveForLaterSupported,
                                     previewAvailable = offer == PreviewOffer.AVAILABLE,
                                     revealed = revealed == (group.id to quality.id),
-                                    onSelect = { onSelectQuality(group.id, quality.id) },
+                                    onSelect = {
+                                        if (multiSelectMode) {
+                                            selectedQualityKeys = if (isBatchChecked) {
+                                                selectedQualityKeys - rowKey
+                                            } else {
+                                                selectedQualityKeys + rowKey
+                                            }
+                                        } else {
+                                            onSelectQuality(group.id, quality.id)
+                                        }
+                                    },
                                     onDownloadNow = {
                                         onSelectQuality(group.id, quality.id)
                                         onDownloadNow(group.id)
@@ -321,6 +486,10 @@ fun DownloadSheetContent(
                                     onSaveForLater = {
                                         onSelectQuality(group.id, quality.id)
                                         onSaveForLater(group.id)
+                                    },
+                                    onOpenInEditor = {
+                                        onSelectQuality(group.id, quality.id)
+                                        onOpenInEditor(group.id, quality.id)
                                     },
                                     onPreview = {
                                         onSelectQuality(group.id, quality.id)
@@ -402,73 +571,61 @@ private fun SheetHeader(
     detectedCount: Int,
     tally: SheetTally,
     hasAnyFiles: Boolean,
+    filterActive: Boolean,
+    onToggleFilter: () -> Unit,
     onReset: () -> Unit,
     onClose: () -> Unit,
 ) {
     // Expansion is remembered per sheet, not per state update, so a new interception does not
     // collapse a breakdown the user just opened.
     var expanded by remember { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().padding(top = 2.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.sheet_files_detected),
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    modifier = Modifier.semantics { heading() },
+    Column(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.sheet_files_detected),
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                modifier = Modifier.weight(1f).semantics { heading() },
+            )
+            IconButton(onClick = onToggleFilter, modifier = Modifier.size(44.dp)) {
+                Icon(
+                    Icons.Filled.FilterList,
+                    contentDescription = stringResource(R.string.sheet_filter_toggle),
+                    tint = if (filterActive) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (detectedCount > 0) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = pluralStringResource(
-                            R.plurals.sheet_files_count,
-                            detectedCount,
-                            detectedCount,
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.sheet_select_any_file),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(12.dp))
+            Button(
+                onClick = onReset,
+                enabled = hasAnyFiles,
+                shape = RoundedCornerShape(4.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp),
             ) {
                 Text(
-                    text = stringResource(R.string.sheet_select_any_file),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
+                    stringResource(R.string.sheet_reset),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
                 )
-                Spacer(Modifier.width(12.dp))
-                // RESET is a filled pill in the trailing corner of the subtitle line.
-                Button(
-                    onClick = onReset,
-                    enabled = hasAnyFiles,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        stringResource(R.string.sheet_reset),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
             }
-            TallyBreakdown(tally = tally, expanded = expanded, onToggle = { expanded = !expanded })
         }
-        Spacer(Modifier.width(4.dp))
-        // 48 dp target: the default IconButton size, made explicit here.
-        IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
-            Icon(
-                Icons.Filled.Close,
-                contentDescription = stringResource(R.string.sheet_close),
-            )
-        }
+        TallyBreakdown(tally = tally, expanded = expanded, onToggle = { expanded = !expanded })
     }
 }
 
@@ -803,6 +960,8 @@ private fun QualityFileRow(
     model: DownloadSheetModel,
     sheetState: DownloadSheetState,
     isSelected: Boolean,
+    multiSelectMode: Boolean = false,
+    batchChecked: Boolean = false,
     canDownload: Boolean,
     saveForLaterSupported: Boolean,
     previewAvailable: Boolean,
@@ -810,84 +969,92 @@ private fun QualityFileRow(
     onSelect: () -> Unit,
     onDownloadNow: () -> Unit,
     onSaveForLater: () -> Unit,
+    onOpenInEditor: () -> Unit,
     onPreview: () -> Unit,
     onReveal: () -> Unit,
     onCopy: () -> Unit,
     onHideReveal: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val partsCount = quality.segmentCount ?: group.segmentCount
     val selectionState = stringResource(
         if (isSelected) R.string.sheet_selected_state else R.string.sheet_not_selected_state,
     )
     Column(
         Modifier
             .fillMaxWidth()
-            // The selected row is tinted full-bleed, exactly like the detector's highlight.
             .background(
-                if (isSelected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                if (multiSelectMode && batchChecked) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+                else if (isSelected && !multiSelectMode) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.3f)
                 else MaterialTheme.colorScheme.surface,
             )
             .selectable(
-                selected = isSelected,
-                role = Role.RadioButton,
+                selected = if (multiSelectMode) batchChecked else isSelected,
+                role = if (multiSelectMode) Role.Checkbox else Role.RadioButton,
                 onClick = onSelect,
             )
             .semantics { stateDescription = selectionState }
-            .padding(start = 10.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
+            .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
     ) {
-        Row(Modifier.fillMaxWidth()) {
-            // Leading column: file-type icon, size beneath it.
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            if (multiSelectMode) {
+                Checkbox(
+                    checked = batchChecked,
+                    onCheckedChange = { onSelect() },
+                    modifier = Modifier.size(32.dp).padding(end = 2.dp),
+                )
+            }
+            // Leading column: film icon, estimated size (~2.64GB), segment count (1888 parts).
             Column(
                 Modifier.width(74.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Icon(
-                    Icons.Filled.Videocam,
+                    Icons.Filled.Movie,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(26.dp),
+                    modifier = Modifier.size(30.dp),
                 )
                 Text(
                     text = rowSizeText(group, quality),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-                Text(
-                    text = quality.label,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 3.dp),
                 )
+                if (partsCount != null && partsCount > 0) {
+                    Text(
+                        text = pluralStringResource(R.plurals.sheet_parts_count, partsCount, partsCount),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = model.redactedUrl(quality.url),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                    text = displayRedactedUrl(quality.url, model),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = model.fileNameFor(group, quality),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                    fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
+                    modifier = Modifier.padding(top = 1.dp),
                 )
                 resolutionText(quality)?.let { resolution ->
-                    DetailLine(stringResource(R.string.sheet_row_resolution, resolution))
-                }
-                qualityFormatLabel(quality)?.let { format ->
-                    DetailLine(stringResource(R.string.sheet_row_format, format))
+                    LabeledDetailLine(label = "Resolution: ", value = resolution)
                 }
                 group.durationMs?.takeIf { it > 0 }?.let { duration ->
-                    DetailLine(stringResource(R.string.sheet_row_duration, formatDurationLong(duration)))
+                    LabeledDetailLine(label = "Duration: ", value = formatDurationLong(duration))
                 }
             }
             Box(Modifier.width(40.dp)) {
@@ -945,7 +1112,21 @@ private fun QualityFileRow(
                             },
                         )
                     }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.sheet_open_in_editor)) },
+                        onClick = {
+                            menuOpen = false
+                            onOpenInEditor()
+                        },
+                    )
                     if (previewAvailable) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.sheet_stream)) },
+                            onClick = {
+                                menuOpen = false
+                                onPreview()
+                            },
+                        )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.sheet_preview)) },
                             onClick = {
@@ -997,6 +1178,23 @@ private fun QualityFileRow(
             )
         }
     }
+}
+
+/** Label + bold value detail line matching 1DM Plus, e.g. `Resolution: **1920x800**`. */
+@Composable
+private fun LabeledDetailLine(label: String, value: String) {
+    Text(
+        text = buildAnnotatedString {
+            append(label)
+            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)) {
+                append(value)
+            }
+        },
+        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /** Small grey detail line, e.g. `Resolution: 3840x2160`. */
@@ -1600,8 +1798,20 @@ private fun formatDurationLong(ms: Long): String {
     else "${minutes}m%02ds".format(seconds)
 }
 
+/** 1DM Plus style scheme-prefixed redacted display URL, never exposing signed query params. */
+private fun displayRedactedUrl(url: String, model: DownloadSheetModel): String {
+    val base = model.redactedUrl(url)
+    val scheme = runCatching { java.net.URI(url).scheme?.lowercase() }.getOrNull()
+    return if ((scheme == "http" || scheme == "https") && !base.startsWith("$scheme://")) {
+        "$scheme://$base"
+    } else {
+        base
+    }
+}
+
 private fun formatSize(bytes: Long): String = when {
-    bytes >= 1_000_000 -> "%.1f MB".format(bytes / 1_000_000.0)
-    bytes >= 1_000 -> "%.0f KB".format(bytes / 1_000.0)
-    else -> "$bytes B"
+    bytes >= 1_000_000_000L -> "%.2fGB".format(bytes / 1_000_000_000.0)
+    bytes >= 1_000_000L -> "%.1fMB".format(bytes / 1_000_000.0)
+    bytes >= 1_000L -> "%.0fKB".format(bytes / 1_000.0)
+    else -> "${bytes}B"
 }

@@ -73,10 +73,12 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object AppModule {
 
-    // Pinned remote rule-list endpoint (our line syntax). Falls back to the synthetic
-    // ruleset when unreachable; replace with a real hosted list URL before release.
-    private const val FILTER_RULES_URL =
-        "https://raw.githubusercontent.com/hyperdm/filter-rules/main/rules.txt"
+    // No remote rule-list endpoint is configured. The previous value pointed at a GitHub
+    // repository that does not exist, so every startup fired a guaranteed-404 request and
+    // silently fell back to the synthetic ruleset. An empty default means the bundled
+    // synthetic ruleset is used deliberately and no network call is made until a verified
+    // list URL is configured here.
+    private const val FILTER_RULES_URL = ""
 
     @Provides
     @Singleton
@@ -183,7 +185,15 @@ object AppModule {
         // The Room adapter does disk I/O through a blocking bridge: load persisted
         // overrides and popup exceptions off the main thread at startup. Reads merge
         // into memory, so a later screen refresh sees them.
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { store.load() }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                store.load()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: IllegalStateException) {
+                // DB closed during shutdown or Robolectric test teardown before startup load finished.
+            }
+        }
         return store
     }
 
@@ -234,7 +244,15 @@ object AppModule {
     fun browserPreferencesStore(
         @ApplicationContext context: Context,
     ): DataStoreBrowserPreferences = DataStoreBrowserPreferences(context).also { store ->
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { store.load() }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                store.load()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: IllegalStateException) {
+                // DB closed during shutdown or Robolectric test teardown before startup load finished.
+            }
+        }
     }
 
     @Provides
@@ -341,7 +359,9 @@ object AppModule {
             networkStatus = networkStatus,
             diagnostics = diagnostics,
             remuxHook = { job, plan, target, onProgress ->
-                com.hyperdm.app.downloads.remuxSegments(mediaAssembler, job, target, onProgress)
+                // Reuses the shared client so the manifest probe keeps the job's authorized
+                // headers and referrer instead of starting an unauthenticated bare client.
+                com.hyperdm.app.downloads.remuxSegments(http, mediaAssembler, job, target, onProgress)
             },
             manifestTransferHook = { job, target, onProgress ->
                 com.hyperdm.app.downloads.assembleManifestStream(http, job, target, onProgress, prefs)

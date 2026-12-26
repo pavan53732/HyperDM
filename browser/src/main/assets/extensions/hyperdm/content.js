@@ -59,6 +59,9 @@
         url: url,
         contentType: contentType || null,
         element: element,
+        // Java String.hashCode of the top document address (without fragment), so native
+        // can bind Gecko's numeric tab id to its own tab without receiving the page URL.
+        pageHash: urlHash(location.href.split("#")[0]),
       });
     } catch (e) {
       // The extension can be reloaded while a page is still open; ignore.

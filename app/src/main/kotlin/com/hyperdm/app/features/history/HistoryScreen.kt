@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,6 +23,7 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,7 +56,9 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.hyperdm.app.PendingDestination
 import com.hyperdm.app.R
+import com.hyperdm.app.browser.PendingUrlBurst
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.app.ui.theme.data
 import com.hyperdm.app.ui.theme.dataLabel
@@ -87,6 +89,9 @@ internal class HistoryViewModel @Inject constructor(
     private val _history = MutableStateFlow<List<HistoryEntry>>(emptyList())
     val history: StateFlow<List<HistoryEntry>> = _history.asStateFlow()
 
+    private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
+    val selectedIds: StateFlow<Set<String>> = _selectedIds.asStateFlow()
+
     init {
         viewModelScope.launch(Dispatchers.IO) {
             _history.value = persistence.loadAll().sortedWith(
@@ -95,10 +100,36 @@ internal class HistoryViewModel @Inject constructor(
         }
     }
 
+    fun toggleSelected(id: String) {
+        val next = _selectedIds.value.toMutableSet()
+        if (!next.add(id)) next.remove(id)
+        _selectedIds.value = next
+    }
+
+    fun selectAll(ids: List<String>) {
+        _selectedIds.value = ids.toSet()
+    }
+
+    fun deselectAll() {
+        _selectedIds.value = emptySet()
+    }
+
     fun remove(entry: HistoryEntry) {
         viewModelScope.launch(Dispatchers.IO) {
             persistence.remove(entry.id)
             _history.value = _history.value.filterNot { it.id == entry.id }
+            _selectedIds.value = _selectedIds.value - entry.id
+        }
+    }
+
+    fun removeSelected() {
+        val ids = _selectedIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            ids.forEach { persistence.remove(it) }
+            val removed = ids.toSet()
+            _history.value = _history.value.filterNot { it.id in removed }
+            _selectedIds.value = emptySet()
         }
     }
 
@@ -106,22 +137,35 @@ internal class HistoryViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             persistence.clear()
             _history.value = emptyList()
+            _selectedIds.value = emptySet()
         }
     }
 }
 
+private fun openHistoryInBackgroundDefault(urls: List<String>) {
+    if (urls.isEmpty()) return
+    PendingUrlBurst.set(urls)
+    PendingDestination.set("browser")
+}
+
 /**
- * Visit history: a searchable, newest-first list with a real open action, a per-row remove
- * action, and a confirmed "Clear all" action in the toolbar. The empty state distinguishes
- * "never visited anything" from "no search match".
+ * Visit history: searchable newest-first list with per-row open/open-in-background/remove,
+ * multi-select with select-all/deselect-all, background open for selected entries, and
+ * confirmed deletion (both selected items and "Clear all"). Source-compatible call signature.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HistoryScreen(onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
+fun HistoryScreen(
+    onBack: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onOpenManyInBackground: (List<String>) -> Unit = ::openHistoryInBackgroundDefault,
+) {
     val viewModel: HistoryViewModel = hiltViewModel()
     val history by viewModel.history.collectAsStateWithLifecycle()
+    val selectedIds by viewModel.selectedIds.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
     var showClearDialog by rememberSaveable { mutableStateOf(false) }
+    var showDeleteSelectedDialog by rememberSaveable { mutableStateOf(false) }
 
     val visible = remember(history, query) {
         val q = query.trim().lowercase()
@@ -147,7 +191,9 @@ fun HistoryScreen(onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
                 navigationIcon = {
                     val backLabel = stringResource(R.string.browserdata_back)
                     IconButton(
-                        onClick = onBack,
+                        onClick = {
+                            if (selectedIds.isNotEmpty()) viewModel.deselectAll() else onBack()
+                        },
                         modifier = Modifier.semantics { contentDescription = backLabel },
                     ) {
                         Icon(Icons.Filled.ArrowBack, contentDescription = null)
@@ -155,7 +201,11 @@ fun HistoryScreen(onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
                 },
                 title = {
                     Text(
-                        text = stringResource(R.string.browserdata_history_title),
+                        text = if (selectedIds.isNotEmpty()) {
+                            stringResource(R.string.wave8_history_selected_count, selectedIds.size)
+                        } else {
+                            stringResource(R.string.browserdata_history_title)
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -182,6 +232,44 @@ fun HistoryScreen(onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            if (selectedIds.isNotEmpty()) {
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = stringResource(R.string.wave8_history_selected_count, selectedIds.size),
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { viewModel.selectAll(visible.map { it.id }) }) {
+                                Text(stringResource(R.string.wave8_history_select_all))
+                            }
+                            TextButton(onClick = { viewModel.deselectAll() }) {
+                                Text(stringResource(R.string.wave8_history_deselect_all))
+                            }
+                        }
+                        Row {
+                            TextButton(
+                                onClick = {
+                                    val urls = visible.filter { it.id in selectedIds }
+                                        .map { it.sourceUrl }
+                                    onOpenManyInBackground(urls)
+                                    viewModel.deselectAll()
+                                },
+                            ) {
+                                Text(stringResource(R.string.wave8_history_open_selected_background))
+                            }
+                            TextButton(
+                                onClick = { showDeleteSelectedDialog = true },
+                                colors = ButtonDefaults.textButtonColors(contentColor = HyperDMSemanticColors.error),
+                            ) {
+                                Text(stringResource(R.string.wave8_history_delete))
+                            }
+                        }
+                    }
+                }
+            }
+
             val resultsLabel = pluralStringResource(
                 R.plurals.browserdata_results,
                 visible.size,
@@ -242,7 +330,10 @@ fun HistoryScreen(onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
                         HistoryRow(
                             entry = entry,
                             untitled = untitled,
+                            selected = entry.id in selectedIds,
+                            onToggleSelected = { viewModel.toggleSelected(entry.id) },
                             onOpen = { onOpenUrl(entry.sourceUrl) },
+                            onOpenInBackground = { onOpenManyInBackground(listOf(entry.sourceUrl)) },
                             onRemove = { viewModel.remove(entry) },
                         )
                     }
@@ -278,14 +369,46 @@ fun HistoryScreen(onBack: () -> Unit, onOpenUrl: (String) -> Unit) {
             },
         )
     }
+
+    if (showDeleteSelectedDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteSelectedDialog = false },
+            title = { Text(stringResource(R.string.wave8_history_delete_selected_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.wave8_history_delete_selected_message,
+                        selectedIds.size,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteSelectedDialog = false
+                        viewModel.removeSelected()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = HyperDMSemanticColors.error),
+                ) { Text(stringResource(R.string.wave8_history_delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteSelectedDialog = false }) {
+                    Text(stringResource(R.string.browserdata_cancel))
+                }
+            },
+        )
+    }
 }
 
-/** One 64dp history card: redacted host, title, visit time, and two 48dp actions. */
+/** One history card: checkbox, redacted host, title, visit time, and open/background/remove actions. */
 @Composable
 private fun HistoryRow(
     entry: HistoryEntry,
     untitled: String,
+    selected: Boolean,
+    onToggleSelected: () -> Unit,
     onOpen: () -> Unit,
+    onOpenInBackground: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val title = entry.title.ifBlank { untitled }
@@ -306,16 +429,17 @@ private fun HistoryRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 64.dp)
-                .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                .padding(start = 2.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Checkbox(checked = selected, onCheckedChange = { onToggleSelected() })
             Icon(
                 Icons.Filled.History,
                 contentDescription = null,
                 tint = colors.secondary,
                 modifier = Modifier.size(20.dp),
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -339,31 +463,35 @@ private fun HistoryRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.width(5.dp))
+            IconButton(
+                onClick = onOpenInBackground,
+                modifier = Modifier.size(44.dp),
+            ) {
+                Icon(
+                    Icons.Filled.History,
+                    contentDescription = stringResource(R.string.wave8_history_open_background),
+                    tint = colors.secondary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
             IconButton(
                 onClick = onOpen,
                 modifier = Modifier
-                    .size(48.dp)
-                    .semantics {
-                        contentDescription = openLabel
-                        stateDescription = visitedAt
-                    },
+                    .size(44.dp)
+                    .semantics { contentDescription = openLabel },
             ) {
                 Icon(
                     Icons.Filled.OpenInBrowser,
                     contentDescription = null,
                     tint = colors.primary,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
             IconButton(
                 onClick = onRemove,
                 modifier = Modifier
-                    .size(48.dp)
-                    .semantics {
-                        contentDescription = removeLabel
-                        stateDescription = visitedAt
-                    },
+                    .size(44.dp)
+                    .semantics { contentDescription = removeLabel },
             ) {
                 Icon(
                     Icons.Filled.Delete,

@@ -20,9 +20,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hyperdm.app.R
 import com.hyperdm.browser.context.ContextMenuAction
 import com.hyperdm.browser.context.ContextMenuActionId
 import com.hyperdm.browser.context.ContextMenuTarget
@@ -62,7 +64,8 @@ fun ContextMenuSheet(
                     action = action,
                     onClick = {
                         val durable = action.id == ContextMenuActionId.DOWNLOAD ||
-                            action.id == ContextMenuActionId.DOWNLOAD_IMAGE
+                            action.id == ContextMenuActionId.DOWNLOAD_IMAGE ||
+                            action.id == ContextMenuActionId.OPEN_IN_EDITOR
                         if (requireDownloadConfirmation && durable) {
                             pendingConfirmation = action
                         } else {
@@ -169,6 +172,7 @@ private fun kindLabel(kind: ContextMenuTargetKind): String? = when (kind) {
     ContextMenuTargetKind.AUDIO -> "Audio"
 }
 
+@Composable
 private fun actionLabel(id: ContextMenuActionId): String = when (id) {
     ContextMenuActionId.DOWNLOAD -> "Download"
     ContextMenuActionId.OPEN_IN_NEW_TAB -> "Open in new tab"
@@ -178,4 +182,5 @@ private fun actionLabel(id: ContextMenuActionId): String = when (id) {
     ContextMenuActionId.SHARE_LINK -> "Share link"
     ContextMenuActionId.PREVIEW -> "Preview"
     ContextMenuActionId.DOWNLOAD_IMAGE -> "Download image"
+    ContextMenuActionId.OPEN_IN_EDITOR -> stringResource(R.string.sheet_open_in_editor)
 }

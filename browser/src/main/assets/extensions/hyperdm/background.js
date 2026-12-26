@@ -35,8 +35,30 @@ function header(headers, name) {
 const MEDIA_CONTENT_TYPES = [
   "video/mp4", "video/webm", "video/ogg", "video/quicktime", "video/x-matroska",
   "audio/mpeg", "audio/mp4", "audio/aac", "audio/ogg",
-  "application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml",
+  "application/vnd.apple.mpegurl", "application/x-mpegurl", "application/mpegurl",
+  "audio/mpegurl", "audio/x-mpegurl", "application/dash+xml",
+  "application/x-mpeg-dash+xml", "video/vnd.mpeg.dash.mpd",
 ];
+
+// CDNs often serve HLS/DASH manifests with generic types (text/plain, application/octet-stream)
+// or omit Content-Type altogether. Match on the URL path extension only (never signed query).
+const MANIFEST_EXTENSIONS = new Set([".m3u8", ".mpd"]);
+
+function isManifestUrl(url) {
+  const path = mediaPath(url);
+  for (const ext of MANIFEST_EXTENSIONS) {
+    if (path.endsWith(ext)) return true;
+  }
+  return false;
+}
+
+const GENERIC_MANIFEST_TYPES = new Set([
+  "text/plain",
+  "application/octet-stream",
+  "binary/octet-stream",
+  "application/xml",
+  "text/xml",
+]);
 
 function baseType(contentType) {
   if (!contentType) return null;
@@ -74,6 +96,19 @@ function isMedia(contentType) {
     MEDIA_CONTENT_TYPES.indexOf(base) !== -1 || SEGMENT_CONTENT_TYPES.indexOf(base) !== -1;
 }
 
+// Matches Java String.hashCode() for the page URL; only the bounded hash crosses the
+// native bridge so native can bind Gecko's numeric tab id to its own tab session without
+// shipping raw page addresses.
+function pageHash(value) {
+  if (typeof value !== "string" || !value.length) return null;
+  const text = value.split("#")[0];
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) {
+    hash = (Math.imul(31, hash) + text.charCodeAt(i)) | 0;
+  }
+  return String(hash);
+}
+
 function positiveInt(value) {
   if (value == null) return null;
   const parsed = Number(value);
@@ -89,10 +124,11 @@ function totalFromContentRange(range) {
 
 // User sniffer skips: entries are extensions ("mkv") or MIME types ("video/x-matroska").
 function shouldCapture(url, contentType, skipped) {
-  if (!isMedia(contentType) || isStreamSegment(url, contentType) || isSegmentResponse(contentType, url)) return false;
+  const type = baseType(contentType);
+  const manifestFallback = isManifestUrl(url) && (!type || GENERIC_MANIFEST_TYPES.has(type));
+  if ((!isMedia(contentType) && !manifestFallback) || isStreamSegment(url, contentType) || isSegmentResponse(contentType, url)) return false;
   const path = mediaPath(url);
   const extension = path.includes(".") ? path.split(".").pop() : "";
-  const type = baseType(contentType);
   const list = skipped || new Set();
   for (const item of list) {
     const value = String(item).trim().toLowerCase().replace(/^\./, "");
@@ -111,6 +147,14 @@ function mediaLength(statusCode, contentLength, contentRange) {
 }
 
 function captureResponse(details, skipped) {
+  if (details.type === "main_frame" && details.frameId === 0 &&
+      Number.isInteger(details.tabId) && details.tabId >= 0) {
+    browser.runtime.sendNativeMessage("hyperdm", {
+      kind: "tabIdentity",
+      tabId: String(details.tabId),
+      pageHash: pageHash(details.url),
+    });
+  }
   const contentType = header(details.responseHeaders, "content-type");
   if (!shouldCapture(details.url, contentType, skipped)) return false;
   const range = header(details.responseHeaders, "content-range");
@@ -150,6 +194,9 @@ function reportPageMedia(message, sender) {
     contentType: typeof message.contentType === "string" ? message.contentType : null,
     element: typeof message.element === "string" ? message.element : null,
     documentId: topLevel && sender && sender.documentId != null ? String(sender.documentId) : null,
+    tabId: sender && sender.tab && Number.isInteger(sender.tab.id) && sender.tab.id >= 0
+      ? String(sender.tab.id) : null,
+    pageHash: typeof message.pageHash === "string" ? message.pageHash : null,
   });
   return true;
 }

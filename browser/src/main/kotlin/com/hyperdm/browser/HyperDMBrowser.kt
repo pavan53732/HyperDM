@@ -6,6 +6,10 @@ import com.hyperdm.browser.navigation.popup.AdRuleMatcher
 import com.hyperdm.browser.navigation.redirect.NavigationAdRuleMatcher
 import com.hyperdm.browser.navigation.redirect.DefaultSiteKeyProvider
 import com.hyperdm.browser.observation.DocumentObserver
+import com.hyperdm.browser.observation.GeckoTabIdMap
+import com.hyperdm.browser.observation.PageHashTabBinder
+import com.hyperdm.browser.observation.javaHashCode
+import com.hyperdm.core.network.UrlRedaction
 import com.hyperdm.browser.protection.SiteKey
 import com.hyperdm.browser.protection.BrowserExtensionPort
 import com.hyperdm.browser.protection.ProtectionLevel
@@ -63,6 +67,22 @@ class HyperDMBrowser(
     private val tabIdsBySession = SessionTabIdMap<GeckoSession>()
 
     /**
+     * Resolves Gecko's numeric tab id, forwarded by background-script native messages, to the
+     * HyperDM tab id that owns the matching session. Never treats the Gecko number itself as a
+     * HyperDM tab identity.
+     */
+    private val geckoTabIds = GeckoTabIdMap<GeckoSession>()
+    private val tabBinder = PageHashTabBinder(
+        sessionsForHash = { hash ->
+            browserSessions.entries
+                .filter { it.value.state.value.url.javaHashCode() == hash }
+                .map { it.key }
+        },
+        tabIdsBySession = tabIdsBySession,
+        geckoTabIds = geckoTabIds,
+    )
+
+    /**
      * Reconciles observations against each tab's current Gecko document id.
      *
      * The extension reports Gecko's own `documentId`; the app tab id stamped by
@@ -104,9 +124,9 @@ class HyperDMBrowser(
                     return@accept
                 }
                 builtInExtension = ext
-        BrowserExtensionPort.onPortDisconnected = { disconnected ->
-            synchronized(extensionLock) { if (extensionPort === disconnected) extensionPort = null }
-        }
+                BrowserExtensionPort.onPortDisconnected = { disconnected ->
+                    synchronized(extensionLock) { if (extensionPort === disconnected) extensionPort = null }
+                }
                 browserSessions.keys.forEach(::installSessionMessageDelegate)
                 Log.d(TAG, "Media observer ready")
                 ext.setMessageDelegate(object : WebExtension.MessageDelegate {
@@ -124,18 +144,20 @@ class HyperDMBrowser(
                         message: Any,
                         sender: WebExtension.MessageSender,
                     ): org.mozilla.geckoview.GeckoResult<Any>? {
-                        val tabId = tabIdsBySession.tabIdFor(sender.session)
                         (message as? JSONObject)?.let { json ->
-                            when (json.opt("kind")) {
+                            val kind = json.opt("kind")
+                            val tabId = tabIdsBySession.tabIdFor(sender.session)
+                                ?: tabBinder.bind(
+                                    json.optString("tabId").toIntOrNull(),
+                                    json.optString("pageHash").takeIf { it.isNotEmpty() },
+                                )
+                            when (kind) {
+                                "tabIdentity" -> Unit
                                 "media" -> toObservation(json, tabId)
                                     ?.let(documentObserver::filter)
                                     ?.let(_observations::tryEmit)
                                 "pageMedia" -> {
-                                    Log.d(
-                                        TAG,
-                                        "pageMedia in tabId=$tabId url=${json.opt("url")} " +
-                                            "doc=${json.opt("documentId")}",
-                                    )
+                                    Log.d(TAG, "pageMedia in tabId=$tabId gecko=${json.opt("tabId")}")
                                     val mapped = toDeclaredObservation(json, tabId)
                                     if (mapped == null) {
                                         Log.d(TAG, "pageMedia DROPPED at PageMediaMapper")
@@ -146,7 +168,7 @@ class HyperDMBrowser(
                                         } else if (!_declaredMedia.tryEmit(filtered)) {
                                             Log.d(TAG, "pageMedia DROPPED at tryEmit (buffer full)")
                                         } else {
-                                            Log.d(TAG, "pageMedia EMITTED ${filtered.url}")
+                                            Log.d(TAG, "pageMedia EMITTED ${UrlRedaction.hostLabel(filtered.url)}")
                                         }
                                     }
                                 }
@@ -195,6 +217,7 @@ class HyperDMBrowser(
         if (tabId == null) {
             tabIdsBySession.unregister(session.geckoSessionRef)
                 ?.let(documentObserver::onTabUnregistered)
+            geckoTabIds.unregister(session.geckoSessionRef)
         } else {
             session.protection.rebind(tabId)
             tabIdsBySession.register(session.geckoSessionRef, tabId)
@@ -235,6 +258,7 @@ class HyperDMBrowser(
             onClosed = {
                 tabIdsBySession.unregister(session)
                     ?.let(documentObserver::onTabUnregistered)
+                geckoTabIds.unregister(session)
                 browserSessions.remove(session)
                 privateContextId?.let { runtime.storageController.clearDataForSessionContext(it) }
             },
@@ -252,6 +276,7 @@ class HyperDMBrowser(
         } catch (throwable: Throwable) {
             tabIdsBySession.unregister(session)
                 ?.let(documentObserver::onTabUnregistered)
+            geckoTabIds.unregister(session)
             browserSessions.remove(session)
             throw throwable
         }

@@ -55,4 +55,8 @@ data class SheetCandidate(
     val estimatedSizeBytes: Long? = null,
     /** Webpage title associated with this response (optional; used by page-title label toggle). */
     val pageTitle: String? = null,
+    /** Number of segments/parts in a resolved manifest (e.g. 1888). */
+    val segmentCount: Int? = null,
+    /** Safe filename of the first segment (e.g. segment0.mp4), when available. */
+    val firstSegmentFileName: String? = null,
 )

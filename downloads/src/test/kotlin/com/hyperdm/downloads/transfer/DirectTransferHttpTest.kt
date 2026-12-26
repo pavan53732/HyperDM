@@ -251,6 +251,117 @@ class DirectTransferHttpTest {
     }
 
     @Test
+    fun `gzip full response is decoded and reports an unknown total`() = runTest {
+        val dir = tmp.newFolder()
+        val file = File(dir, "job1.part")
+        val compressed = gzip(fullBody)
+        val progress = mutableListOf<Pair<Long, Long>>()
+        val http = cannedClient({ req ->
+            response(req, 200, compressed, mapOf("Content-Encoding" to "gzip", "Content-Type" to "video/mp4"))
+        })
+
+        val result = DirectTransfer(http).run(job(), file) { done, total -> progress += done to total }
+
+        assertThat(result).isInstanceOf(TransferResult.Completed::class.java)
+        assertThat(file.readBytes()).isEqualTo(fullBody)
+        assertThat(progress).isNotEmpty()
+        assertThat(progress.all { it.second == -1L }).isTrue()
+        assertThat(progress.last().first).isEqualTo(fullBody.size.toLong())
+    }
+
+    @Test
+    fun `zlib deflate full response is decoded`() = runTest {
+        val dir = tmp.newFolder()
+        val file = File(dir, "job1.part")
+        val progress = mutableListOf<Pair<Long, Long>>()
+        val http = cannedClient({ req ->
+            response(req, 200, deflate(fullBody, nowrap = false), mapOf("Content-Encoding" to "deflate", "Content-Type" to "video/mp4"))
+        })
+
+        val result = DirectTransfer(http).run(job(), file) { done, total -> progress += done to total }
+
+        assertThat(result).isInstanceOf(TransferResult.Completed::class.java)
+        assertThat(file.readBytes()).isEqualTo(fullBody)
+        assertThat(progress.all { it.second == -1L }).isTrue()
+    }
+
+    @Test
+    fun `raw deflate full response is decoded`() = runTest {
+        val dir = tmp.newFolder()
+        val file = File(dir, "job1.part")
+        val http = cannedClient({ req ->
+            response(req, 200, deflate(fullBody, nowrap = true), mapOf("Content-Encoding" to "deflate", "Content-Type" to "video/mp4"))
+        })
+
+        val result = DirectTransfer(http).run(job(), file) { _, _ -> }
+
+        assertThat(result).isInstanceOf(TransferResult.Completed::class.java)
+        assertThat(file.readBytes()).isEqualTo(fullBody)
+    }
+
+    @Test
+    fun `compressed 206 is not resumed and falls back to the full response`() = runTest {
+        val dir = tmp.newFolder()
+        val file = File(dir, "job1.part")
+        writePartial(file)
+        val requests = mutableListOf<Request>()
+        val http = cannedClient({ req ->
+            if (req.header("Range") != null) {
+                response(
+                    req,
+                    206,
+                    gzip("ABCDEFGHIJ".toByteArray()),
+                    mapOf(
+                        "Content-Range" to "bytes 10-19/20",
+                        "ETag" to etag,
+                        "Content-Encoding" to "gzip",
+                        "Content-Type" to "video/mp4",
+                    ),
+                )
+            } else {
+                response(req, 200, fullBody, mapOf("ETag" to etag, "Content-Type" to "video/mp4"))
+            }
+        }) { requests += it }
+
+        val result = DirectTransfer(http).run(job(), file) { _, _ -> }
+
+        assertThat(result).isInstanceOf(TransferResult.Completed::class.java)
+        // The ranged bytes were discarded and the body rewritten from zero.
+        assertThat(file.readBytes()).isEqualTo(fullBody)
+        assertThat(requests.count { it.header("Range") != null }).isEqualTo(1)
+        assertThat(requests.count { it.header("Range") == null }).isEqualTo(1)
+    }
+
+    @Test
+    fun `unsupported content encoding is rejected with the supported media message`() = runTest {
+        val dir = tmp.newFolder()
+        val file = File(dir, "job1.part")
+        val http = cannedClient({ req ->
+            response(req, 200, fullBody, mapOf("Content-Encoding" to "br", "Content-Type" to "video/mp4"))
+        })
+
+        val result = DirectTransfer(http).run(job(), file) { _, _ -> }
+
+        assertThat(result).isInstanceOf(TransferResult.Failed::class.java)
+        assertThat((result as TransferResult.Failed).reason)
+            .isEqualTo("The server did not return a supported media file")
+    }
+
+    private fun gzip(bytes: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(out).use { it.write(bytes) }
+        return out.toByteArray()
+    }
+
+    private fun deflate(bytes: ByteArray, nowrap: Boolean): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.DeflaterOutputStream(out, java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, nowrap)).use {
+            it.write(bytes)
+        }
+        return out.toByteArray()
+    }
+
+    @Test
     fun `no validators means no checkpoint is written`() = runTest {
         val dir = tmp.newFolder()
         val file = File(dir, "job1.part")

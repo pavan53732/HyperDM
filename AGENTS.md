@@ -5,7 +5,7 @@ These instructions apply throughout the repository. Read [CLAUDE.md](CLAUDE.md) 
 ## Start here
 
 - Inspect `git status --short --branch` and the relevant diff before editing. Preserve staged and unstaged user work. If another agent is editing the same files, coordinate the handoff before touching them.
-- Work on the requested milestone. Use the verified direct MP4 emulator workflow as a regression gate. See [CLAUDE.md](CLAUDE.md) for the latest handoff and open integration checks.
+- Work on the requested milestone. Use the connected physical phone (not an emulator) for all runtime and regression testing. See [CLAUDE.md](CLAUDE.md) for the latest handoff and open integration checks.
 - Keep machine-local paths, `local.properties`, private chat transcripts, secrets, signed media URLs, generated build files, and machine-specific IDE metadata out of commits. Commit or push only when the user asks.
 
 ## Workstation inventory
@@ -25,7 +25,7 @@ On another machine, install the SDK Platform matching `compileSdk` separately fr
 
 ## Build baseline
 
-The debug build and direct MP4 flow have been verified on the API 37 emulator. Re-run the build, unit tests, and emulator regressions after integration changes. Release, physical-device, and 16 KB runtime coverage remain open.
+The debug build and unsigned release build compile cleanly, and ABI-split APKs are configured (`arm64-v8a`, `armeabi-v7a`). All device testing must run directly on the connected physical phone (`ZA223MZ5LX`, `arm64-v8a`), not on an emulator. Release signing and 16 KB runtime coverage remain open.
 
 | Component | Current baseline |
 |---|---|
@@ -56,7 +56,19 @@ After the wrapper and SDK are in place, use the project root and run:
 .\gradlew.bat :app:assembleDebug
 ```
 
-Record the Gradle version and JVM reported by the wrapper, whether Android Studio sync succeeded, and the build exit status. For a successful default debug build, check `app/build/outputs/apk/debug/app-debug.apk`. When a device or emulator is available, install and launch it to verify the launcher separately. Do not report device verification when only compilation passed. For a failed check, report the first actionable error.
+Record the Gradle version and JVM reported by the wrapper, whether Android Studio sync succeeded, and the build exit status. For a successful default debug build, check `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk` (and `app-armeabi-v7a-debug.apk`).
+
+**Device testing policy (physical phone only, clean reinstall):**
+- Always perform device/runtime tests directly on the connected physical phone (`adb devices -l`, e.g., `ZA223MZ5LX`). Do **not** launch or test on an emulator unless the user explicitly asks for one.
+- Before installing a build for testing, uninstall any existing HyperDM package on the phone first, then install the latest ABI-matching APK and launch it:
+
+```powershell
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" -s <SERIAL> uninstall com.hyperdm.app
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" -s <SERIAL> install -g app\build\outputs\apk\debug\app-arm64-v8a-debug.apk
+& "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" -s <SERIAL> shell am start -n com.hyperdm.app/.MainActivity
+```
+
+Do not report device verification when only compilation passed. For a failed check, report the first actionable error.
 
 ## Official references
 

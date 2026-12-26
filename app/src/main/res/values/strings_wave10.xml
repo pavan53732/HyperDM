@@ -1,0 +1,272 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shared -->
+    <string name="w10_back">Back</string>
+    <string name="w10_cancel">Cancel</string>
+    <string name="w10_close">Close</string>
+    <string name="w10_apply">Apply</string>
+    <string name="w10_save_all">Save</string>
+    <string name="w10_save_all_dirty">Save changes</string>
+    <string name="w10_save_all_done">Theme saved</string>
+    <string name="w10_paste">Paste</string>
+    <string name="w10_on_label">On</string>
+    <string name="w10_off_label">Off</string>
+    <string name="w10_bullet_line">• %1$s</string>
+    <string name="w10_url_label">URL</string>
+    <string name="w10_url_invalid">Invalid URL</string>
+    <string name="w10_no_browser_app">No browser app available to open this link.</string>
+    <string name="w10_open_link">Open link</string>
+    <string name="w10_copy_link">Copy link</string>
+    <string name="w10_download_action">Download</string>
+    <string name="w10_open_downloads">Open downloads</string>
+
+    <!-- Themes -->
+    <string name="w10_themes_title">Themes</string>
+    <string name="w10_theme_mode_heading">Theme mode</string>
+    <string name="w10_mode_light">Light</string>
+    <string name="w10_mode_dark">Dark</string>
+    <string name="w10_mode_system">Follow system</string>
+    <string name="w10_custom_theme_heading">Custom theme</string>
+    <string name="w10_enable_custom">Enable custom theme</string>
+    <string name="w10_enable_custom_desc">Override selected colors in both light and dark modes</string>
+    <string name="w10_tokens_heading">Theme colors</string>
+    <string name="w10_tokens_hex_hint">#RRGGBB</string>
+    <string name="w10_apply_theme">Apply theme</string>
+    <string name="w10_theme_apply_instant">Changes apply immediately</string>
+    <string name="w10_theme_apply_note">Applied to %1$s</string>
+    <string name="w10_reset_light">Reset light theme</string>
+    <string name="w10_reset_dark">Reset dark theme</string>
+    <string name="w10_preview_heading">Preview</string>
+    <string name="w10_preview_toolbar_sample">Toolbar sample</string>
+    <string name="w10_preview_tab_active">Active tab</string>
+    <string name="w10_preview_tab_other">Other tab</string>
+    <string name="w10_preview_status_finished">Finished</string>
+    <string name="w10_preview_status_paused">Paused</string>
+    <string name="w10_preview_status_stopped">Stopped</string>
+    <string name="w10_preview_contrast">Contrast %1$s:1</string>
+    <string name="w10_tip_theme_intro">Customize toolbar, status bar, progress colors and more. Share your theme with a link.</string>
+    <string name="w10_tip_dismiss">Dismiss</string>
+    <string name="w10_export_heading">Export / share</string>
+    <string name="w10_export_file">Export to file</string>
+    <string name="w10_export_file_done">Theme exported</string>
+    <string name="w10_export_file_failed">Could not export theme</string>
+    <string name="w10_import_action">Import</string>
+    <string name="w10_import_file">Import from file</string>
+    <string name="w10_import_done">Theme imported</string>
+    <string name="w10_import_failed">Could not import theme</string>
+    <string name="w10_import_paste_label">Paste theme JSON</string>
+    <string name="w10_import_paste_placeholder">Paste exported theme data here</string>
+    <string name="w10_share_url_label">Shareable link</string>
+    <string name="w10_copy_share_url">Copy share link</string>
+    <string name="w10_share_via">Share via…</string>
+    <string name="w10_share_link_title">Share theme</string>
+    <string name="w10_share_link_body">Anyone with this link can import the theme into HyperDM.</string>
+    <string name="w10_share_link_invalid_title">Invalid theme link</string>
+    <string name="w10_share_link_invalid_body">This link does not contain a valid HyperDM theme.</string>
+    <string name="w10_copy_json">Copy JSON</string>
+    <string name="w10_copied_json">Theme JSON copied</string>
+    <string name="w10_copied_link">Link copied</string>
+    <string name="w10_copied_example">Example copied</string>
+    <string name="w10_copy_example_url">Copy example URL</string>
+    <string name="w10_about_copied">Copied</string>
+    <string name="w10_copy_about_info">Copy info</string>
+    <string name="w10_about_theme_details_title">Theme details</string>
+    <string name="w10_about_theme_mode">Current theme</string>
+
+    <!-- Theme token names -->
+    <string name="w10_token_toolbar">Toolbar</string>
+    <string name="w10_token_status_bar">Status bar</string>
+    <string name="w10_token_nav_bar">Navigation bar</string>
+    <string name="w10_token_progress_background">Progress track</string>
+    <string name="w10_token_progress_finished">Progress finished</string>
+    <string name="w10_token_progress_paused">Progress paused</string>
+    <string name="w10_token_progress_stopped">Progress stopped</string>
+    <string name="w10_token_fab">Floating action button</string>
+    <string name="w10_token_address_inner">Address bar</string>
+    <string name="w10_token_address_focus">Address bar focus</string>
+    <string name="w10_token_address_progress">Address progress</string>
+    <string name="w10_token_tab_selection">Active tab highlight</string>
+    <string name="w10_token_dialog_background">Dialog background</string>
+    <string name="w10_token_popup_window">Popup window</string>
+    <string name="w10_token_icon_color">Icon color</string>
+    <string name="w10_alpha_label">Opacity</string>
+
+    <!-- Launcher icons -->
+    <string name="w10_icons_heading">App icon</string>
+    <string name="w10_icons_desc">Choose the launcher icon shown for HyperDM</string>
+    <string name="w10_icon_default">Default</string>
+    <string name="w10_icon_midnight">Midnight</string>
+    <string name="w10_icon_ocean">Ocean</string>
+    <string name="w10_icon_ember">Ember</string>
+    <string name="w10_icon_forest">Forest</string>
+    <string name="w10_icon_applied">App icon updated</string>
+    <string name="w10_icon_switch_failed">Could not switch app icon</string>
+
+    <!-- Settings hub additions -->
+    <string name="w10_group_general">General</string>
+    <string name="w10_item_themes_title">Themes &amp; colors</string>
+    <string name="w10_item_themes_subtitle">Light, dark, custom colors and app icon</string>
+    <string name="w10_item_hidden_title">Hidden messages and tips</string>
+    <string name="w10_item_hidden_subtitle">Restore dismissed hints</string>
+    <string name="w10_hidden_body">%1$d hidden messages and tips</string>
+    <string name="w10_hidden_reset_button">Restore all</string>
+    <string name="w10_hidden_reset_done">%1$d messages restored</string>
+    <string name="w10_item_integration_title">Android integration</string>
+    <string name="w10_item_integration_subtitle">Shortcuts, tiles, sharing and custom intents</string>
+    <string name="w10_item_changelog_subtitle">What changed in this version</string>
+    <string name="w10_item_privacy_policy_subtitle">How HyperDM handles your data</string>
+    <string name="w10_item_link_dir_subtitle">Userscripts, filter lists and community help</string>
+    <string name="w10_item_limitations_subtitle">Known exclusions such as YouTube and DRM</string>
+    <string name="w10_item_intent_help_title">Custom download intents</string>
+    <string name="w10_item_intent_help_subtitle">1dmdownload:// and idmdownload:// reference</string>
+    <string name="w10_open_privacy_settings">Open privacy settings</string>
+    <string name="w10_open_filter_management">Open filter management</string>
+
+    <!-- Settings search keywords -->
+    <string name="w10_keyword_theme">theme</string>
+    <string name="w10_keyword_color">color</string>
+    <string name="w10_keyword_icon">icon</string>
+    <string name="w10_keyword_tips">tips</string>
+    <string name="w10_keyword_intent">intent</string>
+    <string name="w10_keyword_headers">headers</string>
+    <string name="w10_keyword_shortcuts">shortcuts</string>
+    <string name="w10_keyword_tiles">tiles</string>
+    <string name="w10_keyword_adblock">adblock</string>
+    <string name="w10_keyword_segments">segments</string>
+    <string name="w10_keyword_youtube">youtube</string>
+
+    <!-- Slider manual entry -->
+    <string name="w10_slider_manual_hint">Enter a value between %1$d and %2$d</string>
+    <string name="w10_slider_value_label">Value</string>
+    <string name="w10_slider_invalid">Invalid value</string>
+    <string name="w10_slider_increase">Increase</string>
+    <string name="w10_slider_decrease">Decrease</string>
+
+    <!-- Android integration -->
+    <string name="w10_int_shortcuts_heading">Launcher shortcuts</string>
+    <string name="w10_int_shortcuts_body">Add long-press shortcuts for new downloads, the browser and downloads.</string>
+    <string name="w10_int_enable_shortcuts">Enable launcher shortcuts</string>
+    <string name="w10_int_tiles_heading">Quick Settings tiles</string>
+    <string name="w10_int_tiles_body">Add HyperDM tiles to the system Quick Settings shade.</string>
+    <string name="w10_int_pin_button">Request tile pin</string>
+    <string name="w10_int_pin_requested">Follow the system prompt to add the tile</string>
+    <string name="w10_int_pin_unsupported">Quick Settings tiles require Android 7.0 or newer</string>
+    <string name="w10_int_share_heading">Sharing downloaded files</string>
+    <string name="w10_int_share_body">Completed downloads can be shared directly from the download list.</string>
+    <string name="w10_shortcut_new_download_short">New download</string>
+    <string name="w10_shortcut_new_download_long">New download</string>
+    <string name="w10_shortcut_browser_long">Open browser</string>
+    <string name="w10_shortcut_downloads_long">Open downloads</string>
+    <string name="w10_tile_downloads">HyperDM downloads</string>
+    <string name="w10_tile_downloads_desc">Open the downloads list</string>
+    <string name="w10_tile_quick_download">HyperDM quick download</string>
+    <string name="w10_tile_quick_download_desc">Open the new download editor</string>
+    <string name="w10_tile_browser">HyperDM browser</string>
+    <string name="w10_tile_browser_desc">Open the HyperDM browser</string>
+    <string name="w10_quick_download_title">Quick download</string>
+    <string name="w10_quick_download_hint">Enter a URL to add a download</string>
+    <string name="w10_optional_filename">Filename (optional)</string>
+    <string name="w10_intent_enqueued">%1$d downloads added</string>
+    <string name="w10_intent_enqueued_partial">%1$d added, %2$d failed</string>
+    <string name="w10_intent_enqueue_failed">Could not add download</string>
+    <string name="w10_intent_err_no_urls">No URLs found in the intent</string>
+    <string name="w10_intent_err_scheme">Unsupported scheme</string>
+
+    <!-- Custom intent help -->
+    <string name="w10_intent_help_title">Custom download intents</string>
+    <string name="w10_intent_help_web_title">Web links</string>
+    <string name="w10_intent_help_web_body">Open a link with the 1dmdownload or idmdownload scheme to send it to HyperDM. A filename can be appended as a URL-encoded query parameter.</string>
+    <string name="w10_intent_help_web_example">1dmdownload:%1$s?filename=%2$s</string>
+    <string name="w10_intent_help_native_title">Native apps</string>
+    <string name="w10_intent_help_native_body">Apps can start a VIEW intent with the 1dmdownload or idmdownload scheme and pass one or more URLs.</string>
+    <string name="w10_intent_help_headers_title">Headers</string>
+    <string name="w10_intent_help_headers_body">Optional request headers can be passed as a JSON object. Only safe header names are accepted; cookies and credentials are ignored.</string>
+    <string name="w10_intent_help_lists_title">Multiple links</string>
+    <string name="w10_intent_help_lists_body">Separate multiple URLs with newlines or commas. Each valid link becomes its own download.</string>
+    <string name="w10_intent_help_flags_title">Flags</string>
+    <string name="w10_intent_help_flags_body">Flags such as filename, referrer and header overrides are validated before any download is created.</string>
+
+    <!-- About pages -->
+    <string name="w10_changelog_title">Changelog</string>
+    <string name="w10_changelog_w10_summary">Themes, Android integration, searchable settings and accessibility polish.</string>
+    <string name="w10_changelog_w10_1">Light, dark and follow-system themes with a custom color editor.</string>
+    <string name="w10_changelog_w10_2">Shareable theme links and selectable launcher icons.</string>
+    <string name="w10_changelog_w10_3">Searchable settings hub with manual slider entry and hidden-message reset.</string>
+    <string name="w10_changelog_w10_4">Custom download intents, launcher shortcuts and Quick Settings tiles.</string>
+    <string name="w10_changelog_w10_5">Documented limitations and curated link directory.</string>
+    <string name="w10_changelog_w10_6">Accessibility: larger touch targets and contrast checks.</string>
+    <string name="w10_changelog_base_summary">The browser, download engine and privacy foundation.</string>
+    <string name="w10_changelog_base_1">GeckoView browser with tabs, history, bookmarks and privacy controls.</string>
+    <string name="w10_changelog_base_2">Multi-threaded download engine with resumable transfers and media capture.</string>
+    <string name="w10_changelog_base_3">Direct MP4/HLS/DASH handling and local fixture verification.</string>
+    <string name="w10_changelog_base_4">Ad blocking, cosmetic filtering and site controls.</string>
+
+    <string name="w10_privacy_policy_title">Privacy Policy</string>
+    <string name="w10_pp_intro">HyperDM is designed to work without an account and without sending your browsing data anywhere.</string>
+    <string name="w10_pp_h1">Data we collect</string>
+    <string name="w10_pp_b1">HyperDM does not collect analytics, identifiers or browsing history. Bookmarks, history, downloads and settings stay on your device unless you explicitly export or back them up.</string>
+    <string name="w10_pp_h2">Network requests</string>
+    <string name="w10_pp_b2">The browser contacts websites you visit and download servers you choose. Optional AI ranking, when enabled, sends only the minimum metadata required by the configured provider.</string>
+    <string name="w10_pp_h3">Diagnostics</string>
+    <string name="w10_pp_b3">Diagnostic logs redact host and path details and never include cookies, credentials or page contents.</string>
+    <string name="w10_pp_h4">Permissions</string>
+    <string name="w10_pp_b4">Permissions are requested only for features you use, such as storage for downloads, notifications for transfers and the microphone only if you explicitly use a voice feature.</string>
+    <string name="w10_pp_h5">Third-party content</string>
+    <string name="w10_pp_b5">Filter lists, userscripts and external links are fetched only when you enable or open them. Their own privacy policies apply.</string>
+    <string name="w10_pp_h6">Backups</string>
+    <string name="w10_pp_b6">Backups are created locally. If you choose password encryption, the password never leaves your device.</string>
+    <string name="w10_pp_h7">Data deletion</string>
+    <string name="w10_pp_b7">You can clear browsing data, downloads metadata and saved pages at any time from Settings.</string>
+    <string name="w10_pp_h8">Contact</string>
+    <string name="w10_pp_b8">For privacy questions, use the project issue tracker listed in the About section.</string>
+
+    <string name="w10_link_directory_title">Link Directory</string>
+    <string name="w10_dir_cat_userscripts">Userscripts</string>
+    <string name="w10_dir_cat_filters">Filter lists</string>
+    <string name="w10_dir_cat_community">Community &amp; help</string>
+    <string name="w10_help_userscripts_title">Userscripts</string>
+    <string name="w10_help_userscripts_body">Install userscripts from trusted sources. Review a script before enabling it; scripts run with access to the pages you open.</string>
+    <string name="w10_help_filters_title">Filter lists</string>
+    <string name="w10_help_filters_body">Subscribe to filter lists to block ads and trackers. You can manage subscriptions and cosmetic rules from filter management.</string>
+    <string name="w10_link_greasyfork_title">Greasy Fork</string>
+    <string name="w10_link_greasyfork_desc">Large repository of community userscripts.</string>
+    <string name="w10_link_openuserjs_title">OpenUserJS</string>
+    <string name="w10_link_openuserjs_desc">Community userscript hosting and discovery.</string>
+    <string name="w10_link_easylist_title">EasyList</string>
+    <string name="w10_link_easylist_desc">Widely used ad-blocking filter lists.</string>
+    <string name="w10_link_ublock_title">uBlock Origin assets</string>
+    <string name="w10_link_ublock_desc">Filter and cosmetic rule assets maintained by uBlock Origin.</string>
+    <string name="w10_link_adguard_title">AdGuard Filters</string>
+    <string name="w10_link_adguard_desc">AdGuard-maintained filter lists.</string>
+    <string name="w10_link_pgl_title">Peter Lowe\'s list</string>
+    <string name="w10_link_pgl_desc">Hosts-based ad and tracker blocklist.</string>
+    <string name="w10_link_ref_faq_title">Reference FAQ</string>
+    <string name="w10_link_ref_faq_desc">General FAQ for the reference download manager feature set.</string>
+    <string name="w10_link_intent_faq_title">Intent FAQ</string>
+    <string name="w10_link_intent_faq_desc">Reference notes on custom download intents.</string>
+
+    <string name="w10_limitations_title">Documented Limitations</string>
+    <string name="w10_lim_intro">HyperDM aims to be honest about what it does not support.</string>
+    <string name="w10_lim_title_1">YouTube</string>
+    <string name="w10_lim_body_1">YouTube downloads are not supported. HyperDM does not bypass YouTube\'s terms of service or protected streaming formats.</string>
+    <string name="w10_lim_title_2">DRM-protected media</string>
+    <string name="w10_lim_body_2">DRM-protected streams such as Widevine or PlayReady content cannot be downloaded or decrypted.</string>
+    <string name="w10_lim_title_3">Live streams</string>
+    <string name="w10_lim_body_3">Live HLS/DASH streams without a finite end marker are shown as unsupported rather than recorded indefinitely.</string>
+    <string name="w10_lim_title_4">Protected pages</string>
+    <string name="w10_lim_body_4">Pages that require DRM, hardware attestation or anti-bot challenges may not expose downloadable media.</string>
+    <string name="w10_lim_title_5">Cloud backup destinations</string>
+    <string name="w10_lim_body_5">Backup destinations such as Google Drive, Dropbox or custom REST servers are interface seams only; local storage is the supported destination.</string>
+    <string name="w10_lim_title_6">Platform coverage</string>
+    <string name="w10_lim_body_6">Release, physical-device and 16 KB page-size runtime coverage remain open gates in some builds.</string>
+
+    <string name="w10_lic_intro">HyperDM builds on open-source software. Key components and licenses:</string>
+    <string name="w10_lic_androidx">AndroidX / Jetpack Compose</string>
+    <string name="w10_lic_kotlin">Kotlin &amp; coroutines</string>
+    <string name="w10_lic_gecko">GeckoView (Mozilla)</string>
+    <string name="w10_lic_okhttp">OkHttp</string>
+    <string name="w10_lic_hilt">Hilt / Dagger</string>
+    <string name="w10_lic_room">Room</string>
+    <string name="w10_lic_media3">AndroidX Media3 / ExoPlayer</string>
+    <string name="w10_lic_mpl_note">GeckoView is distributed under the Mozilla Public License 2.0. Other components are used under their respective licenses.</string>
+</resources>

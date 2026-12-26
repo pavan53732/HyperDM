@@ -35,17 +35,18 @@
         android:theme="@style/Theme.HyperDM"
         tools:targetApi="31">
 
+        <!--
+            MainActivity stays permanently enabled (explicit intents from tiles, shortcuts and
+            notifications always resolve). Launcher icons live on the 5 activity-alias entries
+            below so switching icons never disables the activity itself.
+        -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:icon="@mipmap/ic_launcher"
             android:label="@string/app_name"
             android:theme="@style/Theme.HyperDM.Splash"
             android:windowSoftInputMode="adjustResize">
-
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
 
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -62,6 +63,155 @@
             </intent-filter>
         </activity>
 
+        <!-- 5 selectable launcher icons (2.21.6); targetActivity declared above. -->
+        <activity-alias
+            android:name=".LauncherDefault"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.HyperDM.Splash">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherMidnight"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_midnight"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_midnight"
+            android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.HyperDM.Splash">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherOcean"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_ocean"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_ocean"
+            android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.HyperDM.Splash">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherEmber"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_ember"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_ember"
+            android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.HyperDM.Splash">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherForest"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_forest"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_forest"
+            android:targetActivity=".MainActivity"
+            android:theme="@style/Theme.HyperDM.Splash">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Custom download intents: 1dmdownload:// and idmdownload:// (2.23.2, W17). -->
+        <activity
+            android:name=".settings.integration.CustomDownloadActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="1dmdownload" />
+                <data android:scheme="idmdownload" />
+            </intent-filter>
+        </activity>
+
+        <!-- Theme share link open-with handling (2.21.17). -->
+        <activity
+            android:name=".ui.theme.ThemeShareLinkActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="hyperdm" android:host="theme" />
+            </intent-filter>
+        </activity>
+
+        <!--
+            Quick Settings tile / launcher shortcut download dialog (2.21.9, 2.23.8).
+            Not exported: both launch sites (QuickSettingsTiles, LauncherShortcuts) are explicit
+            component intents from within the app or from system-held PendingIntents, so no
+            external app needs to resolve it.
+        -->
+        <activity
+            android:name=".settings.integration.QuickDownloadActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Quick Settings tiles (API 24+; minSdk is 26). -->
+        <service
+            android:name=".settings.integration.DownloadsTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_w10_tile_download"
+            android:label="@string/w10_tile_downloads"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".settings.integration.QuickDownloadTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_w10_tile_link"
+            android:label="@string/w10_tile_quick_download"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".settings.integration.BrowserTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_w10_tile_browser"
+            android:label="@string/w10_tile_browser"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -75,16 +225,6 @@
         <receiver
             android:name=".features.scheduler.SchedulerAlarmReceiver"
             android:exported="false" />
-
-        <receiver
-            android:name=".features.scheduler.SchedulerBootReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="android.intent.action.TIME_SET" />
-            </intent-filter>
-        </receiver>
 
         <service
             android:name=".features.scheduler.SchedulerRunService"

@@ -14,7 +14,11 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -24,6 +28,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hyperdm.core.preferences.ThemeMode
 
 /**
  * HyperDM's Material 3 theme, realised from [docs/UI_BRAND_1DM.md].
@@ -206,37 +212,78 @@ fun HyperDMTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val colorScheme = when {
+    val themeStore = remember(context) { ThemeSettingsStore.of(context) }
+    val themeState by themeStore.state.collectAsStateWithLifecycle()
+
+    // Respect Follow System by default, while honoring an explicit Light/Dark setting from
+    // Theme Settings (2.21.1) without requiring MainActivity changes.
+    val effectiveDark = when (themeState.mode) {
+        ThemeMode.SYSTEM -> darkTheme
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    val customTokens = themeState.tokens.takeIf { themeState.customThemeEnabled }
+
+    val baseScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            if (effectiveDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
 
-        darkTheme -> DarkColorScheme
+        effectiveDark -> DarkColorScheme
         else -> LightColorScheme
     }
+    val colorScheme = if (customTokens != null) {
+        baseScheme.copy(
+            primary = Color(customTokens.fab),
+            onPrimary = Color(customTokens.onFabOrWhite()),
+            surfaceTint = Color(customTokens.fab),
+        )
+    } else {
+        baseScheme
+    }
 
-    // Edge-to-edge is enabled in MainActivity, so the system bars are transparent and their
-    // icons must contrast with the surface actually drawn underneath them. `enableEdgeToEdge()`
-    // picks its defaults from the resource configuration, which does not follow the Compose
-    // theme; re-apply the appearance from `darkTheme` instead.
+    // Edge-to-edge is enabled in MainActivity, so system bar icon contrast must follow the
+    // effective scheme (and custom status/navigation bar tokens when custom theming is on).
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
             val window = view.context.findActivity()?.window ?: return@SideEffect
             WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = !darkTheme
-                isAppearanceLightNavigationBars = !darkTheme
+                if (customTokens != null) {
+                    @Suppress("DEPRECATION")
+                    window.statusBarColor = (customTokens.statusBar or 0xFF000000L).toInt()
+                    @Suppress("DEPRECATION")
+                    window.navigationBarColor = (customTokens.navigationBar or 0xFF000000L).toInt()
+                    isAppearanceLightStatusBars = ThemeContrast.prefersDarkSystemIcons(customTokens.statusBar)
+                    isAppearanceLightNavigationBars = ThemeContrast.prefersDarkSystemIcons(customTokens.navigationBar)
+                } else {
+                    isAppearanceLightStatusBars = !effectiveDark
+                    isAppearanceLightNavigationBars = !effectiveDark
+                }
             }
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = HyperTypography,
-        shapes = HyperShapes,
-        content = content,
-    )
+    LaunchedEffect(themeState.appIconId) {
+        LauncherIconManager.updateTaskDescription(context)
+    }
+
+    // Publish dynamic launcher shortcuts on app start and honor the user's disable toggle.
+    LaunchedEffect(Unit) {
+        runCatching { com.hyperdm.app.settings.integration.LauncherShortcutSync.sync(context) }
+    }
+
+    CompositionLocalProvider(LocalCustomThemeTokens provides customTokens) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = HyperTypography,
+            shapes = HyperShapes,
+            content = content,
+        )
+    }
 }
+
+private fun CustomThemeTokens.onFabOrWhite(): Long = ThemeContrast.bestTextOn(fab)
 
 /** Unwraps the hosting [Activity] from a Compose view context, or null outside one (e.g., tests). */
 private tailrec fun Context.findActivity(): Activity? = when (this) {

@@ -95,10 +95,12 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -253,6 +255,13 @@ class BrowserViewModel @Inject constructor(
 
     /** Limit and crash notifications for the UI. */
     val tabEvents: SharedFlow<TabEvent> = tabManager.events
+
+    /** One-shot requests to open the shared add-link editor from browser/capture origins. */
+    private val _editorRequests = MutableSharedFlow<BrowserEditorRequest>(
+        extraBufferCapacity = 4,
+        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST,
+    )
+    val editorRequests: SharedFlow<BrowserEditorRequest> = _editorRequests.asSharedFlow()
 
     private val _selectedEngine = MutableStateFlow<GeckoTabEngine?>(null)
 
@@ -815,6 +824,7 @@ class BrowserViewModel @Inject constructor(
         when (action.id) {
             ContextMenuActionId.DOWNLOAD -> openOrSkipDownload(action.uri, EditorLaunch.WEBSITE)
             ContextMenuActionId.DOWNLOAD_IMAGE -> openOrSkipDownload(action.uri, EditorLaunch.IMAGE)
+            ContextMenuActionId.OPEN_IN_EDITOR -> openLinkEditor(action.uri)
             ContextMenuActionId.OPEN_IN_NEW_TAB -> openContextUri(action.uri, select = true)
             ContextMenuActionId.OPEN_IN_BACKGROUND_TAB -> openContextUri(action.uri, select = false)
             ContextMenuActionId.OPEN_IN_INCOGNITO_TAB -> openContextUri(
@@ -900,6 +910,20 @@ class BrowserViewModel @Inject constructor(
         } else {
             openDownloadSheetFor(url, if (launch == EditorLaunch.IMAGE) "image/*" else null)
         }
+    }
+
+    /** Opens the shared add-link editor with the browser origin and tab/document attribution. */
+    private fun openLinkEditor(url: String) {
+        if (url.isBlank()) return
+        val tabId = tabManager.selected.value?.tabId
+        val origin = if (contextMenuTarget.value?.kind == com.hyperdm.browser.context.ContextMenuTargetKind.IMAGE) {
+            com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin.IMAGE
+        } else {
+            com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin.BROWSER
+        }
+        _editorRequests.tryEmit(
+            BrowserEditorRequest(url, origin, tabId, tabId?.let { lastDocumentByTab[it] }),
+        )
     }
 
     /**
@@ -1334,8 +1358,11 @@ class BrowserViewModel @Inject constructor(
                     if (pending.isEmpty()) break
                     for (candidate in pending) {
                         if (!isActive) return@launch
+                        val pageRef = selectedPage.value?.url?.takeIf { it.isNotBlank() }
+                            ?: tabManager.selected.value?.url?.takeIf { it.isNotBlank() }
                         val context = com.hyperdm.core.network.RequestContext(
                             url = candidate.url,
+                            referrer = pageRef,
                             tabId = tabId,
                             documentId = documentId,
                         )
@@ -1413,6 +1440,8 @@ class BrowserViewModel @Inject constructor(
                         },
                         durationMs = enriched.durationMs ?: sheet.durationMs,
                         estimatedSizeBytes = enriched.estimatedSizeBytes ?: sheet.estimatedSizeBytes,
+                        segmentCount = enriched.segmentCount ?: sheet.segmentCount,
+                        firstSegmentFileName = enriched.firstSegmentFileName ?: sheet.firstSegmentFileName,
                         availability = availability,
                     )
                 }
@@ -1616,3 +1645,11 @@ class BrowserViewModel @Inject constructor(
         const val MAX_ENRICHMENT_ROUNDS = 8
     }
 }
+
+/** One-shot editor request from a browser or capture surface; never logged with its URL. */
+data class BrowserEditorRequest(
+    val url: String,
+    val origin: com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin,
+    val tabId: String? = null,
+    val documentId: String? = null,
+)

@@ -14,6 +14,16 @@ maintainer on 23 December 2026, covering **v21.0 (19 Dec 2026) back to v11.0 (15
 5. Section 6 maps domains to the HyperDM Gradle module graph.
 6. Section 8 is the on-phone capture checklist for recording the live 1DM app.
 
+## Verification basis
+
+Checkbox state reflects source inspection at this revision; a row marked `[x]` here has not been exercised on a device. Device-level runtime verification is tracked separately.
+
+`[x]` requires both the implementing code **and** a wired consumer (screen, ViewModel, DI or navigation entry). Implementation with no consumer is `[~]`, with the missing piece named in a parenthetical. `[~]` means implemented but not fully verified; where a row bundles several clauses and one clause could not be confirmed, the unverified clause is named rather than the whole row being promoted.
+
+This pass prioritised, and verified deeply: §2.17 bookmarks and history, §2.18 backup and export, §2.21 themes and app icon, §2.25 saved pages, §2.12 media player, §2.6 Link Grabber, plus the known-missing items in §2.10, §2.11, §2.13, §2.14 and §2.23.11. The remaining sections (§2.1–§2.5, §2.7–§2.9, §2.15–§2.16, §2.19–§2.20, §2.22–§2.24, §2.26) were existence-checked only, by grepping for the likely implementation symbol; where that grep did not resolve to both code and a consumer, their rows are left `[ ]` rather than guessed.
+
+**No row was downgraded in this pass.** Before this revision every checkbox in §2 was `[ ]`: there were no `[x]` or `[~]` marks to correct. The document was understating the codebase rather than overstating it, so this pass adds promotions only.
+
 **Research dossier reconciliation (2026-12-23):** this catalog was compared against the 1DM research dossier (21 sections, [VERIFIED] tags). Additions from the dossier not previously covered: edition/package names (free `idm.internet.download.manager`, 1DM+ `idm.internet.download.manager.plus`, Lite `idm.internet.download.manager.adm.lite`), SDK 1.0.0 AAR details (minSdk 21, 31 methods, 28 result codes, YouTube/DRM excluded), Play data-safety vs privacy-policy contradiction check, userscripts GM API surface item, adblock filter-syntax item, and a link directory + documented limitations section (YouTube & DRM exclusion). The dossier file itself was not available locally, so items attributed to it should be re-verified against the live 1DM v21.0 app per Section 8 before being marked `[x]`.
 
 ## Ground rules and boundaries
@@ -252,7 +262,7 @@ Each item is a capability to mirror. Tags show the 1DM release that introduced o
 - [ ] 2.6.11 Captured-links count/detection surfacing on browser toolbar and Home
 - [ ] 2.6.12 Social-site direct downloads: Facebook, Twitter, Instagram, TikTok, 9Gag, Tumblr, Reddit, Pinterest (stories, reels, GIFs, images) (v12.1, v12.5, v12.8)
 - [ ] 2.6.13 Injected download button in social posts for supported sites, separately togglable from audio/video capture in Site settings (v12.5, v15.4)
-- [ ] 2.6.14 Link Grabber screen: paste/scan URL, multi-URL support, recursion/scan depth, thread count, save options, cancel, export links, regex search, filename search, export page links (v12.1, v14.0, v15.0, v15.4, v17.0)
+- [~] 2.6.14 Link Grabber screen: paste/scan URL, multi-URL support, recursion/scan depth, thread count, save options, cancel, export links, regex search, filename search, export page links (v12.1, v14.0, v15.0, v15.4, v17.0) (scan/cancel/depth/thread-cap in `LinkGrabberEngine.kt:132-212`, config in `LinkGrabberViewModel.kt:88-160`; regex search and page-link export unverified)
 - [ ] 2.6.15 Link Grabber skip rules "Skip if url" and "Skip if file exists" (v18.0)
 - [ ] 2.6.16 Link Grabber expands Google Drive and MEGA file/folder links into files (v20.0)
 - [ ] 2.6.17 Link Grabber started from browser shows captured links from selected tabs (v15.4)
@@ -367,10 +377,10 @@ Each item is a capability to mirror. Tags show the 1DM release that introduced o
 
 - [ ] 2.12.1 Fullscreen HTML5 video player with landscape orientation on enter and orientation restore (v11.3.2, v17.0)
 - [ ] 2.12.2 "Match refresh rate to video" in Media settings (off by default, per-site override) (v20.0)
-- [ ] 2.12.3 Floating/overlay video player: PiP, background playback, notification controls (v20.0)
+- [~] 2.12.3 Floating/overlay video player: PiP, background playback, notification controls (v20.0) (overlay player in `OverlayVideoPlayer.kt` and controls in `PlayerNotificationHelper.kt`; PiP entry unverified)
 - [ ] 2.12.4 Overlay player gestures: seek, brightness, volume; double-tap seek; touch-and-hold speed/seek customizable; gesture toggle; brightness follows device range (v20.0, v21.0)
-- [ ] 2.12.5 Overlay player controls: speed, loop, zoom, aspect ratio; remember speed/size/volume boost across videos; speed/loop carry to next/previous; customisable toolbars; rotation and screen lock; equalizer; "Go live" for supported streams (v20.0, v21.0)
-- [ ] 2.12.6 External subtitles SRT/VTT/ASS with timing and style controls; subtitle encoding options (v15.0, v20.0)
+- [~] 2.12.5 Overlay player controls: speed, loop, zoom, aspect ratio; remember speed/size/volume boost across videos; speed/loop carry to next/previous; customisable toolbars; rotation and screen lock; equalizer; "Go live" for supported streams (v20.0, v21.0) (speed/loop/aspect/volume persisted in `PlayerSettingsStore.kt:39-65`; customisable toolbars, equalizer and "Go live" unverified)
+- [~] 2.12.6 External subtitles SRT/VTT/ASS with timing and style controls; subtitle encoding options (v15.0, v20.0) (`SubtitleCodec.kt` plus subtitle style keys in `PlayerSettingsStore.kt:27-30`; per-format timing controls unverified)
 - [ ] 2.12.7 Better video detection in iframes and large pages; avoid missing thumbnails (v20.0, v21.0)
 - [ ] 2.12.8 Fullscreen video error messaging ("Force fullscreen" only when genuinely appropriate) (v21.0)
 - [ ] 2.12.9 Video resume/pause glitch fixes, seek responsiveness, older-device stutter (v21.0)
@@ -415,16 +425,16 @@ Each item is a capability to mirror. Tags show the 1DM release that introduced o
 
 ### 2.17 Bookmarks and history
 
-- [ ] 2.17.1 Bookmarks drawer and Bookmarks page with search (v15.4)
-- [ ] 2.17.2 Bookmark folders, special characters in folder names, folders-first option, item width setting (v11.0, v11.4, v12.1, v13.0.1)
+- [~] 2.17.1 Bookmarks drawer and Bookmarks page with search (v15.4) (page and search implemented in `BookmarksScreen.kt`; drawer surface unverified)
+- [~] 2.17.2 Bookmark folders, special characters in folder names, folders-first option, item width setting (v11.0, v11.4, v12.1, v13.0.1) (folders, folders-first switch and item-width setting implemented; special-character handling unverified)
 - [ ] 2.17.3 Add bookmark pre-selects current open folder; bookmark icons load/cache reliably (v13.0.1, v14.0, v15.0)
-- [ ] 2.17.4 Import/export bookmarks as HTML (Chrome/Firefox-compatible) and tab-delimited text `url TAB title TAB folder` (v15.4)
+- [x] 2.17.4 Import/export bookmarks as HTML (Chrome/Firefox-compatible) and tab-delimited text `url TAB title TAB folder` (v15.4) — `BookmarksViewModel.kt:421` codec, consumed by `BookmarksScreen.kt`
 - [ ] 2.17.5 Bookmark all tabs from browser menu and shortcut strip (v15.9)
 - [ ] 2.17.6 Open all bookmarks in current folder, with or without subfolders (click vs long-press Open) (v14.0)
 - [ ] 2.17.7 Move multiple bookmarks from drawer and Bookmarks page; update saved URLs; check/remove bookmarks from the bookmark shortcut (v21.0)
 - [ ] 2.17.8 "Deselect all" in bookmarks; remember scroll positions; custom sort; default bookmarks removed (v11.5, v11.6.1, v21.0)
 - [ ] 2.17.9 Bookmark long-press actions and desktop/default mode toggle in drawer (v11.4, v14.0)
-- [ ] 2.17.10 History screen: revamped UI, search, multi-row selection, open in background tab (v12.1, v15.0)
+- [x] 2.17.10 History screen: revamped UI, search, multi-row selection, open in background tab (v12.1, v15.0) — `HistoryScreen.kt:92-155` selection/background-open, consumer `HistoryScreen.kt:152-154`
 - [ ] 2.17.11 History search keyboard handling on old Android (v20.0 fix)
 - [ ] 2.17.12 Homepage shortcuts to bookmarks/userscripts and bookmark actions from shortcut (v21.0)
 
@@ -436,7 +446,7 @@ Each item is a capability to mirror. Tags show the 1DM release that introduced o
 - [ ] 2.18.4 Scheduled backups or on app open/close; Wi-Fi-only and retention rules (v20.0)
 - [ ] 2.18.5 Option to overwrite previous automatic backup without affecting manual/older backups (v21.0)
 - [ ] 2.18.6 Backup contents include settings, bookmarks, history, saved pages, torrent exports, manually added hosts, download data, themes (v11.4, v11.6.1, v14.0, v15.4, v20.0)
-- [ ] 2.18.13 Save webpages as PDF files (v21.0)
+- [x] 2.18.13 Save webpages as PDF files (v21.0) — `SavedPagesViewModel.kt:137-149` via `PdfExporter`
 - [ ] 2.18.14 Reader mode option in Saved Pages; saved-pages location setting; webpage title as saved filename; share option in Saved Pages (v14.0, v15.4)
 - [ ] 2.18.7 Skip unreadable files (icons, saved webpages) and warn when backup is incomplete (v21.0)
 - [ ] 2.18.8 Import/Export Data dialog with Select All, per-category selection, optimized speed (v14.0, v15.0)
@@ -475,12 +485,12 @@ Each item is a capability to mirror. Tags show the 1DM release that introduced o
 
 ### 2.21 Themes, visual design, app icon and accessibility
 
-- [ ] 2.21.1 Light/dark themes and Follow System Theme option (v17.2)
-- [ ] 2.21.2 Brand purple toolbar; status bar/navigation bar customisation; icons visible across themes, dark mode, hand mode, fullscreen video, older devices (v11.3, v21.0)
-- [ ] 2.21.3 Custom theme editor with tokens: toolbar, status bar, navigation bar, progress view background/finished/paused/stopped, floating action button, dialog background, address bar focus overlay/inner background/progress, current tab selection, popup window colors and custom icon color (v12.5, v15.0, v15.5)
-- [ ] 2.21.4 Custom theme share via URL, apply/restart controls, theme marketplace with light/dark browsing, details, preview and link copy (v12.1, v12.5, v12.8, v20.0)
+- [x] 2.21.1 Light/dark themes and Follow System Theme option (v17.2) — mode persisted in `ThemeSettingsStore.kt:60-63`/`:88-94`, applied at `HyperDMTheme.kt:220-224`
+- [~] 2.21.2 Brand purple toolbar; status bar/navigation bar customisation; icons visible across themes, dark mode, hand mode, fullscreen video, older devices (v11.3, v21.0) (toolbar and status/navigation bar tokens wired at `HyperDMTheme.kt:249-263`; icon visibility across hand mode and fullscreen video unverified)
+- [x] 2.21.3 Custom theme editor with tokens: toolbar, status bar, navigation bar, progress view background/finished/paused/stopped, floating action button, dialog background, address bar focus overlay/inner background/progress, current tab selection, popup window colors and custom icon color (v12.5, v15.0, v15.5) — 14 tokens in `CustomThemeTokens.kt:105-146`, editor `ThemeEditorScreen.kt`, live propagation `HyperDMSemanticColors.kt:28-131`
+- [~] 2.21.4 Custom theme share via URL, apply/restart controls, theme marketplace with light/dark browsing, details, preview and link copy (v12.1, v12.5, v12.8, v20.0) (share URL and copy implemented in `ThemeEditorScreen.kt:352` via `CustomThemeTokens.kt:49`; theme marketplace absent)
 - [ ] 2.21.5 Theme editor overflow/visibility fixes and "Save all settings" button visibility (v21.0)
-- [ ] 2.21.6 App icon choice from 5 icons via Settings > App icon or the drawer, reflected inside app and in Recents; adaptive icon support (v12.1, v20.0)
+- [~] 2.21.6 App icon choice from 5 icons via Settings > App icon or the drawer, reflected inside app and in Recents; adaptive icon support (v12.1, v20.0) (8 icon options in `LauncherIcon.kt:19-33` and Recents update at `:127`; drawer entry point unverified)
 - [ ] 2.21.7 One-hand mode, bottom address bar, hand mode menu placement, edge-gesture height setting (v12.5, v20.0)
 - [ ] 2.21.8 Browser floating button and action floating button; swap option; show Return-to-1DM button on left regardless of floating-button selection; browser button at bottom; Download icon at bottom instead of toolbar; long-press browser floating button on Home switches browser mode (Normal <-> Incognito) (v12.1, v12.5, v15.0)
 - [ ] 2.21.9 Tiles support (API 24+): multiple tiles, choose/rearrange actions, custom icon/label for all tiles, disable option, bigger tile icon, "Read webpage aloud" tile action (v12.1, v13.0.5, v15.0, v12.8)
@@ -491,7 +501,7 @@ Each item is a capability to mirror. Tags show the 1DM release that introduced o
 - [ ] 2.21.14 Fix theme editor overlaps, faded drawer icons, clipped dialog buttons, pointer disappearing over fullscreen controls (v21.0)
 - [ ] 2.21.15 Drawer icon/tab layout polish, download list compactness, spacing fixes (v12.5, v15.1)
 - [ ] 2.21.16 Override system gesture navigation (Android 10+) option (v12.1)
-- [ ] 2.21.17 Theme share URL open-with-app handling and theme-link copy in theme search (v12.1, v12.5)
+- [~] 2.21.17 Theme share URL open-with-app handling and theme-link copy in theme search (v12.1, v12.5) (`hyperdm://theme` intent filter at `AndroidManifest.xml:166`, handled by `ThemeShareLinkActivity.kt:36-41`; theme-search link copy unverified as no theme search surface exists)
 - [ ] 2.21.18 Browser menu actions (new-window allow/block, etc.) exposed in shortcut menu strip; browser floating-button swap and settings entry (v15.0, v21.0)
 
 ### 2.22 Settings, diagnostics, help and community
@@ -545,11 +555,11 @@ Each item is a capability to mirror. Tags show the 1DM release that introduced o
 
 ### 2.25 Saved pages, webpage archive and PDF export
 
-- [ ] 2.25.1 Saved Pages screen: saved list, search, multi-select, share, open, delete (v12.1, v15.4)
-- [ ] 2.25.2 Saved pages location setting (v14.0)
-- [ ] 2.25.3 Use webpage title as filename while saving webpages (v15.4)
+- [x] 2.25.1 Saved Pages screen: saved list, search, multi-select, share, open, delete (v12.1, v15.4) — `SavedPagesScreen.kt:86-310`
+- [x] 2.25.2 Saved pages location setting (v14.0) — `SavedPagesViewModel.kt:84` `setLocationTree`, consumed by `SavedPagesScreen.kt`
+- [x] 2.25.3 Use webpage title as filename while saving webpages (v15.4) — `SavedPageFilenamePolicy` in `SavedPagesViewModel.kt:144`
 - [ ] 2.25.4 Save and search options in Reader mode; Reader mode option in Saved Pages; TTS in Reader mode (v14.0, v15.0)
-- [ ] 2.25.5 Save webpages as PDF files (v21.0)
+- [x] 2.25.5 Save webpages as PDF files (v21.0) — `SavedPagesViewModel.kt:137-186` (`savePdf`, `exportSavedPageAsPdf`)
 - [ ] 2.25.6 Saved Pages included in backup/restore; unreadable saved pages skipped on backup with warning (v11.6.1, v21.0)
 - [ ] 2.25.7 Save webpage on Android 11+ reliability (v14.0 fix)
 - [ ] 2.25.8 Saved-pages preview search and dark-mode preview handling (v13.0.5, v15.0)

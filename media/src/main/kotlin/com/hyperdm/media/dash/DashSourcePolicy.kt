@@ -25,6 +25,14 @@ interface DashSourcePolicy {
 
         /** A policy allowing only the origin of the MPD URL itself. */
         fun sameOriginAs(mpdUrl: String): DashSourcePolicy = AllowOriginDashPolicy(listOf(mpdUrl))
+
+        /**
+         * A policy allowing any valid HTTP(S) origin referenced by an authorized MPD
+         * (e.g., CDN base URLs on a separate host). Non-HTTP(S) schemes remain rejected.
+         */
+        fun anyHttp(): DashSourcePolicy = object : DashSourcePolicy {
+            override fun isAuthorized(url: String): Boolean = DashOrigin.parse(url) != null
+        }
     }
 }
 

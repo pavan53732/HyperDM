@@ -60,6 +60,8 @@ class DownloadSheetModel {
      * The result is a safe single path segment with no forbidden characters.
      */
     fun fileNameFor(group: VideoGroup, quality: QualityOption): String {
+        quality.firstSegmentFileName?.takeIf { it.isNotBlank() }?.let { return it }
+        group.firstSegmentFileName?.takeIf { it.isNotBlank() }?.let { return it }
         val base = sanitizeFileBase(group.displayName) ?: DEFAULT_FILE_BASE
         val tag = qualityTag(quality)
         val stem = if (tag != null && !base.contains(tag, ignoreCase = true)) {
@@ -265,6 +267,8 @@ class DownloadSheetModel {
             searchLabels = members.mapNotNull { sanitizeDisplayName(it.displayName, it.url) } +
                 listOf(format) + resolutions +
                 members.mapNotNull { it.contentType?.substringAfter('/')?.uppercase() },
+            segmentCount = members.firstNotNullOfOrNull { it.segmentCount?.takeIf { c -> c > 0 } },
+            firstSegmentFileName = members.firstNotNullOfOrNull { it.firstSegmentFileName?.takeIf(String::isNotBlank) },
         )
     }
 
@@ -308,6 +312,8 @@ class DownloadSheetModel {
             } else {
                 null
             },
+            segmentCount = owner.segmentCount,
+            firstSegmentFileName = owner.firstSegmentFileName,
         )
     }
 
@@ -328,6 +334,8 @@ class DownloadSheetModel {
         sessionRequirement = sessionRequirement,
         availability = availability,
         estimatedSizeBytes = estimate(),
+        segmentCount = segmentCount,
+        firstSegmentFileName = firstSegmentFileName,
     )
 
     private fun SheetCandidate.estimate(): Long? = when {
@@ -493,6 +501,7 @@ class DownloadSheetModel {
         val FORBIDDEN_FILE_CHARS = charArrayOf('\\', '/', ':', '*', '?', '"', '<', '>', '|')
         val SITE_TITLE_SEPARATORS = listOf(" | ", " — ", " - ", " · ", " • ")
         val RESOLUTION_TAG_REGEX = Regex("^(?:\\d{3,4}[pP]|[248][kK])$")
+        val SAFE_PREFIX_REGEX = Regex("^[A-Za-z0-9._-]{1,16}$")
         val SAFE_LINK_TAIL_REGEX = Regex(
             "^[A-Za-z0-9._-]{1,48}\\.(?:m3u8|mpd|mp4|webm|mov|mkv|ts|m4s)$",
             RegexOption.IGNORE_CASE,
