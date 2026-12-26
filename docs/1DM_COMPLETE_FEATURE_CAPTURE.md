@@ -49,6 +49,10 @@ This pass prioritised, and verified deeply: §2.17 bookmarks and history, §2.18
 - `docs/UI_BRAND_1DM.md` — visual tokens and layout grammar derived from 1DM+ v20.0.
 - `docs/1DM_FEATURE_PARITY.md`, `docs/1DM_DEPTH_PARITY.md` — previous parity lanes (now a subset of this catalog).
 - `docs/LONG_PRESS_MENU_PLAN.md` — link/media long-press surface.
+- `docs/1DM_BROWSER_MENU_51_FEATURES.md` — live on-device capture of the browser 3-dot menu (51
+  entries, layout geometry, tab drawer, Grabber dialog), mapped back to §2/§3 of this file. Its
+  §7.1 lists 8 net additions to this catalog; `captures/1dm-plus/` holds the screenshots and UI
+  dumps.
 - `docs/PROJECT_PLAN.md`, `docs/ARCHITECTURE.md`, `docs/PROJECT_STRUCTURE.md` — product baseline and ownership.
 - `captures/1dm/`, `captures/1dm-phone/`, `captures/hyperdm/` — existing reference and app captures.
 
@@ -1987,6 +1991,12 @@ notes file with version, Android version, device, and interaction path.
 6. Permission prompts and system integrations.
 7. Tapping targets and gesture zones (edge widths, long-press thresholds).
 8. Whether feature requires 1DM+ (premium) in the reference; decide HyperDM handling (no paywall nag).
+
+### 8.4 Browser 3-dot menu capture (done 2026-12-27, 1DM+ 20.0)
+
+The 51-entry browser overflow menu has been captured on-device — see
+`docs/1DM_BROWSER_MENU_51_FEATURES.md` and `captures/1dm-plus/`. Re-run it after updating the
+reference build to 21.0 and diff the row list (§8.3 item 5 of that file).
 
 ---
 
