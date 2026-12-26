@@ -1,0 +1,5 @@
+<resources>
+    <!-- Deliberately no URL argument: feedback never exposes capture or referrer URLs. -->
+    <string name="downloads_skip_success">Download added</string>
+    <string name="downloads_skip_error">Could not add that download</string>
+</resources>
