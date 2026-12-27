@@ -114,6 +114,9 @@ class HyperDMBrowser(
     /** Native endpoint for the translate.js port, owned by [translationEngine]. */
     private val translateBridge = TranslatePortBridge()
 
+    /** Native endpoint for the reader-host.js port (2.1.16). */
+    val readerPortChannel = com.hyperdm.browser.reader.ReaderPortChannel()
+
     /** Native endpoint for the userscript-host.js port; a null engine closes every port. */
     private val userscriptBridge = UserscriptPortBridge().also { it.engine = userscriptEngine }
 
@@ -315,6 +318,7 @@ class HyperDMBrowser(
                 browserSessions.remove(session)
                 translationEngine?.forgetTab(id)
                 translateBridge.dropTab(id)
+                readerPortChannel.dropTab(id)
                 userscriptBridge.dropTab(id)
                 autofillBridge?.onTabClosed(id)
                 privateContextId?.let { runtime.storageController.clearDataForSessionContext(it) }
@@ -386,6 +390,7 @@ class HyperDMBrowser(
         session.webExtensionController.setMessageDelegate(extension, object : WebExtension.MessageDelegate {
             override fun onConnect(port: WebExtension.Port) {
                 if (handleTranslatePort(port)) return
+                if (handleReaderPort(port)) return
                 if (handleUserscriptPort(port)) return
                 if (autofillPorts?.isAutofillPort(port) == true) {
                     autofillPorts.onConnect(port)
@@ -407,6 +412,22 @@ class HyperDMBrowser(
         val tabId = tabIdsBySession.tabIdFor(port.sender.session)
         if (tabId != null) {
             translateBridge.onConnect(port, tabId, browserScope)
+        } else {
+            runCatching { port.disconnect() }
+        }
+        return true
+    }
+
+    /**
+     * Claims the content script's reader port (name == reader).
+     *
+     * Ports from unknown sessions are closed so no page can answer for another tab.
+     */
+    private fun handleReaderPort(port: WebExtension.Port): Boolean {
+        if (port.name != "reader") return false
+        val tabId = tabIdsBySession.tabIdFor(port.sender.session)
+        if (tabId != null) {
+            readerPortChannel.onConnect(port, tabId)
         } else {
             runCatching { port.disconnect() }
         }

@@ -704,19 +704,13 @@ object AppModule {
         TtsController(AndroidTextToSpeechEngine(context))
 
     /**
-     * Reader extraction bridge. The pinned GeckoView 161 `GeckoSession` exposes no JavaScript
-     * evaluation API, so the browser-wide script evaluator is not wired yet; the bridge returns
-     * `MALFORMED` (Reader shows its error state) until an extension-message seam is added.
+     * Production Reader extraction port wired through the extension's `"reader"` native port
+     * ([com.hyperdm.browser.reader.ReaderPortChannel] / `reader-extract.js` + `reader-host.js`).
      */
     @Provides
     @Singleton
-    fun readerExtractionPort(@ApplicationContext context: Context): ReaderExtractionPort =
-        ReaderJsExtractionBridge(
-            evaluate = { null },
-            scriptSource = runCatching {
-                context.assets.open("reader/reader-extract.js").bufferedReader().use { it.readText() }
-            }.getOrNull(),
-        )
+    fun readerExtractionPort(browser: HyperDMBrowser): ReaderExtractionPort =
+        com.hyperdm.app.features.reader.ReaderPortExtractionAdapter(browser.readerPortChannel.bridge)
 
     /** Wave 13 encrypted password vault (W13-02): dedicated Keystore alias, never shared. */
     @Provides

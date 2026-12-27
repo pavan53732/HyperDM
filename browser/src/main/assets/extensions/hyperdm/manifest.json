@@ -49,6 +49,12 @@
       "js": ["autofill.js"],
       "run_at": "document_idle",
       "all_frames": false
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["reader-extract.js", "reader-host.js"],
+      "run_at": "document_idle",
+      "all_frames": false
     }
   ]
 }

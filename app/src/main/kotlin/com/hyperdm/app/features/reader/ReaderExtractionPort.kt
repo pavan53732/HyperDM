@@ -4,6 +4,8 @@ import com.hyperdm.browser.reader.ReaderBridgeProtocol
 import com.hyperdm.browser.reader.ReaderDocument
 import com.hyperdm.browser.reader.ReaderFailure
 import com.hyperdm.browser.reader.ReaderJsBridge
+import com.hyperdm.browser.reader.ReaderPortBridge
+import com.hyperdm.browser.reader.ReaderPortOutcome
 import kotlinx.coroutines.CancellationException
 import java.util.UUID
 
@@ -38,13 +40,41 @@ interface ReaderExtractionPort {
 }
 
 /**
- * Default bridge: evaluates [ReaderJsBridge.buildExtractionScript] in the page through [evaluate]
- * and parses the returned `reader-extract-result` JSON message with [ReaderJsBridge.parseResultMessage].
+ * Production Reader extraction adapter backed by [ReaderPortBridge] / [com.hyperdm.browser.reader.ReaderPortChannel].
  *
- * The Captain wires [evaluate] to GeckoView (`GeckoSession.evaluateJS` on the active tab's session,
- * awaiting the `GeckoResult`); the lambda receives the full script expression and returns the
- * evaluated value (a JSON string from the script, or null when nothing was returned).
+ * GeckoView 161 exposes no `evaluateJS`, so extraction runs over the extension's `"reader"` native
+ * port (`reader-extract.js` + `reader-host.js`). Never logs page URLs or extracted content.
  */
+class ReaderPortExtractionAdapter(
+    private val bridge: ReaderPortBridge,
+) : ReaderExtractionPort {
+
+    override suspend fun extract(tabId: String): ReaderExtractionOutcome =
+        when (val outcome = bridge.extract(tabId)) {
+            is ReaderPortOutcome.Response -> when (val response = outcome.response) {
+                is ReaderBridgeProtocol.Response.Extracted ->
+                    ReaderExtractionOutcome.Extracted(response.document, outcome.raw)
+                is ReaderBridgeProtocol.Response.Failed ->
+                    ReaderExtractionOutcome.Failed(response.failure, outcome.raw)
+                is ReaderBridgeProtocol.Response.Invalid ->
+                    ReaderExtractionOutcome.Failed(ReaderFailure.MALFORMED, null)
+            }
+            is ReaderPortOutcome.Timeout,
+            is ReaderPortOutcome.Unavailable,
+            -> ReaderExtractionOutcome.Failed(ReaderFailure.MALFORMED, null)
+        }
+}
+
+/**
+ * Legacy evaluate-based bridge kept for existing JVM tests.
+ *
+ * Superseded by [ReaderPortExtractionAdapter] / [ReaderPortBridge] because pinned GeckoView 161
+ * exposes no JavaScript evaluation API (`evaluateJS`).
+ */
+@Deprecated(
+    message = "Superseded by ReaderPortExtractionAdapter / ReaderPortBridge over the 'reader' native port.",
+    replaceWith = ReplaceWith("ReaderPortExtractionAdapter(bridge)"),
+)
 class ReaderJsExtractionBridge(
     private val evaluate: suspend (script: String) -> Any?,
     private val scriptSource: String? = null,
