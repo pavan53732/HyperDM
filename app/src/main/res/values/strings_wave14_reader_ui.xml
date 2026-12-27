@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wave 14 Reader mode UI strings (W14-11).
+     Separate file from strings_wave14_reader.xml (W14-08) so the two handoff patches never
+     collide; every name here uses the reader_ prefix. -->
+<resources>
+    <!-- Reader typography and layout controls (2.1.16) -->
+    <string name="reader_font_decrease">Decrease text size</string>
+    <string name="reader_font_increase">Increase text size</string>
+    <string name="reader_theme_light">Light theme</string>
+    <string name="reader_theme_sepia">Sepia theme</string>
+    <string name="reader_theme_dark">Dark theme</string>
+    <string name="reader_align_start">Align text left</string>
+    <string name="reader_align_justified">Justify text</string>
+    <string name="reader_align_center">Center text</string>
+    <string name="reader_line_spacing_decrease">Decrease line spacing</string>
+    <string name="reader_line_spacing_increase">Increase line spacing</string>
+    <string name="reader_settings_description">Reading settings</string>
+
+    <!-- Reader search controls -->
+    <string name="reader_search_previous">Previous match</string>
+    <string name="reader_search_next">Next match</string>
+    <string name="reader_search_close">Close search</string>
+    <string name="reader_search_clear">Clear search</string>
+
+    <!-- Reader empty / error states -->
+    <string name="reader_empty_title">Nothing to read in Reader mode</string>
+    <string name="reader_empty_body">This page doesn\'t have an article that Reader mode can show.</string>
+    <string name="reader_retry">Try again</string>
+    <string name="reader_back_to_page">Back to page</string>
+    <string name="reader_article_content">Article content</string>
+</resources>

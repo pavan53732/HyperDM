@@ -205,6 +205,7 @@ fun DownloadsScreen(
     viewModel: DownloadsViewModel,
     onOpenBrowser: () -> Unit = {},
     onOpenDrawer: (() -> Unit)? = null,
+    onOpenTorrents: () -> Unit = {},
 ) {
     val jobs by viewModel.jobs.collectAsStateWithLifecycle()
     val destination by viewModel.destination.collectAsStateWithLifecycle()
@@ -246,7 +247,7 @@ fun DownloadsScreen(
     var sort by rememberSaveable { mutableStateOf(DownloadsSort.NEWEST.name) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showOverflow by remember { mutableStateOf(false) }
-    var showTorrentNotice by remember { mutableStateOf(false) }
+
     var selectedIds by rememberSaveable { mutableStateOf(setOf<String>()) }
     val activeFilter = DownloadFilter.entries.firstOrNull { it.name == filter } ?: DownloadFilter.ALL
     val activeSort = DownloadsSort.entries.firstOrNull { it.name == sort } ?: DownloadsSort.NEWEST
@@ -447,7 +448,7 @@ fun DownloadsScreen(
                     HomeToolbarIcon(
                         icon = MagnetGlyph,
                         label = stringResource(R.string.downloads_action_add_torrent),
-                    ) { showTorrentNotice = true }
+                    ) { onOpenTorrents() }
                     Box {
                         HomeToolbarIcon(
                             icon = Icons.Filled.MoreVert,
@@ -673,27 +674,6 @@ fun DownloadsScreen(
                 }
             }
         }
-    }
-
-    if (showTorrentNotice) {
-        AlertDialog(
-            onDismissRequest = { showTorrentNotice = false },
-            title = { Text(stringResource(R.string.downloads_torrent_unsupported_title)) },
-            text = { Text(stringResource(R.string.downloads_torrent_unsupported_body)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showTorrentNotice = false
-                    showAddLink = true
-                }) {
-                    Text(stringResource(R.string.downloads_torrent_add_link))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTorrentNotice = false }) {
-                    Text(stringResource(R.string.downloads_cancel))
-                }
-            },
-        )
     }
 
     if (showAddLink || editingJob != null) {

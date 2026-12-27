@@ -1,5 +1,6 @@
 package com.hyperdm.browser
 
+import com.hyperdm.browser.chrome.PageFullscreenState
 import com.hyperdm.browser.chrome.UrlStack
 import com.hyperdm.browser.context.ContextMenuTarget
 import com.hyperdm.browser.geckoview.LiveNavigationPolicyHooks
@@ -62,6 +63,10 @@ class GeckoBrowserSession(
     private val desktopModeForUrl: (String) -> Boolean = { false },
     /** Reports mute requests for a page URL to the extension bridge. */
     private val onMuteChanged: (url: String, muted: Boolean) -> Unit = { _, _ -> },
+    /** Called when a committed document finished loading (Gecko page stop, success only). */
+    private val onPageLoaded: () -> Unit = {},
+    /** Called when a new document starts loading in this tab (Gecko page start). */
+    private val onNavigationStarted: () -> Unit = {},
 ) : BrowserSession {
 
     /** Same-module attribution wiring; never exposed outside `:browser`. */
@@ -79,6 +84,17 @@ class GeckoBrowserSession(
 
     /** Latest page scroll position reported by Gecko, in CSS pixels. */
     val scrollY: StateFlow<Int> = _scrollY.asStateFlow()
+
+    private val pageFullscreenTracker = PageFullscreenState()
+
+    /**
+     * True while the page's own content (for example a video element) holds DOM fullscreen.
+     *
+     * The browser shows its own fullscreen chrome separately; this flow is the page-owned state
+     * that feeds `EdgeGestureContext.pageOwnsFullscreen`, so edge gestures stay suppressed while
+     * the page receives the touches (2.2.5 / 2.2.18).
+     */
+    val pageFullscreen: StateFlow<Boolean> = pageFullscreenTracker.active
 
     private val _muted = MutableStateFlow(false)
 
@@ -162,6 +178,8 @@ class GeckoBrowserSession(
                 )
                 _urlStack.value = _urlStack.value.commit(url, _state.value.title)
                 _scrollY.value = 0
+                // DOM fullscreen belongs to the document that requested it.
+                pageFullscreenTracker.onDocumentChanged()
                 if (_muted.value) notifyMuted(url)
                 // A menu belongs to the document it was raised on; never carry it across a commit.
                 _contextMenuTarget.value = null
@@ -255,6 +273,7 @@ class GeckoBrowserSession(
         geckoSession.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
                 router.onPageStart(url)
+                onNavigationStarted()
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
@@ -272,6 +291,7 @@ class GeckoBrowserSession(
                     finished = true,
                     loadFailed = !success,
                 )
+                if (success) onPageLoaded()
             }
         }
         geckoSession.contentDelegate = object : GeckoSession.ContentDelegate {
@@ -308,6 +328,11 @@ class GeckoBrowserSession(
             ) {
                 router.onContextMenu(element.toContextMenuTarget())
             }
+
+            /** Page-owned (DOM) fullscreen, for example a video element taking over the screen. */
+            override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+                pageFullscreenTracker.onFullScreenChanged(fullScreen)
+            }
         }
     }
 
@@ -336,6 +361,7 @@ class GeckoBrowserSession(
     fun close() {
         attachedView?.let(::detachFrom)
         try {
+            pageFullscreenTracker.onDocumentChanged()
             geckoSession.close()
         } finally {
             onClosed()
@@ -346,6 +372,8 @@ class GeckoBrowserSession(
         applyDesktopMode(desktopOverride ?: desktopModeForUrl(url))
         geckoSession.loadUri(url)
         _scrollY.value = 0
+        // A new document starts outside DOM fullscreen, even on a pooled renderer.
+        pageFullscreenTracker.onDocumentChanged()
         if (_muted.value) notifyMuted(url)
         // A new document starts with no title; keeping the old one would attribute the previous
         // page's title (and marker) to this load, especially when a renderer is reused.

@@ -23,8 +23,11 @@ class SettingsHubModelTest {
             SettingsGroups.BROWSING,
             SettingsGroups.BROWSING,
             SettingsGroups.BROWSING,
+            SettingsGroups.BROWSING,
             SettingsGroups.DOWNLOADS,
             SettingsGroups.DOWNLOADS,
+            SettingsGroups.DOWNLOADS,
+            SettingsGroups.GENERAL,
             SettingsGroups.GENERAL,
             SettingsGroups.GENERAL,
             SettingsGroups.GENERAL,
@@ -47,7 +50,7 @@ class SettingsHubModelTest {
         val ids = settingsItems().map { it.id }
 
         assertThat(ids).containsNoDuplicates()
-        assertThat(ids).hasSize(23)
+        assertThat(ids).hasSize(26)
     }
 
     @Test
@@ -97,6 +100,7 @@ class SettingsHubModelTest {
                 SettingsItemIds.MEDIA_DETECTION,
                 SettingsItemIds.PRIVACY,
                 SettingsItemIds.FILTERS,
+                SettingsItemIds.USERSCRIPTS,
             )
             .inOrder()
         assertThat(grouped.getValue(SettingsGroups.GENERAL).map { it.id })
@@ -109,6 +113,7 @@ class SettingsHubModelTest {
                 SettingsItemIds.HOMEPAGE,
                 SettingsItemIds.SAVED_PAGES,
                 SettingsItemIds.BACKUP,
+                SettingsItemIds.VAULT,
             )
             .inOrder()
         assertThat(grouped.getValue(SettingsGroups.ABOUT).map { it.id })

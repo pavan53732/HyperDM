@@ -27,6 +27,7 @@ class LinkGrabberViewModel @Inject constructor(
     @ApplicationContext context: Context,
     private val httpClient: HttpClient,
     private val downloadJobRepository: DownloadJobRepository,
+    private val cloudGrabberHook: CloudGrabberHook,
 ) : ViewModel() {
 
     private val store = LinkGrabberStore(context)
@@ -43,8 +44,21 @@ class LinkGrabberViewModel @Inject constructor(
     private val _pageLinks = MutableStateFlow<List<String>>(emptyList())
     private val _existingNames = MutableStateFlow<List<String>>(emptyList())
 
-    val results: StateFlow<List<GrabbedLink>> = combine(_allLinks, _config, _existingNames) { all, cfg, existing ->
-        LinkGrabberFilter.apply(all, cfg, existing).sortedWith(
+    // Cloud links (Google Drive / Dropbox / MEGA, 2.6.16) are expanded through the W12-08 hook
+    // before they are published: the raw cloud row is replaced by its non-secret `cloud://` items.
+    // `null` means no cloud row has been seen yet, so the raw scan rows are published unchanged.
+    private val _cloudExpanded = MutableStateFlow<List<GrabbedLink>?>(null)
+    private val _cloudItems = MutableStateFlow<List<CloudGrabberItem>>(emptyList())
+    val cloudItems: StateFlow<List<CloudGrabberItem>> = _cloudItems.asStateFlow()
+    private var expandJob: Job? = null
+
+    val results: StateFlow<List<GrabbedLink>> = combine(
+        _allLinks,
+        _cloudExpanded,
+        _config,
+        _existingNames,
+    ) { all, expanded, cfg, existing ->
+        LinkGrabberFilter.apply(expanded ?: all, cfg, existing).sortedWith(
             compareByDescending<GrabbedLink> { it.kind != LinkKind.WEB_PAGE }.thenBy { it.fileName.lowercase() },
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -182,7 +196,64 @@ class LinkGrabberViewModel @Inject constructor(
             } else incoming
         }
         _allLinks.value = merged.values.toList()
+        scheduleCloudExpansion()
     }
+
+    /**
+     * Expands cloud-host rows into their `cloud://` items off the main thread. The W12-08 hook
+     * resolves Drive/Dropbox/MEGA links through the same resolvers as the Cloud Picker; resolver
+     * failures become honest non-READY items, so a failed expansion never drops the row silently.
+     */
+    private fun scheduleCloudExpansion() {
+        expandJob?.cancel()
+        val rows = _allLinks.value
+        if (rows.none { cloudGrabberHook.isCloudHost(it.url) }) {
+            _cloudExpanded.value = null
+            _cloudItems.value = emptyList()
+            return
+        }
+        expandJob = viewModelScope.launch {
+            val expansions = withContext(Dispatchers.IO) { cloudGrabberHook.expandAll(rows) }
+            val items = LinkedHashMap<String, CloudGrabberItem>()
+            for (expansion in expansions) {
+                for (item in expansion.items) items.putIfAbsent(item.id, item)
+            }
+            val bySource = expansions.groupBy { it.sourceUrl }
+            val emitted = HashSet<String>()
+            val expanded = ArrayList<GrabbedLink>(rows.size)
+            for (row in rows) {
+                val matched = bySource[row.url]
+                if (matched == null) {
+                    if (emitted.add(row.url)) expanded += row
+                    continue
+                }
+                for (expansion in matched) {
+                    for (item in expansion.items) {
+                        if (emitted.add(item.id)) expanded += item.grabbed
+                    }
+                }
+            }
+            _cloudItems.value = items.values.toList()
+            _cloudExpanded.value = expanded
+            // Keep the selection in step with the published rows: live ids stay selected, and a
+            // selected raw cloud link maps to its selectable expanded items.
+            val live = expanded.mapTo(HashSet()) { it.url }
+            val next = LinkedHashSet<String>()
+            for (url in _selectedUrls.value) {
+                if (url in live) {
+                    next += url
+                } else {
+                    bySource[url]?.forEach { expansion ->
+                        expansion.items.filter { it.selectable }.forEach { next += it.id }
+                    }
+                }
+            }
+            if (next != _selectedUrls.value) _selectedUrls.value = next
+        }
+    }
+
+    /** The cloud item behind a published row, or null for a plain (non-cloud) row. */
+    fun cloudItemFor(url: String): CloudGrabberItem? = _cloudItems.value.firstOrNull { it.id == url }
 
     private fun mergePages(pages: Collection<String>) {
         val next = (_pageLinks.value + pages).distinct()
@@ -191,19 +262,33 @@ class LinkGrabberViewModel @Inject constructor(
 
     fun clearResults() {
         cancelScan()
+        expandJob?.cancel()
+        expandJob = null
         _allLinks.value = emptyList()
         _pageLinks.value = emptyList()
+        _cloudExpanded.value = null
+        _cloudItems.value = emptyList()
         _selectedUrls.value = emptySet()
         _progress.value = LinkGrabberEngine.Progress()
     }
 
     fun toggleSelected(url: String) {
+        if (cloudItemFor(url)?.selectable == false) return
         _selectedUrls.value = if (url in _selectedUrls.value) _selectedUrls.value - url else _selectedUrls.value + url
     }
 
+    /** Only rows that can actually be queued are selected: non-READY cloud items stay unticked. */
     fun setSelectAllSelected(selected: Boolean) {
-        _selectedUrls.value = if (selected) results.value.mapTo(mutableSetOf()) { it.url } else emptySet()
+        _selectedUrls.value = if (selected) {
+            selectableResults().mapTo(mutableSetOf()) { it.url }
+        } else {
+            emptySet()
+        }
     }
+
+    /** Rows that may be ticked: plain links plus READY cloud items. */
+    fun selectableResults(): List<GrabbedLink> =
+        results.value.filter { cloudItemFor(it.url)?.selectable ?: true }
 
     fun selectedLinks(): List<GrabbedLink> {
         val selected = _selectedUrls.value
@@ -212,7 +297,11 @@ class LinkGrabberViewModel @Inject constructor(
 
     fun exportLinksText(onlySelected: Boolean): String {
         val source = if (onlySelected && _selectedUrls.value.isNotEmpty()) selectedLinks() else results.value
-        return LinkGrabberFilter.exportLinks(source)
+        // Cloud rows export as the share link the user pasted, never the internal cloud:// identity.
+        val exportable = source.map { link ->
+            cloudItemFor(link.url)?.shareUrl?.let { link.copy(url = it) } ?: link
+        }
+        return LinkGrabberFilter.exportLinks(exportable)
     }
 
     fun exportPageLinksText(): String =
@@ -220,13 +309,26 @@ class LinkGrabberViewModel @Inject constructor(
 
     /** Default save action when the lead does not supply a callback: hands batch to Downloads. */
     fun requestDownloadSelected(): Int {
-        val chosen = selectedLinks().ifEmpty { results.value }
+        val chosen = selectedLinks().ifEmpty { selectableResults() }
         if (chosen.isEmpty()) return 0
         val opts = _saveOptions.value
+        val cloudById = _cloudItems.value.associateBy { it.id }
+        val chosenCloud = chosen.mapNotNull { cloudById[it.url] }.distinctBy { it.id }
+        val chosenPlain = chosen.filter { it.url !in cloudById }
         val existingLower = _existingNames.value.map { it.lowercase() }.toSet()
-        val filtered = if (opts.skipExistingFileNames) chosen.filter { it.fileName.lowercase() !in existingLower } else chosen
-        if (filtered.isEmpty()) return 0
-        val urls = filtered.map { it.url }
+        val filtered = if (opts.skipExistingFileNames) chosenPlain.filter { it.fileName.lowercase() !in existingLower } else chosenPlain
+        // READY cloud items queue through the W12-08 handoff; bearer-auth and restricted items are
+        // reported as blocked instead of being enqueued as broken URLs.
+        val cloudResult = if (chosenCloud.isNotEmpty()) {
+            CloudGrabberHandoff.toBatch(chosenCloud, opts, _existingNames.value)
+        } else {
+            null
+        }
+        val urls = filtered.map { it.url } + cloudResult?.batch?.urls.orEmpty()
+        if (urls.isEmpty()) {
+            if (cloudResult?.hasBlocked == true) _notice.value = R.string.wave12_grabber_cloud_blocked_selected
+            return 0
+        }
         PendingGrabberDownloadBatch.set(
             GrabberDownloadBatch(
                 urls = urls,
@@ -235,6 +337,7 @@ class LinkGrabberViewModel @Inject constructor(
                 fileNameSuffix = opts.fileNameSuffix,
             ),
         )
+        if (cloudResult?.hasBlocked == true) _notice.value = R.string.wave12_grabber_cloud_blocked_selected
         return urls.size
     }
 

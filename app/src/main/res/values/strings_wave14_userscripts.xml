@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wave 14 userscript manager (W14-05). Keys are prefixed usr_ and live in this lane-owned file. -->
+<resources>
+    <!-- Titles and navigation -->
+    <string name="usr_title">Userscripts</string>
+    <string name="usr_shortcut_label">Userscripts</string>
+    <string name="usr_shortcut_long_label">Open userscript manager</string>
+    <string name="usr_action_back">Back</string>
+    <string name="usr_action_help">Userscript help</string>
+    <string name="usr_action_close">Close</string>
+    <string name="usr_action_retry">Retry</string>
+    <string name="usr_action_cancel">Cancel</string>
+    <string name="usr_action_dismiss">Not now</string>
+    <string name="usr_action_refresh">Refresh</string>
+
+    <!-- Manager screen -->
+    <string name="usr_loading">Loading userscripts…</string>
+    <string name="usr_empty_title">No userscripts installed</string>
+    <string name="usr_empty_body">Paste or import a userscript to review its permissions before installing it.</string>
+    <string name="usr_load_error">Could not load userscripts.</string>
+    <string name="usr_action_install">Install script</string>
+    <string name="usr_action_check_updates">Check for updates</string>
+    <string name="usr_action_clear_all">Clear all scripts and data</string>
+    <string name="usr_state_enabled">Enabled</string>
+    <string name="usr_state_paused">Paused</string>
+    <string name="usr_version_format">Version %1$s</string>
+    <string name="usr_version_unknown">Version not declared</string>
+    <string name="usr_run_at_value">Runs at: %1$s</string>
+    <string name="usr_run_at_start">document start</string>
+    <string name="usr_run_at_body">document body</string>
+    <string name="usr_run_at_end">document end</string>
+    <string name="usr_run_at_idle">document idle</string>
+    <string name="usr_pending_update_approval">Update %1$s needs approval</string>
+    <string name="usr_pending_update_plain">Update %1$s available</string>
+    <string name="usr_pending_update_unknown_version">Update available</string>
+    <string name="usr_action_pause_script">Pause %1$s</string>
+    <string name="usr_action_enable_script">Enable %1$s</string>
+    <string name="usr_action_uninstall_script">Uninstall %1$s</string>
+    <string name="usr_action_view_logs">View logs for %1$s</string>
+    <string name="usr_action_review_update">Review update for %1$s</string>
+    <string name="usr_label_pause">Pause</string>
+    <string name="usr_label_enable">Enable</string>
+    <string name="usr_label_uninstall">Uninstall</string>
+    <string name="usr_label_logs">Logs</string>
+    <string name="usr_label_review_update">Review update</string>
+    <string name="usr_no_scripts_body">Installed scripts appear here with their state and actions.</string>
+
+    <!-- Install source dialog -->
+    <string name="usr_install_dialog_title">Install a userscript</string>
+    <string name="usr_install_source_label">Userscript source</string>
+    <string name="usr_install_source_hint">Paste a script including its ==UserScript== metadata block</string>
+    <string name="usr_install_import_file">Import file</string>
+    <string name="usr_install_review_action">Review script</string>
+    <string name="usr_install_import_failed">Could not read the selected file.</string>
+    <string name="usr_install_import_too_large">The selected file is too large to be a userscript.</string>
+    <string name="usr_install_parse_errors_title">The script metadata could not be accepted:</string>
+
+    <!-- Install review -->
+    <string name="usr_review_title">Review script</string>
+    <string name="usr_review_intro">Nothing runs until you install it. Check the sites and permissions below.</string>
+    <string name="usr_review_name">Name</string>
+    <string name="usr_review_version">Version</string>
+    <string name="usr_review_description">Description</string>
+    <string name="usr_review_author">Author</string>
+    <string name="usr_review_namespace">Namespace</string>
+    <string name="usr_review_run_at">Run at</string>
+    <string name="usr_review_script_id">Script ID</string>
+    <string name="usr_review_no_frames">Does not run in sub-frames (@noframes)</string>
+    <string name="usr_review_frames">May run in frames</string>
+    <string name="usr_review_has_update_url">Declares @updateURL</string>
+    <string name="usr_review_has_download_url">Declares @downloadURL</string>
+    <string name="usr_review_permissions_title">Permissions requested</string>
+    <string name="usr_review_no_permissions">This script requests no permissions.</string>
+    <string name="usr_review_approve">Install script</string>
+    <string name="usr_review_cancel">Cancel</string>
+    <string name="usr_grant_mode_none">Explicit @grant none: no GM APIs</string>
+    <string name="usr_grant_mode_unspecified">No @grant directives: no GM APIs</string>
+    <string name="usr_grant_mode_named">Requests named GM APIs</string>
+
+    <!-- Permission group labels -->
+    <string name="usr_perm_grants">GM grants (@grant)</string>
+    <string name="usr_perm_matches">Runs on (@match)</string>
+    <string name="usr_perm_excludes_match">Never runs on (@exclude-match)</string>
+    <string name="usr_perm_includes">Runs on (@include)</string>
+    <string name="usr_perm_excludes">Never runs on (@exclude)</string>
+    <string name="usr_perm_connects">Network targets (@connect)</string>
+    <string name="usr_perm_requires">Remote code (@require)</string>
+    <string name="usr_perm_resources">Resources (@resource)</string>
+
+    <!-- Update review -->
+    <string name="usr_update_title">Update needs approval</string>
+    <string name="usr_update_body_versioned">Version %1$s requests more access than the approved version %2$s. Review the changes before approving.</string>
+    <string name="usr_update_body_generic">This update requests more access than the approved version. Review the changes before approving.</string>
+    <string name="usr_update_approved_version">Approved version: %1$s</string>
+    <string name="usr_update_approved_at">Approved at: %1$s</string>
+    <string name="usr_update_detected_at">Update found: %1$s</string>
+    <string name="usr_update_changes_title">Permission changes</string>
+    <string name="usr_update_no_changes">No permission details are available.</string>
+    <string name="usr_update_change_adds">Adds %1$s</string>
+    <string name="usr_update_change_removes">Removes %1$s</string>
+    <string name="usr_update_change_changes">Changes %1$s</string>
+    <string name="usr_update_approve">Approve update</string>
+    <string name="usr_update_decline">Decline update</string>
+    <string name="usr_update_dismiss">Not now</string>
+    <string name="usr_notice_update_declined">Update %1$s declined. The approved version stays active.</string>
+
+    <!-- Change reason labels -->
+    <string name="usr_change_grant_added">grant</string>
+    <string name="usr_change_grant_removed">grant</string>
+    <string name="usr_change_match_added">site rule (@match)</string>
+    <string name="usr_change_match_removed">site rule (@match)</string>
+    <string name="usr_change_include_added">include rule</string>
+    <string name="usr_change_include_removed">include rule</string>
+    <string name="usr_change_exclude_match_added">exclusion</string>
+    <string name="usr_change_exclude_match_removed">exclusion</string>
+    <string name="usr_change_exclude_added">exclusion</string>
+    <string name="usr_change_exclude_removed">exclusion</string>
+    <string name="usr_change_connect_added">network target (@connect)</string>
+    <string name="usr_change_connect_removed">network target (@connect)</string>
+    <string name="usr_change_require_added">remote code (@require)</string>
+    <string name="usr_change_require_removed">remote code (@require)</string>
+    <string name="usr_change_require_integrity_changed">remote code integrity (@require)</string>
+    <string name="usr_change_resource_added">resource</string>
+    <string name="usr_change_resource_removed">resource</string>
+
+    <!-- Logs -->
+    <string name="usr_logs_title">Logs: %1$s</string>
+    <string name="usr_logs_title_unknown">Logs</string>
+    <string name="usr_logs_empty">No log lines for this script.</string>
+    <string name="usr_logs_error">Could not load log lines.</string>
+    <string name="usr_logs_privacy_note">Log lines are stored redacted: URLs keep only the site and path, and tokens and credentials are replaced.</string>
+    <string name="usr_logs_action_clear_script">Clear this script logs</string>
+    <string name="usr_logs_action_clear_all">Clear all logs</string>
+    <string name="usr_log_level_debug">DEBUG</string>
+    <string name="usr_log_level_info">INFO</string>
+    <string name="usr_log_level_warn">WARN</string>
+    <string name="usr_log_level_error">ERROR</string>
+    <string name="usr_log_truncated">Line shortened when stored.</string>
+
+    <!-- Clear with data -->
+    <string name="usr_clear_dialog_title">Clear all userscripts?</string>
+    <string name="usr_clear_dialog_body">This removes %1$d scripts, %2$d pending updates and %3$d log lines, together with every stored script value. This cannot be undone.</string>
+    <string name="usr_clear_dialog_confirm">Clear everything</string>
+    <string name="usr_clear_dialog_cancel">Cancel</string>
+    <string name="usr_clear_dialog_script_count">Scripts: %1$d</string>
+    <string name="usr_clear_dialog_pending_count">Pending updates: %1$d</string>
+    <string name="usr_clear_dialog_log_count">Log lines: %1$d</string>
+
+    <!-- Notices -->
+    <string name="usr_notice_installed">Installed %1$s.</string>
+    <string name="usr_notice_install_parse_failed">The script metadata could not be accepted.</string>
+    <string name="usr_notice_install_duplicate">%1$s is already installed.</string>
+    <string name="usr_notice_install_rejected">Could not install: %1$s</string>
+    <string name="usr_notice_install_failed">Could not install: %1$s</string>
+    <string name="usr_notice_update_approved">Approved and applied the update for %1$s.</string>
+    <string name="usr_notice_update_approval_failed">Could not apply the update for %1$s: %2$s</string>
+    <string name="usr_notice_update_check_done">Checked %1$d scripts: %2$d updated, %3$d need approval, %4$d failed.</string>
+    <string name="usr_notice_update_check_failed">The update check failed.</string>
+    <string name="usr_notice_update_check_unavailable">Update checks are not available in this build.</string>
+    <string name="usr_notice_enabled">Enabled %1$s.</string>
+    <string name="usr_notice_paused">Paused %1$s.</string>
+    <string name="usr_notice_uninstalled">Uninstalled %1$s.</string>
+    <string name="usr_notice_unknown_script">That script is no longer installed.</string>
+    <string name="usr_notice_clear_confirmed">Cleared %1$d scripts and their data.</string>
+    <string name="usr_notice_logs_cleared">Cleared %1$d log lines.</string>
+    <string name="usr_notice_operation_failed">Something went wrong. Please try again.</string>
+    <string name="usr_notice_unknown">Done.</string>
+
+    <!-- Typed error details -->
+    <string name="usr_parse_error_with_line">Line %1$d: %2$s</string>
+    <string name="usr_reject_invalid_id">The script ID is not valid.</string>
+    <string name="usr_reject_id_too_long">The script ID is too long.</string>
+    <string name="usr_reject_too_many_scripts">The installed script limit was reached.</string>
+    <string name="usr_runtime_error_invalid_id">The script ID is not valid.</string>
+    <string name="usr_runtime_error_empty_source">The script is empty.</string>
+    <string name="usr_runtime_error_too_large">The script is too large.</string>
+    <string name="usr_runtime_error_duplicate">A script with this identity is already installed.</string>
+    <string name="usr_runtime_error_unknown">The script is no longer loaded.</string>
+    <string name="usr_runtime_error_too_many">The runtime script limit was reached.</string>
+
+    <!-- Help page -->
+    <string name="usr_help_title">Userscript help</string>
+    <string name="usr_help_intro_title">What userscripts are</string>
+    <string name="usr_help_intro_body">Userscripts are small scripts that add features to pages you open. Each script declares which sites it runs on and which permissions it requests in a metadata block at the top of the file. HyperDM never runs a script you have not reviewed and installed.</string>
+    <string name="usr_help_install_title">Installing and reviewing</string>
+    <string name="usr_help_install_body">Choose Install script, then paste a script or import a file. HyperDM reads the metadata and shows the name, version, author, run timing and every permission it requests: GM grants, site rules, network targets, remote code and resources. The script is stored only after you confirm. Invalid metadata is rejected with a typed reason and nothing is saved.</string>
+    <string name="usr_help_permissions_title">Permissions explained</string>
+    <string name="usr_help_permissions_body">GM grants are browser APIs such as storage or notifications; a script with no grants cannot use them. Site rules decide where the script runs; exclusions always win. Network targets list the hosts a script may contact on your behalf. Remote code and resources are external files the script asks to load. Permissions that were not declared are denied.</string>
+    <string name="usr_help_updates_title">Updates and approvals</string>
+    <string name="usr_help_updates_body">A script with an update URL can be checked for updates. An update that keeps the same or narrower permissions is applied automatically. An update that asks for wider access is never applied silently: you see the exact permission changes and must approve or decline it. The approved version and the time you approved it are shown in the update review.</string>
+    <string name="usr_help_privacy_title">Privacy</string>
+    <string name="usr_help_privacy_body">Scripts run locally inside HyperDM on the pages you visit. Userscript values saved through GM storage stay on this device and are never synced or uploaded. Log lines are stored redacted, with URLs reduced to site and path and credential-like tokens replaced, and can be cleared at any time. Clearing all scripts also clears their stored values and logs.</string>
+    <string name="usr_help_manage_title">Enable, pause, and uninstall</string>
+    <string name="usr_help_manage_body">Use Pause on a script to stop it from running while keeping its saved values; Enable resumes it. Uninstall removes the script, its saved values and its log lines. Clear all scripts and data removes every installed script together with all stored values and logs after a confirmation step.</string>
+    <string name="usr_help_offline_note">This help page is part of the app and opens no external links.</string>
+</resources>

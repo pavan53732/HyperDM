@@ -10,9 +10,19 @@ import com.hyperdm.browser.observation.GeckoTabIdMap
 import com.hyperdm.browser.observation.PageHashTabBinder
 import com.hyperdm.browser.observation.javaHashCode
 import com.hyperdm.core.network.UrlRedaction
+import com.hyperdm.browser.autofill.AutofillBridge
+import com.hyperdm.browser.autofill.AutofillGeckoPorts
+import com.hyperdm.browser.autofill.AutofillPortTransport
+import com.hyperdm.core.vault.PasswordVaultRepository
 import com.hyperdm.browser.protection.SiteKey
 import com.hyperdm.browser.protection.BrowserExtensionPort
 import com.hyperdm.browser.protection.ProtectionLevel
+import com.hyperdm.browser.translate.PageTranslationEngine
+import com.hyperdm.browser.translate.TranslatePortBridge
+import com.hyperdm.browser.translate.TranslationProviderRegistry
+import com.hyperdm.browser.userscript.UserscriptEngine
+import com.hyperdm.browser.userscript.UserscriptPortBridge
+import com.hyperdm.browser.userscript.UserscriptRuntimeProtocol
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import org.json.JSONObject
@@ -42,6 +52,12 @@ class HyperDMBrowser(
     private val protectionLevel: SiteProtectionLevelSource =
         SiteProtectionLevelSource { ProtectionLevel.STANDARD },
     private val desktopModeForUrl: (String) -> Boolean = { false },
+    private val translationRegistry: TranslationProviderRegistry? = null,
+    private val translationPreferences: com.hyperdm.browser.translate.SiteTranslationPreferences =
+        com.hyperdm.browser.translate.InMemorySiteTranslationPreferences(),
+    private val userscriptEngine: UserscriptEngine? = null,
+    /** Live vault for the W13-07 autofill bridge; null keeps every autofill port closed. */
+    private val passwordVaultRepository: PasswordVaultRepository? = null,
 ) {
 
     private val _observations = kotlinx.coroutines.flow.MutableSharedFlow<com.hyperdm.core.media.MediaObservation>(
@@ -95,6 +111,18 @@ class HyperDMBrowser(
     private val observerReady = CompletableDeferred<Unit>()
     private var skippedExtensions = emptySet<String>()
 
+    /** Native endpoint for the translate.js port, owned by [translationEngine]. */
+    private val translateBridge = TranslatePortBridge()
+
+    /** Native endpoint for the userscript-host.js port; a null engine closes every port. */
+    private val userscriptBridge = UserscriptPortBridge().also { it.engine = userscriptEngine }
+
+    /** In-page translation engine; null when the app supplied no provider registry. */
+    val translationEngine: PageTranslationEngine? = translationRegistry?.let { registry ->
+        PageTranslationEngine(registry, translateBridge, translationPreferences)
+            .also { translateBridge.engine = it }
+    }
+
     /** Applies user-selected extension skips before any native candidate is emitted. */
     fun setSnifferSkip(extensions: Set<String>) {
         skippedExtensions = extensions.map { it.lowercase().trim().removePrefix(".") }.filter { it.length in 1..40 }.toSet()
@@ -104,6 +132,24 @@ class HyperDMBrowser(
     private val browserScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate,
     )
+
+    /** Native endpoint for the autofill.js port (W13-07); null until the app supplies the vault. */
+    private val autofillTransport = AutofillPortTransport()
+    private val autofillBridge: AutofillBridge? = passwordVaultRepository?.let { vault ->
+        AutofillBridge(vault = vault, transport = autofillTransport)
+    }
+    private val autofillPorts: AutofillGeckoPorts? = autofillBridge?.let { bridge ->
+        AutofillGeckoPorts(
+            bridge = bridge,
+            transport = autofillTransport,
+            tabIdFor = { session -> tabIdsBySession.tabIdFor(session) },
+            scope = browserScope,
+        )
+    }
+
+    /** Captured login-form credentials for the save/update prompt (W13-08); empty without a vault. */
+    val autofillCaptures: kotlinx.coroutines.flow.Flow<com.hyperdm.browser.autofill.AutofillCapture>
+        get() = autofillBridge?.captures ?: kotlinx.coroutines.flow.emptyFlow()
 
     /** Extension background port used to push per-tab mute commands to page scripts. */
     private val extensionLock = Any()
@@ -132,6 +178,12 @@ class HyperDMBrowser(
                 ext.setMessageDelegate(object : WebExtension.MessageDelegate {
                     override fun onConnect(port: WebExtension.Port) {
                         synchronized(extensionLock) { extensionPort = port }
+                        if (handleTranslatePort(port)) return
+                        if (handleUserscriptPort(port)) return
+                        if (autofillPorts?.isAutofillPort(port) == true) {
+                            autofillPorts.onConnect(port)
+                            return
+                        }
                         BrowserExtensionPort.onConnect(port, browserScope, ::connectionFor)
                         // Re-assert active mute state after an extension background restart.
                         mutedUrls.forEach { (url, muted) ->
@@ -199,6 +251,7 @@ class HyperDMBrowser(
             session.purgeHistory()
             session.close()
         }
+        autofillPorts?.clear()
     }
 
     suspend fun awaitObserver() {
@@ -260,6 +313,10 @@ class HyperDMBrowser(
                     ?.let(documentObserver::onTabUnregistered)
                 geckoTabIds.unregister(session)
                 browserSessions.remove(session)
+                translationEngine?.forgetTab(id)
+                translateBridge.dropTab(id)
+                userscriptBridge.dropTab(id)
+                autofillBridge?.onTabClosed(id)
                 privateContextId?.let { runtime.storageController.clearDataForSessionContext(it) }
             },
             adRules = adRules,
@@ -268,6 +325,8 @@ class HyperDMBrowser(
             protectionLevel = protectionLevel,
             desktopModeForUrl = desktopModeForUrl,
             onMuteChanged = { url, muted -> setUrlMuted(url, muted) },
+            onPageLoaded = { userscriptBridge.onPageLoaded(id) },
+            onNavigationStarted = { autofillBridge?.onNavigationStarted(id) },
         )
         browserSessions[session] = browserSession
         installSessionMessageDelegate(session)
@@ -326,9 +385,53 @@ class HyperDMBrowser(
         val extension = builtInExtension ?: return
         session.webExtensionController.setMessageDelegate(extension, object : WebExtension.MessageDelegate {
             override fun onConnect(port: WebExtension.Port) {
+                if (handleTranslatePort(port)) return
+                if (handleUserscriptPort(port)) return
+                if (autofillPorts?.isAutofillPort(port) == true) {
+                    autofillPorts.onConnect(port)
+                    return
+                }
                 BrowserExtensionPort.onConnect(port, browserScope, ::connectionFor)
             }
         }, NATIVE_APP_ID)
+    }
+
+    /**
+     * Claims the content script's translate port (name == translate).
+     *
+     * The port must belong to a live HyperDM tab; ports from unknown sessions are closed so no
+     * page can talk to the translation engine without an owning tab.
+     */
+    private fun handleTranslatePort(port: WebExtension.Port): Boolean {
+        if (port.name != "translate") return false
+        val tabId = tabIdsBySession.tabIdFor(port.sender.session)
+        if (tabId != null) {
+            translateBridge.onConnect(port, tabId, browserScope)
+        } else {
+            runCatching { port.disconnect() }
+        }
+        return true
+    }
+
+    /**
+     * Claims the userscript content script's native port (name == userscript).
+     *
+     * The port must belong to a live HyperDM tab; ports from unknown sessions are closed so no
+     * page can reach the userscript engine without an owning tab. With no engine supplied the
+     * port is closed as well (the engine is never replaced by a stub).
+     */
+    private fun handleUserscriptPort(port: WebExtension.Port): Boolean {
+        if (port.name != UserscriptRuntimeProtocol.PORT_NAME) return false
+        val tabId = tabIdsBySession.tabIdFor(port.sender.session)
+        if (tabId != null && userscriptEngine != null) {
+            val senderSession = port.sender.session
+            userscriptBridge.onConnect(port, tabId, browserScope) {
+                runCatching { senderSession?.let { browserSessions[it]?.state?.value?.url } }.getOrNull()
+            }
+        } else {
+            runCatching { port.disconnect() }
+        }
+        return true
     }
 
     private fun toObservation(

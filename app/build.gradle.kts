@@ -112,6 +112,7 @@ dependencies {
     ksp(libs.hilt.compiler)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.room.runtime)
+    implementation(libs.work.runtime.ktx)
 
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
@@ -120,6 +121,8 @@ dependencies {
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.exoplayer.dash)
 
+    implementation(libs.mlkit.translate)
+    implementation(libs.androidx.biometric)
     implementation(libs.geckoview)
 
     implementation(project(":core"))

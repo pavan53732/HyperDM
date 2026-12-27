@@ -2,10 +2,12 @@ package com.hyperdm.app
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.service.quicksettings.TileService
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
@@ -54,6 +56,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.compose.NavHost
@@ -69,6 +73,29 @@ import com.hyperdm.app.downloads.DownloadsViewModel
 import com.hyperdm.app.features.browserdata.ClearBrowsingDataScreen
 import com.hyperdm.app.features.mediaplayer.OverlayVideoPlayer
 import com.hyperdm.app.features.mediaplayer.VideoPlaybackController
+import com.hyperdm.app.features.reader.ReaderController
+import com.hyperdm.app.features.reader.ReaderExtractionPort
+import com.hyperdm.app.features.reader.ReaderReadAloudWiring
+import com.hyperdm.app.features.reader.ReaderScreen
+import com.hyperdm.app.features.reader.ReaderScreenCallbacks
+import com.hyperdm.app.features.reader.ReaderSpeechSource
+import com.hyperdm.app.features.reader.ReaderTileService
+import com.hyperdm.app.features.reader.ReaderViewModel
+import com.hyperdm.app.features.reader.TtsController
+import com.hyperdm.app.features.userscripts.USERSCRIPT_HELP_ROUTE
+import com.hyperdm.app.features.userscripts.USERSCRIPT_MANAGER_ROUTE
+import com.hyperdm.app.features.userscripts.UserscriptHelpEntry
+import com.hyperdm.app.features.userscripts.UserscriptManagerEntry
+import com.hyperdm.app.features.userscripts.UserscriptManagerViewModel
+import com.hyperdm.app.features.userscripts.UserscriptRuntimePort
+import com.hyperdm.app.features.userscripts.UserscriptShortcutContract
+import com.hyperdm.app.features.userscripts.UserscriptStoragePort
+import com.hyperdm.app.features.vault.AndroidBiometricAuthenticator
+import com.hyperdm.app.features.vault.StorageVaultTransferPort
+import com.hyperdm.app.features.vault.VaultLockManager
+import com.hyperdm.app.features.vault.VaultLockManagerSession
+import com.hyperdm.app.features.vault.VaultScreen
+import com.hyperdm.app.features.vault.VaultViewModel
 import com.hyperdm.app.features.scheduler.SchedulerStore
 import com.hyperdm.app.manage.ManageScreen
 import com.hyperdm.app.manage.ManageViewModel
@@ -85,6 +112,7 @@ import com.hyperdm.app.ui.theme.HyperDMTheme
 import com.hyperdm.browser.manage.SiteControlStore
 import com.hyperdm.browser.tabs.GeckoTabEngine
 import com.hyperdm.browser.tabs.TabManager
+import com.hyperdm.core.vault.PasswordVaultRepository
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -99,12 +127,37 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var schedulerStore: SchedulerStore
+
+    @Inject
+    lateinit var readerController: ReaderController
+
+    @Inject
+    lateinit var readerTts: TtsController
+
+    @Inject
+    lateinit var readerExtractionPort: ReaderExtractionPort
+
+    @Inject
+    lateinit var userscriptRuntimePort: UserscriptRuntimePort
+
+    @Inject
+    lateinit var userscriptStoragePort: UserscriptStoragePort
+
+    @Inject
+    lateinit var passwordVaultRepository: PasswordVaultRepository
+
+    @Inject
+    lateinit var vaultLockManager: VaultLockManager
+
+    @Inject
+    lateinit var vaultBiometricAuthenticator: AndroidBiometricAuthenticator
     private val browserViewModel: BrowserViewModel by viewModels()
     private var canFinishOnBack: () -> Boolean = { true }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        vaultBiometricAuthenticator.attach(this)
         onBackPressedDispatcher.addCallback(this) {
             if (!canFinishOnBack()) {
                 // Let page/fullscreen/detail navigation consume Back instead of exiting early.
@@ -130,17 +183,65 @@ class MainActivity : ComponentActivity() {
             }
         }
         requestNotificationPermission()
+        // Daily userscript update pass (W14-04): idempotent KEEP; safe if WorkManager is unavailable.
+        runCatching { com.hyperdm.app.userscripts.UserscriptUpdateWorker.schedule(applicationContext) }
+        // Read-aloud host for the Quick Settings tile (W14-08/W14-11): shares the singleton TTS controller.
+        runCatching {
+            ReaderReadAloudWiring.install(
+                tts = readerTts,
+                textProvider = {
+                    readerController.textForSpeech()?.let { text ->
+                        ReaderSpeechSource(readerController.state.value.document?.title, text)
+                    }
+                },
+                onStateChanged = {
+                    runCatching {
+                        TileService.requestListeningState(
+                            applicationContext,
+                            ComponentName(applicationContext, ReaderTileService::class.java),
+                        )
+                    }
+                },
+            )
+        }
         handleSendIntent(intent)
         handleViewIntent(intent)
         handleOpenDestinationIntent(intent)
+        handleUserscriptShortcutIntent(intent)
         maybeRunTabStress(intent)
         setContent {
             HyperDMTheme {
                 val context = LocalContext.current
                 LaunchedEffect(Unit) { FixtureServer.start(context) }
-                AppNav(siteControlStore, tabManager, schedulerStore) { canFinishOnBack = it }
+                AppNav(
+                    siteControlStore = siteControlStore,
+                    tabManager = tabManager,
+                    schedulerStore = schedulerStore,
+                    readerController = readerController,
+                    readerTts = readerTts,
+                    readerExtractionPort = readerExtractionPort,
+                    userscriptRuntimePort = userscriptRuntimePort,
+                    userscriptStoragePort = userscriptStoragePort,
+                    passwordVaultRepository = passwordVaultRepository,
+                    vaultLockManager = vaultLockManager,
+                ) { canFinishOnBack = it }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        vaultLockManager.onAppForegrounded()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) vaultLockManager.onAppBackgrounded()
+    }
+
+    override fun onDestroy() {
+        vaultBiometricAuthenticator.detach(this)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -149,6 +250,17 @@ class MainActivity : ComponentActivity() {
         handleSendIntent(intent)
         handleViewIntent(intent)
         handleOpenDestinationIntent(intent)
+        handleUserscriptShortcutIntent(intent)
+    }
+
+    /**
+     * The static launcher shortcut (2.14.9, W14-05) carries [UserscriptShortcutContract.EXTRA_OPEN_USERSCRIPTS].
+     * The extra is consumed once so a later config change or relaunch does not reopen the manager.
+     */
+    private fun handleUserscriptShortcutIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(UserscriptShortcutContract.EXTRA_OPEN_USERSCRIPTS, false) != true) return
+        intent.removeExtra(UserscriptShortcutContract.EXTRA_OPEN_USERSCRIPTS)
+        PendingDestination.set(UserscriptShortcutContract.ROUTE)
     }
 
     /**
@@ -221,6 +333,13 @@ private fun AppNav(
     siteControlStore: SiteControlStore,
     tabManager: TabManager,
     schedulerStore: SchedulerStore,
+    readerController: ReaderController,
+    readerTts: TtsController,
+    readerExtractionPort: ReaderExtractionPort,
+    userscriptRuntimePort: UserscriptRuntimePort,
+    userscriptStoragePort: UserscriptStoragePort,
+    passwordVaultRepository: PasswordVaultRepository,
+    vaultLockManager: VaultLockManager,
     onExitBoundaryChanged: (() -> Boolean) -> Unit,
 ) {
     val navController = rememberNavController()
@@ -326,6 +445,7 @@ private fun AppNav(
                         PendingPlayerUrl.set(url)
                         navController.navigate(ROUTE_PLAYER)
                     },
+                    onOpenReader = { tabId -> navController.navigate("reader/${android.net.Uri.encode(tabId)}") },
                     onTranslatePage = { pageUrl ->
                         com.hyperdm.app.features.browseractions.Translate.buildIntent(context, pageUrl)
                             ?.let { intent ->
@@ -375,6 +495,7 @@ private fun AppNav(
                         vm,
                         onOpenBrowser = { go(ROUTE_BROWSER) },
                         onOpenDrawer = { scope.launch { drawerState.open() } },
+                        onOpenTorrents = { go(ROUTE_TORRENT) },
                     )
                 }
             }
@@ -404,6 +525,9 @@ private fun AppNav(
                     onOpenHomepage = { navController.navigate(ROUTE_HOMEPAGE) },
                     onOpenSavedPages = { navController.navigate(ROUTE_SAVED_PAGES) },
                     onOpenBackup = { navController.navigate(ROUTE_BACKUP) },
+                    onOpenTorrents = { navController.navigate(ROUTE_TORRENT) },
+                    onOpenUserscripts = { navController.navigate(USERSCRIPT_MANAGER_ROUTE) },
+                    onOpenVault = { navController.navigate(ROUTE_VAULT) },
                     versionLabel = "${stringResource(R.string.app_name)} ${BuildConfig.VERSION_NAME}",
                 )
             }
@@ -540,6 +664,80 @@ private fun AppNav(
                     onBack = { navController.popBackStack() },
                 )
             }
+            composable(ROUTE_TORRENT) {
+                com.hyperdm.app.features.torrent.TorrentScreen(
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(ROUTE_READER) { entry ->
+                val tabId = entry.arguments?.getString("tabId").orEmpty()
+                val readerVm: ReaderViewModel = viewModel(
+                    factory = object : ViewModelProvider.Factory {
+                        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                            @Suppress("UNCHECKED_CAST")
+                            return ReaderViewModel(
+                                controller = readerController,
+                                extractionPort = readerExtractionPort,
+                                tts = readerTts,
+                            ) as T
+                        }
+                    },
+                )
+                val state by readerVm.state.collectAsStateWithLifecycle()
+                LaunchedEffect(tabId) { readerVm.open(tabId) }
+                ReaderScreen(
+                    state = state,
+                    callbacks = ReaderScreenCallbacks(
+                        onClose = { readerVm.close(); navController.popBackStack() },
+                        onRetry = readerVm::retry,
+                        onToggleSearch = readerVm::toggleSearch,
+                        onSearchQueryChange = { readerVm.find(it) },
+                        onSearchNext = { readerVm.nextMatch() },
+                        onSearchPrevious = { readerVm.previousMatch() },
+                        onFontIncrease = readerVm::increaseFontSize,
+                        onFontDecrease = readerVm::decreaseFontSize,
+                        onThemeChange = readerVm::setTheme,
+                        onTextAlignChange = readerVm::setTextAlign,
+                        onLineSpacingIncrease = readerVm::increaseLineSpacing,
+                        onLineSpacingDecrease = readerVm::decreaseLineSpacing,
+                        onReadAloud = readerVm::startReadAloud,
+                        onPauseReadAloud = readerVm::pauseReadAloud,
+                        onResumeReadAloud = readerVm::resumeReadAloud,
+                        onStopReadAloud = readerVm::stopReadAloud,
+                        onSave = { readerVm.save() },
+                    ),
+                )
+            }
+            composable(ROUTE_VAULT) {
+                val lockSession = remember { VaultLockManagerSession(vaultLockManager) }
+                val transferPort = remember { StorageVaultTransferPort() }
+                val vaultVm: VaultViewModel = viewModel(
+                    factory = VaultViewModel.factory(
+                        repository = passwordVaultRepository,
+                        lockSession = lockSession,
+                        transferPort = transferPort,
+                    ),
+                )
+                VaultScreen(viewModel = vaultVm, onBack = { navController.popBackStack() })
+            }
+            composable(USERSCRIPT_MANAGER_ROUTE) {
+                val scope = rememberCoroutineScope()
+                val managerVm = remember(userscriptRuntimePort, userscriptStoragePort, scope) {
+                    UserscriptManagerViewModel(
+                        runtime = userscriptRuntimePort,
+                        storage = userscriptStoragePort,
+                        scope = scope,
+                    )
+                }
+                UserscriptManagerEntry(
+                    viewModel = managerVm,
+                    onBack = { navController.popBackStack() },
+                    onOpenHelp = { navController.navigate(USERSCRIPT_HELP_ROUTE) },
+                )
+            }
+            composable(USERSCRIPT_HELP_ROUTE) {
+                UserscriptHelpEntry(onBack = { navController.popBackStack() })
+            }
             composable(ROUTE_SAVED_PAGES) {
                 com.hyperdm.app.features.savedpages.SavedPagesScreen(
                     onBack = { navController.popBackStack() },
@@ -633,6 +831,9 @@ private val FULLSCREEN_ROUTES = setOf(
     ROUTE_SCHEDULER,
     ROUTE_BOOKMARKS,
     ROUTE_HISTORY,
+    ROUTE_TORRENT,
+    ROUTE_READER,
+    ROUTE_VAULT,
 )
 
 private fun String?.isDetailRoute(): Boolean = this != null && this in DETAIL_ROUTES
@@ -741,6 +942,9 @@ private const val ROUTE_SAVED_PAGES = "feature/saved-pages"
 private const val ROUTE_LINK_GRABBER = "feature/link-grabber"
 private const val ROUTE_HOMEPAGE = "feature/homepage"
 private const val ROUTE_LINK_PREVIEW = "feature/link-preview"
+private const val ROUTE_TORRENT = "feature/torrent"
+private const val ROUTE_READER = "reader/{tabId}"
+private const val ROUTE_VAULT = "feature/vault"
 
 // Material motion timings, in milliseconds.
 private const val MOTION_QUICK_MS = 90

@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wave 13 password vault strings (catalog 2.13.1 - 2.13.4, worker W13-06).
+     All keys are prefixed vault_ and live in this wave-owned file; nothing here is shared with
+     other lanes. Format placeholders use positional %1$d / %2$d / %1$s for translated reordering. -->
+<resources>
+    <!-- Screen chrome -->
+    <string name="vault_title">Password vault</string>
+    <string name="vault_back">Back</string>
+    <string name="vault_more_actions">More actions</string>
+    <string name="vault_loading">Loading vault…</string>
+    <string name="vault_retry">Retry</string>
+    <string name="vault_cancel">Cancel</string>
+    <string name="vault_save">Save</string>
+    <string name="vault_close">Close</string>
+    <string name="vault_confirm">Continue</string>
+
+    <!-- List states -->
+    <string name="vault_empty_title">No saved logins yet</string>
+    <string name="vault_empty_body">Add a login to keep it on this device. Nothing is uploaded.</string>
+    <string name="vault_empty_add">Add login</string>
+    <string name="vault_load_error_title">Couldn\'t load the vault</string>
+    <string name="vault_load_error_body">The saved logins could not be read. Try again.</string>
+    <string name="vault_filtered_empty_title">No matches</string>
+    <string name="vault_filtered_empty_body">No saved logins match your search or folder.</string>
+    <string name="vault_clear_filters">Clear filters</string>
+    <string name="vault_list_count">%1$d saved logins</string>
+
+    <!-- Search, folder filter and sort -->
+    <string name="vault_search_label">Search vault</string>
+    <string name="vault_search_placeholder">Search logins</string>
+    <string name="vault_search_clear">Clear search</string>
+    <string name="vault_filter_all">All</string>
+    <string name="vault_filter_unfiled">Unfiled</string>
+    <string name="vault_sort">Sort</string>
+    <string name="vault_sort_title_asc">Title A–Z</string>
+    <string name="vault_sort_title_desc">Title Z–A</string>
+    <string name="vault_sort_site_asc">Site A–Z</string>
+    <string name="vault_sort_recently_updated">Recently updated</string>
+    <string name="vault_sort_recently_used">Recently used</string>
+
+    <!-- Entry rows and multi-account groups -->
+    <string name="vault_entry_accounts_count">%1$d accounts</string>
+    <string name="vault_entry_notes_badge">Has notes</string>
+    <string name="vault_entry_open">Edit %1$s</string>
+    <string name="vault_entry_select">Select %1$s</string>
+    <string name="vault_entry_delete">Delete %1$s</string>
+    <string name="vault_entry_add_account">Add another account for %1$s</string>
+
+    <!-- Selection mode and bulk delete -->
+    <string name="vault_selection_count">%1$d selected</string>
+    <string name="vault_selection_select_all">Select all</string>
+    <string name="vault_selection_exit">Exit selection</string>
+    <string name="vault_selection_delete">Delete selected</string>
+    <string name="vault_delete_single_title">Delete login?</string>
+    <string name="vault_delete_bulk_title">Delete %1$d logins?</string>
+    <string name="vault_delete_single_body">“%1$s” will be permanently removed from this device.</string>
+    <string name="vault_delete_bulk_body">%1$d saved logins will be permanently removed from this device.</string>
+    <string name="vault_delete_confirm">Delete</string>
+
+    <!-- Entry editor -->
+    <string name="vault_editor_new_title">New login</string>
+    <string name="vault_editor_edit_title">Edit login</string>
+    <string name="vault_editor_site_label">Site or URL</string>
+    <string name="vault_editor_title_label">Name</string>
+    <string name="vault_editor_title_placeholder">Shown in the list</string>
+    <string name="vault_editor_username_label">Username</string>
+    <string name="vault_editor_password_label">Password</string>
+    <string name="vault_editor_notes_label">Notes</string>
+    <string name="vault_editor_folder_label">Folder</string>
+    <string name="vault_editor_folder_none">No folder</string>
+    <string name="vault_editor_show_password">Show password</string>
+    <string name="vault_editor_hide_password">Hide password</string>
+    <string name="vault_editor_generate">Generate password</string>
+    <string name="vault_editor_saving">Saving…</string>
+    <string name="vault_editor_error_site_required">Enter a site or URL.</string>
+    <string name="vault_editor_error_save_failed">Couldn\'t save this login. Try again.</string>
+    <string name="vault_password_hidden">••••••••</string>
+    <string name="vault_strength_label">Strength: %1$s</string>
+    <string name="vault_strength_very_weak">Very weak</string>
+    <string name="vault_strength_weak">Weak</string>
+    <string name="vault_strength_fair">Fair</string>
+    <string name="vault_strength_good">Good</string>
+    <string name="vault_strength_strong">Strong</string>
+    <string name="vault_issue_too_short">too short</string>
+    <string name="vault_issue_too_long">too long</string>
+    <string name="vault_issue_missing_lowercase">add a lowercase letter</string>
+    <string name="vault_issue_missing_uppercase">add an uppercase letter</string>
+    <string name="vault_issue_missing_digit">add a digit</string>
+    <string name="vault_issue_missing_symbol">add a symbol</string>
+    <string name="vault_password_issues">Improve: %1$s</string>
+
+    <!-- Password generator -->
+    <string name="vault_generator_title">Password generator</string>
+    <string name="vault_generator_length">Length: %1$d</string>
+    <string name="vault_generator_length_decrease">Decrease length</string>
+    <string name="vault_generator_length_increase">Increase length</string>
+    <string name="vault_generator_lowercase">Lowercase (a–z)</string>
+    <string name="vault_generator_uppercase">Uppercase (A–Z)</string>
+    <string name="vault_generator_digits">Digits (0–9)</string>
+    <string name="vault_generator_symbols">Symbols (!@#$…)</string>
+    <string name="vault_generator_exclude_ambiguous">Avoid look-alike characters (Il1O0o)</string>
+    <string name="vault_generator_regenerate">Generate another</string>
+    <string name="vault_generator_use">Use this password</string>
+    <string name="vault_generator_show">Show generated password</string>
+    <string name="vault_generator_hide">Hide generated password</string>
+    <string name="vault_generator_entropy">Estimated entropy: %1$d bits</string>
+    <string name="vault_generator_preview_hidden">Tap show to reveal the generated password</string>
+    <string name="vault_generator_error_no_class">Select at least one character type.</string>
+    <string name="vault_generator_error_invalid">These options cannot generate a password.</string>
+    <string name="vault_generator_close">Close generator</string>
+
+    <!-- Lock screen -->
+    <string name="vault_lock_title">Vault locked</string>
+    <string name="vault_lock_subtitle">Unlock to view your saved logins.</string>
+    <string name="vault_lock_pin_label">Vault PIN</string>
+    <string name="vault_lock_unlock">Unlock</string>
+    <string name="vault_lock_unlock_biometric">Unlock with biometrics</string>
+    <string name="vault_lock_now">Lock vault</string>
+    <string name="vault_lock_feedback_pin_required">Enter your PIN.</string>
+    <string name="vault_lock_feedback_incorrect">Incorrect PIN. %1$d attempts left.</string>
+    <string name="vault_lock_feedback_locked_out">Too many attempts. Try again in %1$d s.</string>
+    <string name="vault_lock_feedback_locked_out_short">Too many attempts. Try again shortly.</string>
+    <string name="vault_lock_feedback_policy">PIN rejected: %1$s</string>
+    <string name="vault_lock_feedback_biometric_not_enabled">Biometric unlock is not enabled.</string>
+    <string name="vault_lock_feedback_biometric_unavailable">Biometrics are unavailable on this device.</string>
+    <string name="vault_lock_feedback_biometric_failed">Biometric unlock failed. Use your PIN.</string>
+    <string name="vault_lock_feedback_biometric_canceled">Biometric prompt cancelled.</string>
+    <string name="vault_lock_feedback_failed">Unlock failed. Try again.</string>
+    <string name="vault_lock_policy_too_short">too short</string>
+    <string name="vault_lock_policy_too_long">too long</string>
+    <string name="vault_lock_policy_non_digit">digits only</string>
+    <string name="vault_lock_policy_trivial">too easy to guess</string>
+
+    <!-- Export / import via the W13-04 CSV and W13-05 encrypted backup codecs -->
+    <string name="vault_menu_export_csv">Export CSV (plain text)…</string>
+    <string name="vault_menu_export_backup">Export encrypted backup…</string>
+    <string name="vault_menu_import_csv">Import CSV…</string>
+    <string name="vault_menu_import_backup">Import encrypted backup…</string>
+    <string name="vault_export_csv_title">Export as plain CSV?</string>
+    <string name="vault_export_csv_body">A CSV file is not encrypted. Anyone who opens it can read your passwords. Store it somewhere safe and delete it after use.</string>
+    <string name="vault_export_backup_title">Encrypt backup</string>
+    <string name="vault_export_backup_body">Choose a password for the backup file. You will need it to restore. At least 8 characters.</string>
+    <string name="vault_import_backup_title">Backup password</string>
+    <string name="vault_import_backup_body">Enter the password used when this backup was created.</string>
+    <string name="vault_backup_password_label">Backup password</string>
+    <string name="vault_export_csv_file_name">hyperdm-vault.csv</string>
+    <string name="vault_export_backup_file_name">hyperdm-vault-backup.hvault</string>
+
+    <!-- Transient messages -->
+    <string name="vault_message_saved">Saved “%1$s”</string>
+    <string name="vault_message_deleted_one">Login deleted</string>
+    <string name="vault_message_deleted_many">%1$d logins deleted</string>
+    <string name="vault_message_imported">Imported %1$d logins</string>
+    <string name="vault_message_imported_skipped">Imported %1$d logins, skipped %2$d rows</string>
+    <string name="vault_message_export_ready_csv">CSV exported (%1$d logins)</string>
+    <string name="vault_message_export_ready_backup">Encrypted backup exported (%1$d logins)</string>
+    <string name="vault_error_load">Couldn\'t load the vault.</string>
+    <string name="vault_error_save">Couldn\'t save the login.</string>
+    <string name="vault_error_delete">Couldn\'t delete the login.</string>
+    <string name="vault_error_entry_not_found">That login no longer exists.</string>
+    <string name="vault_error_import_failed">Import failed.</string>
+    <string name="vault_error_export_failed">Export failed.</string>
+    <string name="vault_error_empty_input">The file is empty.</string>
+    <string name="vault_error_unrecognized_format">That CSV format isn\'t recognized.</string>
+    <string name="vault_error_malformed_input">The file is damaged or malformed.</string>
+    <string name="vault_error_too_large">The file is too large.</string>
+    <string name="vault_error_password_required">Enter a password.</string>
+    <string name="vault_error_weak_password">The backup password must be at least 8 characters.</string>
+    <string name="vault_error_wrong_password_or_corrupt">Wrong password, or the backup is damaged.</string>
+    <string name="vault_error_unsupported_format">This format can\'t be exported.</string>
+    <string name="vault_error_crypto_unavailable">Encryption isn\'t available on this device.</string>
+    <string name="vault_error_transfer_failed">The operation couldn\'t be completed.</string>
+    <!-- Captain integration: settings hub entry (W13-06). -->
+    <string name="vault_settings_subtitle">Saved logins kept on this device, password generator and encrypted backup</string>
+    <string name="vault_settings_keyword">passwords</string>
+</resources>

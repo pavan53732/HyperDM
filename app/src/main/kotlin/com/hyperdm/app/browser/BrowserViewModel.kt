@@ -22,6 +22,10 @@ import com.hyperdm.app.downloads.toSheetTally
 import com.hyperdm.browser.chrome.BrowserPreferences
 import com.hyperdm.browser.chrome.BrowserPreferencesEditor
 import com.hyperdm.browser.chrome.BrowserPreferencesProvider
+import com.hyperdm.browser.chrome.CloudflareDecision
+import com.hyperdm.browser.chrome.CloudflareHelper
+import com.hyperdm.browser.chrome.CloudflarePageInput
+import com.hyperdm.browser.chrome.CloudflareRetryState
 import com.hyperdm.browser.chrome.TabSwipeDirection
 import com.hyperdm.browser.chrome.adjacentTabId
 import com.hyperdm.browser.chrome.resolveDesktopMode
@@ -122,6 +126,14 @@ import java.util.UUID
 import javax.inject.Inject
 import kotlin.coroutines.coroutineContext
 
+/** Bounded "Fix Cloudflare issue" state surfaced to the browser overflow menu (2.1.24). */
+data class CloudflareFixState(
+    val waiting: Boolean = false,
+    val secondsRemaining: Int = 0,
+    val giveUp: Boolean = false,
+    val notDetected: Boolean = false,
+)
+
 @HiltViewModel
 class BrowserViewModel @Inject constructor(
     application: Application,
@@ -144,6 +156,8 @@ class BrowserViewModel @Inject constructor(
     private val transferPreferences: TransferPreferencesProvider,
     private val detectionPrefs: DetectionPreferencesProvider,
     private val history: com.hyperdm.browser.manage.BrowserHistory,
+    private val autofillPromptVaultPort: com.hyperdm.app.features.vault.AutofillPromptVaultPort,
+    private val autofillNeverPromptStore: com.hyperdm.app.features.vault.AutofillNeverPromptStore,
 ) : AndroidViewModel(application) {
 
     private val discovery = com.hyperdm.media.discovery.DiscoveryStore()
@@ -178,6 +192,40 @@ class BrowserViewModel @Inject constructor(
     }
 
     fun hasClearOnExitSelection(): Boolean = privacy.state.value.hasClearOnExitSelection()
+
+    /**
+     * Wave 13 save/update prompt (W13-08): a credential captured from a submitted login form
+     * (W13-07 bridge + form-submission capture) is offered here. The pending plaintext lives
+     * only in this state machine; no prompt state, log or `toString()` carries it.
+     */
+    private val autofillPromptMachine = com.hyperdm.app.features.vault.AutofillPromptStateMachine(
+        vault = autofillPromptVaultPort,
+        neverPromptStore = autofillNeverPromptStore,
+    )
+
+    /** Observable prompt state rendered by `AutofillPromptSheet` over the browser screen. */
+    val autofillPromptState: StateFlow<com.hyperdm.app.features.vault.AutofillPromptState> =
+        autofillPromptMachine.state
+
+    /** Save / Update / Try again on the prompt. */
+    fun confirmAutofillPrompt() {
+        viewModelScope.launch { autofillPromptMachine.confirm() }
+    }
+
+    /** Not now / Close / Done on the prompt; nothing is saved by a dismissal. */
+    fun dismissAutofillPrompt() {
+        autofillPromptMachine.dismiss()
+    }
+
+    /** Toggle inside the prompt: remember "never prompt for this site" with the save. */
+    fun setAutofillNeverPromptSelected(selected: Boolean) {
+        autofillPromptMachine.setNeverPromptSelected(selected)
+    }
+
+    /** "Never for this site": persist suppression for the exact origin without saving. */
+    fun neverPromptAutofillForSite() {
+        viewModelScope.launch { autofillPromptMachine.neverPromptForSite() }
+    }
 
     override fun onCleared() {
         if (com.hyperdm.browser.protection.BrowserExtensionPort.hideRuleCreator === hideRuleCallback) {
@@ -362,6 +410,32 @@ class BrowserViewModel @Inject constructor(
     val aiRankingStatus: StateFlow<String?> = _aiRankingStatus.asStateFlow()
 
     init {
+        // Wave 13 save/update prompt (W13-08): offer credentials the bridge captured from a
+        // submitted login form. The bridge validates the HTTPS top-level form before emitting.
+        viewModelScope.launch {
+            browser.autofillCaptures.collect { capture ->
+                autofillPromptMachine.offer(
+                    com.hyperdm.app.features.vault.AutofillPromptCredential(
+                        tabId = capture.tabId,
+                        origin = capture.origin,
+                        username = capture.username,
+                        password = capture.revealPassword(),
+                    ),
+                )
+            }
+        }
+        // A prompt belongs to the page that captured it; switching tabs drops it.
+        viewModelScope.launch {
+            selectedTab.map { it?.tabId }.distinctUntilChanged().collect {
+                autofillPromptMachine.reset()
+            }
+        }
+        // Cloudflare helper (2.1.24): drop back-off progress once a normal page is shown.
+        viewModelScope.launch {
+            selectedPage.collect { page ->
+                if (page != null) resetCloudflareFixIfNormal(page.title, page.url)
+            }
+        }
         // Wave 7 privacy/filter publication. Declared after every field it touches:
         // _selectedEngine and privacy are only readable from this point onward.
         viewModelScope.launch {
@@ -790,6 +864,72 @@ class BrowserViewModel @Inject constructor(
     fun goBack() = selectedEngine.value?.goBack()
     fun goForward() = selectedEngine.value?.goForward()
     fun reload() = selectedEngine.value?.reload()
+
+    // ---------------------------------------------------------------- Cloudflare helper
+
+    private val _cloudflareFix = MutableStateFlow(CloudflareFixState())
+
+    /** Bounded "Fix Cloudflare issue" back-off state for the browser overflow menu (2.1.24). */
+    val cloudflareFix: StateFlow<CloudflareFixState> = _cloudflareFix.asStateFlow()
+    private var cloudflareRetryState = CloudflareRetryState()
+    private var cloudflareJob: Job? = null
+
+    /**
+     * User-requested "Fix Cloudflare issue": reloads the page after the helper's bounded back-off
+     * (5 s, 10 s, 20 s, capped at 60 s total). It never solves or bypasses the challenge; the user
+     * still completes any interactive check in the page.
+     */
+    fun fixCloudflare(title: String, url: String) {
+        cloudflareJob?.cancel()
+        when (
+            val decision = CloudflareHelper.decide(
+                CloudflarePageInput(title, url),
+                cloudflareRetryState,
+            )
+        ) {
+            is CloudflareDecision.WaitThenReload -> {
+                cloudflareRetryState = decision.nextState
+                val delayMs = decision.delayMs
+                _cloudflareFix.value = CloudflareFixState(
+                    waiting = true,
+                    secondsRemaining = ((delayMs + 999L) / 1000L).toInt(),
+                )
+                cloudflareJob = viewModelScope.launch {
+                    var remaining = delayMs
+                    while (remaining > 0L) {
+                        _cloudflareFix.value = CloudflareFixState(
+                            waiting = true,
+                            secondsRemaining = ((remaining + 999L) / 1000L).toInt(),
+                        )
+                        val step = minOf(1_000L, remaining)
+                        delay(step)
+                        remaining -= step
+                    }
+                    _cloudflareFix.value = CloudflareFixState(waiting = false)
+                    reload()
+                }
+            }
+            is CloudflareDecision.Stop -> {
+                cloudflareRetryState = decision.state
+                _cloudflareFix.value = CloudflareFixState(giveUp = true)
+            }
+            is CloudflareDecision.NoAction -> {
+                cloudflareRetryState = CloudflareRetryState()
+                _cloudflareFix.value = CloudflareFixState(notDetected = true)
+            }
+        }
+    }
+
+    /** Clears back-off progress once the selected page is no longer a Cloudflare check. */
+    fun resetCloudflareFixIfNormal(title: String, url: String) {
+        if (!CloudflareHelper.isCloudflareChallenge(CloudflarePageInput(title, url))) {
+            cloudflareJob?.cancel()
+            cloudflareRetryState = CloudflareRetryState()
+            if (_cloudflareFix.value != CloudflareFixState()) {
+                _cloudflareFix.value = CloudflareFixState()
+            }
+        }
+    }
 
     // ---------------------------------------------------------------------------- downloads
 

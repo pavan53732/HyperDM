@@ -38,6 +38,7 @@
     <string name="downloads_action_sort">Sort downloads</string>
     <string name="downloads_action_open_browser">Open browser</string>
     <string name="downloads_action_add_torrent">Add torrent link</string>
+    <string name="settings_torrents_subtitle">Torrent downloads, magnet links and .torrent files</string>
     <string name="downloads_action_more">More options</string>
     <string name="downloads_search_placeholder">Search by name or site</string>
     <string name="downloads_search_clear">Clear search</string>

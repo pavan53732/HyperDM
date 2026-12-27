@@ -41,7 +41,7 @@ object DownloadFilename {
     private const val MAX_UTF8_BYTES = 255
 
     fun sanitize(raw: String, fallback: String = "download"): String {
-        val cleaned = raw.map { char ->
+        val cleaned = removeInvisibleFormatting(raw).map { char ->
             if (char in forbidden || char.isISOControl()) ' ' else char
         }.joinToString("").replace(Regex("\\s+"), " ").trim(' ', '.')
         if (cleaned.isEmpty()) {
@@ -105,11 +105,49 @@ object DownloadFilename {
         val budget = MAX_UTF8_BYTES - suffix.toByteArray(Charsets.UTF_8).size
         if (budget <= 0) return null
         val kept = StringBuilder()
-        for (char in stem) {
-            if ((kept.toString() + char).toByteArray(Charsets.UTF_8).size > budget) break
-            kept.append(char)
+        var used = 0
+        var index = 0
+        while (index < stem.length) {
+            val codePoint = stem.codePointAt(index)
+            // A surrogate here can only be unpaired: never copy an invalid code point.
+            if (Character.getType(codePoint) == Character.SURROGATE.toInt()) break
+            val size = utf8Size(codePoint)
+            if (used + size > budget) break
+            kept.appendCodePoint(codePoint)
+            used += size
+            index += Character.charCount(codePoint)
         }
-        return kept.toString().takeIf { it.isNotEmpty() }?.plus(suffix)
+        val trimmed = kept.toString().trimEnd(' ', '.')
+        return trimmed.takeIf { it.isNotEmpty() }?.plus(suffix)
+    }
+
+    /** UTF-8 length of one valid Unicode code point. */
+    private fun utf8Size(codePoint: Int): Int = when {
+        codePoint < 0x80 -> 1
+        codePoint < 0x800 -> 2
+        codePoint < 0x10000 -> 3
+        else -> 4
+    }
+
+    /**
+     * Removes Unicode format controls (Cf: bidi overrides, zero-width and isolate characters,
+     * soft hyphen, BOM, language tags) and line/paragraph separators, plus any unpaired UTF-16
+     * surrogate. Ordinary letters, digits, emoji and other legal filename characters are kept.
+     */
+    private fun removeInvisibleFormatting(raw: String): String {
+        val out = StringBuilder(raw.length)
+        var index = 0
+        while (index < raw.length) {
+            val codePoint = raw.codePointAt(index)
+            val type = Character.getType(codePoint)
+            val hidden = type == Character.FORMAT.toInt() ||
+                type == Character.SURROGATE.toInt() ||
+                type == Character.LINE_SEPARATOR.toInt() ||
+                type == Character.PARAGRAPH_SEPARATOR.toInt()
+            if (!hidden) out.appendCodePoint(codePoint)
+            index += Character.charCount(codePoint)
+        }
+        return out.toString()
     }
 }
 

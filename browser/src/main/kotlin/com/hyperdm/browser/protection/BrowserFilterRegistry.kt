@@ -23,7 +23,7 @@ data class BrowserFilterSnapshot(
 ) {
     fun networkDecision(url: String, siteEnabled: Boolean): BrowserFilterRule? {
         if (!siteEnabled) return null
-        val uri = try { URI(url) } catch (_: IllegalArgumentException) { return null }
+        val uri = try { URI(url) } catch (_: java.net.URISyntaxException) { return null }
         if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host == null) return null
         val rules = network.filter { hostMatches(uri.host, it.hostPattern) && pathMatches(uri.rawPath.orEmpty(), it.pathPattern) }
         return rules.lastOrNull { it.allow } ?: rules.lastOrNull { !it.allow }
@@ -95,7 +95,7 @@ class BrowserFilterMessageHandler(
         val source = tabUrl?.takeIf { it.length <= 8192 } ?: return null
         val site = siteKey(source) ?: return null
         val match = registry.snapshot.networkDecision(url, callbacks.networkEnabled(site)) ?: return null
-        val host = try { URI(url).host } catch (_: IllegalArgumentException) { null } ?: return null
+        val host = try { URI(url).host } catch (_: java.net.URISyntaxException) { null } ?: return null
         val result = BrowserFilterMatch(host, match.original.take(500), match.sourceName.take(100))
         if (!match.allow) {
             tabId?.let { callbacks.onBlocked(it, result) }
@@ -114,7 +114,7 @@ class BrowserFilterMessageHandler(
 fun browserPolicyLabel(url: String): String? = try {
     val uri = URI(url)
     if (uri.scheme in setOf("http", "https")) uri.host?.lowercase() else null
-} catch (_: IllegalArgumentException) { null }
+} catch (_: java.net.URISyntaxException) { null }
 
 /** Source provenance replaces URL-only block records; all existing constructors remain source-compatible. */
 fun BlockReason.resourceKind(): String = when (this) {

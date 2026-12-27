@@ -99,6 +99,9 @@ object SettingsItemIds {
     const val HOMEPAGE = "homepage"
     const val SAVED_PAGES = "saved-pages"
     const val BACKUP = "backup"
+    const val TORRENTS = "torrents"
+    const val USERSCRIPTS = "userscripts"
+    const val VAULT = "vault"
 }
 
 /** Section headings, in display order. */
@@ -170,6 +173,12 @@ fun settingsItems(versionLabel: String = "HyperDM"): List<SettingsItem> = listOf
         keywords = listOf(UiText.of(R.string.w10_keyword_adblock)),
     ),
     SettingsItem(
+        id = SettingsItemIds.USERSCRIPTS,
+        title = UiText.of(R.string.usr_title),
+        subtitle = UiText.of(R.string.usr_shortcut_long_label),
+        group = SettingsGroups.BROWSING,
+    ),
+    SettingsItem(
         id = SettingsItemIds.SAVE_LOCATION,
         title = UiText.of(R.string.settings_save_location_title),
         subtitle = UiText.of(R.string.settings_save_location_subtitle),
@@ -181,6 +190,12 @@ fun settingsItems(versionLabel: String = "HyperDM"): List<SettingsItem> = listOf
         subtitle = UiText.of(R.string.settings_transfers_subtitle),
         group = SettingsGroups.DOWNLOADS,
         keywords = listOf(UiText.of(R.string.w10_keyword_segments)),
+    ),
+    SettingsItem(
+        id = SettingsItemIds.TORRENTS,
+        title = UiText.of(R.string.w11_title),
+        subtitle = UiText.of(R.string.settings_torrents_subtitle),
+        group = SettingsGroups.DOWNLOADS,
     ),
     SettingsItem(
         id = SettingsItemIds.THEMES,
@@ -243,6 +258,13 @@ fun settingsItems(versionLabel: String = "HyperDM"): List<SettingsItem> = listOf
         title = UiText.of(R.string.wave8_bk_title),
         subtitle = UiText.of(R.string.wave8_bk_settings_subtitle),
         group = SettingsGroups.GENERAL,
+    ),
+    SettingsItem(
+        id = SettingsItemIds.VAULT,
+        title = UiText.of(R.string.vault_title),
+        subtitle = UiText.of(R.string.vault_settings_subtitle),
+        group = SettingsGroups.GENERAL,
+        keywords = listOf(UiText.of(R.string.vault_settings_keyword)),
     ),
     SettingsItem(
         id = SettingsItemIds.VERSION,
@@ -321,6 +343,9 @@ fun SettingsHubScreen(
     onOpenHomepage: () -> Unit = {},
     onOpenSavedPages: () -> Unit = {},
     onOpenBackup: () -> Unit = {},
+    onOpenTorrents: () -> Unit = {},
+    onOpenUserscripts: () -> Unit = {},
+    onOpenVault: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var detail by rememberSaveable { mutableStateOf<String?>(null) }
@@ -341,6 +366,9 @@ fun SettingsHubScreen(
         onOpenHomepage,
         onOpenSavedPages,
         onOpenBackup,
+        onOpenTorrents,
+        onOpenUserscripts,
+        onOpenVault,
     ) {
         mapOf(
             SettingsItemIds.AI_RANKING to onOpenAiRanking,
@@ -357,6 +385,9 @@ fun SettingsHubScreen(
             SettingsItemIds.HOMEPAGE to onOpenHomepage,
             SettingsItemIds.SAVED_PAGES to onOpenSavedPages,
             SettingsItemIds.BACKUP to onOpenBackup,
+            SettingsItemIds.TORRENTS to onOpenTorrents,
+            SettingsItemIds.USERSCRIPTS to onOpenUserscripts,
+            SettingsItemIds.VAULT to onOpenVault,
         )
     }
 
