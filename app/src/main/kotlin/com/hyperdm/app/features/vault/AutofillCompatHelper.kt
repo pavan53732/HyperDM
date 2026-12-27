@@ -18,8 +18,29 @@ import java.util.Locale
  * What "compat" means here:
  *  - [AutofillHint] is the closed vocabulary of hint tokens HyperDM emits. It covers every
  *    W13-07 field role one-to-one: `username`, `password` and the `newPassword` token Bitwarden
- *    (and other providers) need to offer a signup / password-generator suggestion. GeckoView
- *    itself only ever emits `username`, `password` and `emailAddress` for its virtual nodes.
+ *    (and other providers) need to offer a signup / password-generator suggestion.
+ *
+ * ## GeckoView API contract gap (W13-12)
+ *
+ * GeckoView 161 (`org.mozilla.geckoview.Autofill.Session#fillViewStructure`, bytecode helper
+ * `hintFromBundle`, verified by `javap` on the cached
+ * `geckoview-161.0.20261118180411.aar`, recorded in `_handoff/W13-09-report.md` lines 88-94)
+ * maps its own hint constants `0..3` to only `emailAddress`, `password`, `url` and `username` on
+ * the `ViewStructure`. `Autofill.Node` exposes `getHint()`, but the GeckoView API has no
+ * new-password hint at all: **`newPassword` is never emitted by GeckoView**. A provider relying
+ * on GeckoView alone therefore sees a signup / change-password field as a plain `password` (or
+ * nothing).
+ *
+ * Fallback implemented in HyperDM (no parity claimed): the `autofill.js` content script
+ * classifies `newPassword` fields from the page DOM (`autocomplete=new-password`, the
+ * `current-password` token, or a group of two or more password boxes; `passwordKind` in
+ * `autofill.js`) and reports them as the W13-07 `AutofillFieldKind.NEW_PASSWORD`. On form
+ * submit it posts `newPasswordSubmitted` (W13-12); the bridge accepts it only for the active
+ * top-level HTTPS document that reported the form and turns it into an
+ * `AutofillCapture(kind = NEW_PASSWORD)` for the vault save prompt. For the Android Autofill
+ * structure, [AutofillCompatHelper.resolveHintForNode] prefers the W13-07 kind (the only source
+ * of `newPassword`), then the author's `autocomplete` token, then GeckoView's own hint tokens,
+ * then `type`. Without a W13-07 detection, only `username` and `password` hints are derivable.
  *  - [AutofillCompatHelper.buildPlan] turns the origin-checked form detection of W13-07 into a
  *    pure [AutofillViewStructurePlan]: a document -> form -> field tree carrying virtual ids,
  *    roles, platform class names and hints.
@@ -28,6 +49,36 @@ import java.util.Locale
  *  - [AutofillCompatHelper.importantForAutofillFor] pins the `importantForAutofill` values the
  *    Android wiring must set on the browser container (`YES`) and on vault-private views
  *    (`NO_EXCLUDE_DESCENDANTS`, so a third-party provider never sees the master password field).
+ *
+ * ## Integration status and residual limitation (Captain, W13-09 closure)
+ *
+ * Wired in production: [AutofillCompatHelper.importantForAutofillFor] on the `GeckoView`
+ * (`YES`, plus `setAutofillEnabled(true)`, in `BrowserScreen`) and on the vault root
+ * (`NO_EXCLUDE_DESCENDANTS`, in `VaultScreen`).
+ *
+ * Pinning-only: [buildPlan] and [applyPlan] have **no production call site**. They are a
+ * verified pure contract (`AutofillCompatHelperTest`) and are deliberately NOT presented as a
+ * wired feature.
+ *
+ * Why (evidence from the pinned engine, `org.mozilla.geckoview:geckoview:161.0.20261118180411`):
+ *  - Android requests the browser's virtual tree through
+ *    `GeckoView.onProvideAutofillVirtualStructure(ViewStructure, int)`; GeckoView fills that
+ *    framework-owned `ViewStructure` itself through its package-private `Autofill.Support` /
+ *    `Autofill.Session.fillViewStructure(View, ViewStructure, int)` path.
+ *  - The public surface on `GeckoSession` is `setAutofillDelegate(Autofill.Delegate)`,
+ *    `getAutofillDelegate()` and `getAutofillSession()`. The delegate only observes node events
+ *    (`onNodeFocus`, `onNodeAdd`, `onSessionCommit`, ...); it cannot write hints into the
+ *    provider-visible `ViewStructure`.
+ *  - `Autofill.Session.fillViewStructure(...)` needs an embedder-owned `View`/`ViewStructure`,
+ *    which the framework never hands to the app for the browser content view, and while
+ *    `GeckoView` is the autofill target (it owns the view id providers use) there is no public
+ *    hook to replace or extend its fill.
+ *
+ * Consequence: third-party Android autofill providers see GeckoView's own node hints (derived
+ * from HTML `autocomplete`/`type`), not HyperDM's W13-07 classification with the `newPassword`
+ * token. Catalog item 2.13.5 stays open until a `GeckoView` subclass we own can override
+ * `onProvideAutofillVirtualStructure` without colliding with GeckoView's fill, or upstream
+ * exposes an embedder fill hook. See `_handoff/W13-09-limitation-note.md`.
  *
  * Security invariants (each asserted by `AutofillCompatHelperTest`):
  *  - hints only: no field *value* is accepted, stored or forwarded anywhere in this layer;
@@ -96,6 +147,23 @@ enum class AutofillHint(
         /** Reverse lookup for a platform hint token. Returns `null` for any unknown token. */
         fun fromHintValue(value: String): AutofillHint? =
             entries.firstOrNull { it.hintValue == value }
+
+        /**
+         * Maps one GeckoView `ViewStructure` autofill hint token (the strings
+         * `Autofill.Session#fillViewStructure` writes via `hintFromBundle`) to a HyperDM hint.
+         *
+         * GeckoView 161 only emits `emailAddress`, `password`, `url` and `username`; it never
+         * emits a new-password hint, so [NEW_PASSWORD] can never be returned from this mapping.
+         * `emailAddress` is an account identifier and maps to [USERNAME] (HyperDM's closed
+         * vocabulary deliberately keeps the platform's `emailAddress` token out); `url` and any
+         * unknown token yield `null`. Matching is exact and case-sensitive, like
+         * [fromHintValue].
+         */
+        fun fromGeckoViewHintToken(token: String): AutofillHint? = when (token) {
+            "username", "emailAddress" -> USERNAME
+            "password" -> PASSWORD
+            else -> null
+        }
     }
 }
 
@@ -330,6 +398,44 @@ object AutofillCompatHelper {
     fun hintForGeckoViewNode(tag: String, attributes: Map<String, String>): AutofillHint? {
         if (normalizeTag(tag) == null) return null
         return classifyHtmlHints(attributes)
+    }
+
+    /**
+     * Resolves the hint for one field node, in priority order:
+     *
+     *  1. [detectedKind] — the W13-07 page-side classification from `autofill.js`. This is the
+     *     only source that can yield [AutofillHint.NEW_PASSWORD], because GeckoView never emits
+     *     a new-password hint (see the file header). It also covers the two-password-box signup
+     *     heuristic that no HTML attribute states explicitly.
+     *  2. An explicit `autocomplete` attribute, honouring the author's declaration: on an editable
+     *     tag, `new-password` -> [AutofillHint.NEW_PASSWORD], `current-password` ->
+     *     [AutofillHint.PASSWORD], `username` / `email` -> [AutofillHint.USERNAME]; any other
+     *     token (including `off`) is an opt-out and yields `null` without falling through.
+     *  3. [geckoViewHintTokens] — GeckoView's own `Autofill.Node#getHint()` tokens via
+     *     [AutofillHint.fromGeckoViewHintToken]. These can only ever produce `username` or
+     *     `password`.
+     *  4. `type`-only HTML classification (`password` / `email`).
+     *
+     * Non-editable tags (anything but `input` / `textarea`) always yield `null` unless a W13-07
+     * detection exists for the field. No field value, page text or unknown attribute is read.
+     */
+    fun resolveHintForNode(
+        detectedKind: AutofillFieldKind?,
+        tag: String,
+        attributes: Map<String, String>,
+        geckoViewHintTokens: List<String> = emptyList(),
+    ): AutofillHint? {
+        if (detectedKind != null) return AutofillHint.forFieldKind(detectedKind)
+        val editable = normalizeTag(tag) != null
+        val sanitized = sanitizeHtmlAttributes(attributes)
+        if (sanitized.containsKey("autocomplete")) {
+            return if (editable) classifyHtmlHints(attributes) else null
+        }
+        for (token in geckoViewHintTokens) {
+            val hint = AutofillHint.fromGeckoViewHintToken(token)
+            if (hint != null) return hint
+        }
+        return if (editable) classifyHtmlHints(attributes) else null
     }
 
     /**

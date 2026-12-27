@@ -36,6 +36,10 @@ fun interface AutofillTransport {
  *    identical to the active document origin.
  *  - Only username and current-password fields are filled; `newPassword` fields are detected
  *    and reported but never written with a saved credential.
+ *  - Capture on form submit reports the typed login credential (`formSubmitted`) or the typed
+ *    signup / change-password credential (`newPasswordSubmitted`, W13-12) for the exact active
+ *    HTTPS document. GeckoView's autofill hints never emit `newPassword`, so the page-side
+ *    classification in `autofill.js` is the only source for those fields.
  *  - Nothing in this class logs, prints or emits credential values, page URLs or page content.
  *    Every public operation returns an [AutofillResult]; no public function throws.
  */
@@ -97,6 +101,8 @@ class AutofillBridge(
                     is AutofillBridgeMessage.Inbound.FormDetected -> onFormDetected(message, context)
                     is AutofillBridgeMessage.Inbound.FillAcknowledged -> onFillAcknowledged(message, context)
                     is AutofillBridgeMessage.Inbound.FormSubmitted -> onFormSubmitted(message, context)
+                    is AutofillBridgeMessage.Inbound.NewPasswordSubmitted ->
+                        onNewPasswordSubmitted(message, context)
                 }
             }
         } catch (failure: AutofillProtocolException) {
@@ -332,55 +338,134 @@ class AutofillBridge(
     }
 
     /**
-     * Accepts credentials typed into a submitted login form and hands them to [captures].
+     * Accepts credentials typed into a submitted login form and hands them to [captures] as
+     * [AutofillCaptureKind.PASSWORD].
      *
      * Only accepted for the active top-level HTTPS document that handshaked with
      * `documentReady`, for a form that document already reported, and only when that form is a
      * login form: it must offer a username and a current-password field and no `newPassword`
-     * field (signup / change-password forms are never captured). The origin comes from the native
-     * page context, never from the page script.
+     * field. A signup / change-password form (any `newPassword` field) is refused here and is
+     * accepted only through [onNewPasswordSubmitted]. The origin comes from the native page
+     * context, never from the page script.
      */
     private fun onFormSubmitted(
         message: AutofillBridgeMessage.Inbound.FormSubmitted,
         context: AutofillPageContext,
     ): AutofillResult<AutofillInboundOutcome> {
+        val document = when (
+            val resolved = resolveCaptureDocument(message.documentToken, message.formId, context)
+        ) {
+            is AutofillResult.Failure -> return resolved
+            is AutofillResult.Success -> resolved.value
+        }
+        val form = document.forms.firstOrNull { it.formId == message.formId }
+            ?: return AutofillResult.Failure(AutofillError.UNKNOWN_FORM)
+        val kinds = form.fields.map { it.kind }
+        if (AutofillFieldKind.USERNAME !in kinds ||
+            AutofillFieldKind.PASSWORD !in kinds ||
+            AutofillFieldKind.NEW_PASSWORD in kinds
+        ) {
+            return AutofillResult.Failure(AutofillError.CAPTURE_NOT_ELIGIBLE)
+        }
+        return emitCapture(
+            document = document,
+            formId = message.formId,
+            username = message.username,
+            password = message.password,
+            kind = AutofillCaptureKind.PASSWORD,
+            context = context,
+        )
+    }
+
+    /**
+     * Accepts the credential typed into a submitted signup / change-password form (W13-12) and
+     * hands it to [captures] as [AutofillCaptureKind.NEW_PASSWORD].
+     *
+     * Same document, token and origin preconditions as [onFormSubmitted]. The reported form must
+     * offer a username field and at least one `newPassword` field; a plain login form (no
+     * `newPassword` field) is refused here and is accepted only through [onFormSubmitted].
+     * GeckoView's autofill hints never emit `newPassword`, so this page-side path is the only
+     * source for those fields.
+     */
+    private fun onNewPasswordSubmitted(
+        message: AutofillBridgeMessage.Inbound.NewPasswordSubmitted,
+        context: AutofillPageContext,
+    ): AutofillResult<AutofillInboundOutcome> {
+        val document = when (
+            val resolved = resolveCaptureDocument(message.documentToken, message.formId, context)
+        ) {
+            is AutofillResult.Failure -> return resolved
+            is AutofillResult.Success -> resolved.value
+        }
+        val form = document.forms.firstOrNull { it.formId == message.formId }
+            ?: return AutofillResult.Failure(AutofillError.UNKNOWN_FORM)
+        val kinds = form.fields.map { it.kind }
+        if (AutofillFieldKind.USERNAME !in kinds || AutofillFieldKind.NEW_PASSWORD !in kinds) {
+            return AutofillResult.Failure(AutofillError.CAPTURE_NOT_ELIGIBLE)
+        }
+        return emitCapture(
+            document = document,
+            formId = message.formId,
+            username = message.username,
+            password = message.password,
+            kind = AutofillCaptureKind.NEW_PASSWORD,
+            context = context,
+        )
+    }
+
+    /**
+     * Common capture gate: top-level frame, normalized HTTPS origin, and the tab's active
+     * document must match the message token and the native origin and must already have
+     * reported the form. The returned [ActiveDocument] is an immutable snapshot.
+     */
+    private fun resolveCaptureDocument(
+        documentToken: String,
+        formId: String,
+        context: AutofillPageContext,
+    ): AutofillResult<ActiveDocument> {
         if (!context.isTopLevel) return AutofillResult.Failure(AutofillError.FRAME_NOT_TOP_LEVEL)
         val origin = when (val pageOrigin = originPolicy.pageOrigin(context.pageUrl)) {
             is AutofillResult.Failure -> return pageOrigin
             is AutofillResult.Success -> pageOrigin.value
         }
         if (!origin.isSecure) return AutofillResult.Failure(AutofillError.ORIGIN_NOT_ELIGIBLE)
-        val active = synchronized(lock) {
+        return synchronized(lock) {
             val document = documents[context.tabId]
                 ?: return AutofillResult.Failure(AutofillError.NO_ACTIVE_DOCUMENT)
-            if (document.documentToken != message.documentToken || document.origin != origin) {
+            if (document.documentToken != documentToken || document.origin != origin) {
                 return AutofillResult.Failure(AutofillError.DOCUMENT_MISMATCH)
             }
-            val form = document.forms.firstOrNull { it.formId == message.formId }
-                ?: return AutofillResult.Failure(AutofillError.UNKNOWN_FORM)
-            val kinds = form.fields.map { it.kind }
-            if (AutofillFieldKind.USERNAME !in kinds ||
-                AutofillFieldKind.PASSWORD !in kinds ||
-                AutofillFieldKind.NEW_PASSWORD in kinds
-            ) {
-                return AutofillResult.Failure(AutofillError.CAPTURE_NOT_ELIGIBLE)
+            if (document.forms.none { it.formId == formId }) {
+                return AutofillResult.Failure(AutofillError.UNKNOWN_FORM)
             }
-            document
+            AutofillResult.Success(document)
         }
+    }
+
+    private fun emitCapture(
+        document: ActiveDocument,
+        formId: String,
+        username: String,
+        password: String,
+        kind: AutofillCaptureKind,
+        context: AutofillPageContext,
+    ): AutofillResult<AutofillInboundOutcome> {
         _captures.tryEmit(
             AutofillCapture(
                 tabId = context.tabId,
-                origin = active.origin,
-                username = message.username,
-                password = message.password,
+                origin = document.origin,
+                username = username,
+                password = password,
+                kind = kind,
             ),
         )
         return AutofillResult.Success(
             AutofillInboundOutcome.CredentialCaptured(
                 tabId = context.tabId,
-                origin = active.origin,
-                formId = message.formId,
-                username = message.username,
+                origin = document.origin,
+                formId = formId,
+                username = username,
+                kind = kind,
             ),
         )
     }

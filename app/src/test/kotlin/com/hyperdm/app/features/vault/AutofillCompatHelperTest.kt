@@ -467,4 +467,105 @@ class AutofillCompatHelperTest {
         AutofillCompatHelper.applyPlan(plan, session)
         assertThat(session.calls).containsExactly("open:1:DOCUMENT:android.view.View")
     }
+
+    // --- GeckoView hint gap and fallback (W13-12) ---------------------------------
+
+    @Test
+    fun `geckoview hint tokens never resolve to newPassword`() {
+        // GeckoView exposes only emailAddress, password, url and username; none of them,
+        // nor any other token, can produce NEW_PASSWORD.
+        assertThat(AutofillHint.fromGeckoViewHintToken("username")).isEqualTo(AutofillHint.USERNAME)
+        assertThat(AutofillHint.fromGeckoViewHintToken("emailAddress")).isEqualTo(AutofillHint.USERNAME)
+        assertThat(AutofillHint.fromGeckoViewHintToken("password")).isEqualTo(AutofillHint.PASSWORD)
+        assertThat(AutofillHint.fromGeckoViewHintToken("url")).isNull()
+        assertThat(AutofillHint.fromGeckoViewHintToken("newPassword")).isNull()
+        assertThat(AutofillHint.fromGeckoViewHintToken("new-password")).isNull()
+        assertThat(AutofillHint.fromGeckoViewHintToken("")).isNull()
+        for (token in listOf("username", "emailAddress", "password", "url", "newPassword")) {
+            assertThat(AutofillHint.fromGeckoViewHintToken(token))
+                .isNotEqualTo(AutofillHint.NEW_PASSWORD)
+        }
+    }
+
+    @Test
+    fun `resolveHintForNode prefers the W13-07 detection including newPassword`() {
+        // The W13-07 kind is the only source of NEW_PASSWORD for the Android structure.
+        assertThat(
+            AutofillCompatHelper.resolveHintForNode(
+                detectedKind = AutofillFieldKind.NEW_PASSWORD,
+                tag = "input",
+                attributes = mapOf("type" to "password"),
+            ),
+        ).isEqualTo(AutofillHint.NEW_PASSWORD)
+        assertThat(
+            AutofillCompatHelper.resolveHintForNode(
+                detectedKind = AutofillFieldKind.NEW_PASSWORD,
+                tag = "div",
+                attributes = emptyMap(),
+            ),
+        ).isEqualTo(AutofillHint.NEW_PASSWORD)
+        assertThat(
+            AutofillCompatHelper.resolveHintForNode(
+                detectedKind = AutofillFieldKind.PASSWORD,
+                tag = "input",
+                attributes = mapOf("autocomplete" to "new-password"),
+            ),
+        ).isEqualTo(AutofillHint.PASSWORD)
+    }
+
+    @Test
+    fun `resolveHintForNode falls back to autocomplete then GeckoView then type`() {
+        // Author autocomplete wins over GeckoView tokens.
+        assertThat(
+            AutofillCompatHelper.resolveHintForNode(
+                detectedKind = null,
+                tag = "input",
+                attributes = mapOf("type" to "password", "autocomplete" to "new-password"),
+                geckoViewHintTokens = listOf("password"),
+            ),
+        ).isEqualTo(AutofillHint.NEW_PASSWORD)
+        // An explicit opt-out never falls through to GeckoView or type.
+        assertThat(
+            AutofillCompatHelper.resolveHintForNode(
+                detectedKind = null,
+                tag = "input",
+                attributes = mapOf("type" to "password", "autocomplete" to "off"),
+                geckoViewHintTokens = listOf("password"),
+            ),
+        ).isNull()
+        // GeckoView tokens fill the gap when no autocomplete attribute exists.
+        assertThat(
+            AutofillCompatHelper.resolveHintForNode(
+                detectedKind = null,
+                tag = "input",
+                attributes = mapOf("type" to "text"),
+                geckoViewHintTokens = listOf("emailAddress"),
+            ),
+        ).isEqualTo(AutofillHint.USERNAME)
+        assertThat(
+            AutofillCompatHelper.resolveHintForNode(
+                detectedKind = null,
+                tag = "input",
+                attributes = emptyMap(),
+                geckoViewHintTokens = listOf("url", "password"),
+            ),
+        ).isEqualTo(AutofillHint.PASSWORD)
+        // Type-only fallback still works without any GeckoView token.
+        assertThat(
+            AutofillCompatHelper.resolveHintForNode(
+                detectedKind = null,
+                tag = "input",
+                attributes = mapOf("type" to "password"),
+            ),
+        ).isEqualTo(AutofillHint.PASSWORD)
+        // Non-editable tags yield no hint without a W13-07 detection.
+        assertThat(
+            AutofillCompatHelper.resolveHintForNode(
+                detectedKind = null,
+                tag = "div",
+                attributes = mapOf("type" to "password", "autocomplete" to "new-password"),
+                geckoViewHintTokens = listOf("password"),
+            ),
+        ).isNull()
+    }
 }

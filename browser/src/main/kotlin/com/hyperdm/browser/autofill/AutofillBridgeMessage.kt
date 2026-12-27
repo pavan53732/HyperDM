@@ -105,6 +105,28 @@ sealed interface AutofillBridgeMessage {
                 "FormSubmitted(documentToken=$documentToken, formId=$formId, " +
                     "username=<redacted>, password=<redacted>)"
         }
+
+        /**
+         * Content script reports the credentials typed into a submitted signup / change-password
+         * form (a username plus at least one `newPassword` field) so the app layer can offer to
+         * save the new credential (W13-12). GeckoView's autofill hints never emit `newPassword`,
+         * so this page-side classification is the only source for those fields. It carries the
+         * same privacy rules as [FormSubmitted]: [toString] redacts both values and they are
+         * never logged.
+         */
+        data class NewPasswordSubmitted(
+            val documentToken: String,
+            val formId: String,
+            val username: String,
+            val password: String,
+        ) : Inbound {
+            override val protocol: String get() = AutofillProtocol.PROTOCOL
+            override val version: Long get() = AutofillProtocol.VERSION
+
+            override fun toString(): String =
+                "NewPasswordSubmitted(documentToken=$documentToken, formId=$formId, " +
+                    "username=<redacted>, password=<redacted>)"
+        }
     }
 
     sealed interface Outbound : AutofillBridgeMessage {
@@ -164,6 +186,7 @@ object AutofillBridgeCodec {
                 "formDetected" -> parseFormDetected(envelope)
                 "fillAcknowledged" -> parseFillAcknowledged(envelope)
                 "formSubmitted" -> parseFormSubmitted(envelope)
+                "newPasswordSubmitted" -> parseNewPasswordSubmitted(envelope)
                 else -> throw AutofillProtocolException(AutofillError.UNKNOWN_TYPE)
             }
             AutofillResult.Success(message)
@@ -331,6 +354,34 @@ object AutofillBridgeCodec {
             null, AutofillError.INVALID_VALUE,
         )
         return AutofillBridgeMessage.Inbound.FormSubmitted(token, formId, username, password)
+    }
+
+    /**
+     * Parses the signup / change-password capture message. The envelope, token, id and value
+     * bounds are identical to [parseFormSubmitted]; only the type token differs, so a capture
+     * for one form shape can never be replayed as the other.
+     */
+    private fun parseNewPasswordSubmitted(envelope: Map<String, Any?>): AutofillBridgeMessage.Inbound.NewPasswordSubmitted {
+        requireExactKeys(envelope, setOf("protocol", "v", "type", "documentToken", "formId", "username", "password"))
+        val token = requireString(
+            envelope, "documentToken",
+            AutofillProtocol.MIN_DOCUMENT_TOKEN_CHARS, AutofillProtocol.MAX_DOCUMENT_TOKEN_CHARS,
+            AutofillProtocol::isDocumentToken, AutofillError.INVALID_TOKEN,
+        )
+        val formId = requireString(
+            envelope, "formId", 1, AutofillProtocol.MAX_FORM_ID_CHARS,
+            AutofillProtocol::isFormId, AutofillError.INVALID_TOKEN,
+        )
+        // The username may be empty (some signup pages omit it); the new password is never empty.
+        val username = requireString(
+            envelope, "username", 0, AutofillProtocol.MAX_USERNAME_CHARS,
+            null, AutofillError.INVALID_VALUE,
+        )
+        val password = requireString(
+            envelope, "password", 1, AutofillProtocol.MAX_PASSWORD_CHARS,
+            null, AutofillError.INVALID_VALUE,
+        )
+        return AutofillBridgeMessage.Inbound.NewPasswordSubmitted(token, formId, username, password)
     }
 
     private fun requireExactKeys(map: Map<String, Any?>, expected: Set<String>) {

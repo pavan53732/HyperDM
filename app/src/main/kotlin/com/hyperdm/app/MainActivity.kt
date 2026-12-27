@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.service.quicksettings.TileService
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
@@ -42,6 +43,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -94,6 +96,7 @@ import com.hyperdm.app.features.vault.AndroidBiometricAuthenticator
 import com.hyperdm.app.features.vault.StorageVaultTransferPort
 import com.hyperdm.app.features.vault.VaultLockManager
 import com.hyperdm.app.features.vault.VaultLockManagerSession
+import com.hyperdm.app.features.vault.VaultLockState
 import com.hyperdm.app.features.vault.VaultScreen
 import com.hyperdm.app.features.vault.VaultViewModel
 import com.hyperdm.app.features.scheduler.SchedulerStore
@@ -108,6 +111,8 @@ import com.hyperdm.app.settings.site.SiteControlsViewModel
 import com.hyperdm.app.settings.transfers.TransferSettingsScreen
 import com.hyperdm.app.tabs.TabSwitcherScreen
 import com.hyperdm.app.tabs.TabsViewModel
+import com.hyperdm.app.ui.ScreenPrivacyController
+import com.hyperdm.app.ui.SecureWindowPort
 import com.hyperdm.app.ui.theme.HyperDMTheme
 import com.hyperdm.browser.manage.SiteControlStore
 import com.hyperdm.browser.tabs.GeckoTabEngine
@@ -157,6 +162,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Privacy hardening (W13-10 P1): FLAG_SECURE is scoped, not blanket. AppNav drives
+        // ScreenPrivacyController so only the vault destination, an unlocked vault session and the
+        // autofill prompt sheet are hidden from screenshots, screen recordings and the recents
+        // thumbnail. Ordinary browser and download screens stay capturable.
         vaultBiometricAuthenticator.attach(this)
         onBackPressedDispatcher.addCallback(this) {
             if (!canFinishOnBack()) {
@@ -224,6 +233,13 @@ class MainActivity : ComponentActivity() {
                     userscriptStoragePort = userscriptStoragePort,
                     passwordVaultRepository = passwordVaultRepository,
                     vaultLockManager = vaultLockManager,
+                    secureWindowPort = SecureWindowPort { secure ->
+                        if (secure) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                        }
+                    },
                 ) { canFinishOnBack = it }
             }
         }
@@ -340,6 +356,7 @@ private fun AppNav(
     userscriptStoragePort: UserscriptStoragePort,
     passwordVaultRepository: PasswordVaultRepository,
     vaultLockManager: VaultLockManager,
+    secureWindowPort: SecureWindowPort,
     onExitBoundaryChanged: (() -> Boolean) -> Unit,
 ) {
     val navController = rememberNavController()
@@ -351,6 +368,22 @@ private fun AppNav(
     }
     // The browser can take over the whole screen; its bottom navigation is part of that.
     var browserFullscreen by rememberSaveable { mutableStateOf(false) }
+
+    // W13-10 P1: screenshot / recents protection follows the vault destination, the unlocked
+    // vault session and the autofill prompt sheet, never the whole app.
+    val vaultLockState by vaultLockManager.state.collectAsStateWithLifecycle()
+    var autofillPromptVisible by remember { mutableStateOf(false) }
+    val screenPrivacy = remember(secureWindowPort) { ScreenPrivacyController(secureWindowPort) }
+    LaunchedEffect(currentRoute, vaultLockState, autofillPromptVisible) {
+        screenPrivacy.onState(
+            vaultRouteActive = currentRoute == ROUTE_VAULT,
+            vaultUnlocked = vaultLockState is VaultLockState.Unlocked,
+            autofillPromptVisible = autofillPromptVisible,
+        )
+    }
+    DisposableEffect(Unit) {
+        onDispose { screenPrivacy.clear() }
+    }
 
     fun go(route: String) {
         // Single top-level instance each; no duplicate back-stack entries.
@@ -425,6 +458,7 @@ private fun AppNav(
                     vm,
                     onOpenTabs = { openTabs() },
                     onFullscreenChange = { browserFullscreen = it },
+                    onAutofillPromptVisibilityChanged = { autofillPromptVisible = it },
                     onOpenDownloads = { go(ROUTE_DOWNLOADS) },
                     onOpenBookmarks = { navController.navigate(ROUTE_BOOKMARKS) },
                     onOpenHistory = { navController.navigate(ROUTE_HISTORY) },

@@ -53,6 +53,64 @@ class AutofillCodecTest {
         assertEquals(AutofillFieldKind.NEW_PASSWORD, detected.forms[0].fields[0].kind)
     }
 
+    @Test fun `parses a well-formed newPasswordSubmitted envelope`() {
+        val raw = """{"protocol":"${AutofillProtocol.PROTOCOL}","v":1,"type":"newPasswordSubmitted",""" +
+            """"documentToken":"${AutofillFixtures.documentToken}","formId":"fm1",""" +
+            """"username":"${AutofillFixtures.USERNAME}","password":"${AutofillFixtures.PASSWORD}"}"""
+        val message = AutofillBridgeCodec.parseInbound(raw).getOrNull()
+            as? AutofillBridgeMessage.Inbound.NewPasswordSubmitted
+            ?: error("expected NewPasswordSubmitted")
+        assertEquals(AutofillFixtures.documentToken, message.documentToken)
+        assertEquals("fm1", message.formId)
+        assertEquals(AutofillFixtures.USERNAME, message.username)
+        assertEquals(AutofillFixtures.PASSWORD, message.password)
+        // Redaction: the message never renders its credential values in toString().
+        assertFalse(message.toString().contains(AutofillFixtures.USERNAME))
+        assertFalse(message.toString().contains(AutofillFixtures.PASSWORD))
+        assertTrue(message.toString().contains("redacted"))
+    }
+
+    @Test fun `newPasswordSubmitted keeps the strict envelope and value bounds`() {
+        fun envelope(username: String = "u", password: String = "pw", tail: String = ""): String =
+            """{"protocol":"${AutofillProtocol.PROTOCOL}","v":1,"type":"newPasswordSubmitted",""" +
+                """"documentToken":"${AutofillFixtures.documentToken}","formId":"fm1",""" +
+                """"username":"$username","password":"$password"$tail}"""
+        assertTrue(AutofillBridgeCodec.parseInbound(envelope()).isSuccess)
+        // An extra page-supplied key (such as an origin or url) is refused.
+        assertEquals(
+            AutofillError.INVALID_ENVELOPE,
+            failureOf(envelope(tail = ",\"url\":\"https://evil.example\"")),
+        )
+        // A missing key is refused.
+        assertEquals(
+            AutofillError.INVALID_ENVELOPE,
+            failureOf(
+                """{"protocol":"${AutofillProtocol.PROTOCOL}","v":1,"type":"newPasswordSubmitted",""" +
+                    """"documentToken":"${AutofillFixtures.documentToken}","formId":"fm1","password":"pw"}""",
+            ),
+        )
+        // The new password is never empty; the username may be empty.
+        assertEquals(AutofillError.INVALID_VALUE, failureOf(envelope(password = "")))
+        assertTrue(AutofillBridgeCodec.parseInbound(envelope(username = "")).isSuccess)
+        assertEquals(
+            AutofillError.INVALID_VALUE,
+            failureOf(envelope(password = "x".repeat(AutofillProtocol.MAX_PASSWORD_CHARS + 1))),
+        )
+        assertEquals(
+            AutofillError.INVALID_VALUE,
+            failureOf(envelope(username = "u".repeat(AutofillProtocol.MAX_USERNAME_CHARS + 1))),
+        )
+        // Wrong JSON type for the password is an envelope error, not a capture.
+        assertEquals(
+            AutofillError.INVALID_ENVELOPE,
+            failureOf(
+                """{"protocol":"${AutofillProtocol.PROTOCOL}","v":1,"type":"newPasswordSubmitted",""" +
+                    """"documentToken":"${AutofillFixtures.documentToken}","formId":"fm1",""" +
+                    """"username":"u","password":123}""",
+            ),
+        )
+    }
+
     @Test fun `parses a well-formed fillAcknowledged envelope`() {
         val message = AutofillBridgeCodec.parseInbound(
             AutofillFixtures.fillAcknowledged(requestId = "req-1", filled = 2, skipped = 1),

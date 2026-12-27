@@ -123,6 +123,7 @@ import com.hyperdm.app.downloads.DownloadSheetContent
 import com.hyperdm.app.downloads.MediaPreview
 import com.hyperdm.app.downloads.VideoReadyBanner
 import com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin
+import com.hyperdm.app.ui.ScreenPrivacyController
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.browser.chrome.BrowserMenuState
 import com.hyperdm.browser.chrome.EdgeGestureContext
@@ -192,6 +193,7 @@ fun BrowserScreen(
         tabId: String?,
         documentId: String?,
     ) -> Unit = { _, _, _, _ -> },
+    onAutofillPromptVisibilityChanged: (Boolean) -> Unit = {},
 ) {
     val tabs by viewModel.tabs.collectAsStateWithLifecycle()
     val selected by viewModel.selectedTab.collectAsStateWithLifecycle()
@@ -205,6 +207,16 @@ fun BrowserScreen(
     val sheetOpen by viewModel.sheetOpen.collectAsStateWithLifecycle()
     val pendingPrivateDownload by viewModel.pendingPrivateDownload.collectAsStateWithLifecycle()
     val autofillPromptState by viewModel.autofillPromptState.collectAsStateWithLifecycle()
+    // W13-10 P1: the host shields the window with FLAG_SECURE while the save/update prompt sheet
+    // (which shows the captured username and page origin) is on screen.
+    val autofillPromptVisible = ScreenPrivacyController.isPromptVisible(autofillPromptState)
+    val currentOnAutofillPromptVisibilityChanged by rememberUpdatedState(onAutofillPromptVisibilityChanged)
+    LaunchedEffect(autofillPromptVisible) {
+        currentOnAutofillPromptVisibilityChanged(autofillPromptVisible)
+    }
+    DisposableEffect(Unit) {
+        onDispose { currentOnAutofillPromptVisibilityChanged(false) }
+    }
     LaunchedEffect(Unit) {
         viewModel.editorRequests.collect { request ->
             onOpenLinkEditor(request.url, request.origin, request.tabId, request.documentId)
@@ -613,6 +625,7 @@ fun BrowserScreen(
                 },
                 currentTitle = selected?.title.orEmpty(),
                 capturedLinks = sheetState.videos.flatMap { g -> g.qualities.map { it.url } },
+                expandedState = browserMenuExpanded,
             )
             if (!layout.isBottom && addressFocused) {
                 AddressSuggestionsPanel(
@@ -1135,6 +1148,7 @@ private fun BrowserToolbar(
     capturedLinks: List<String> = emptyList(),
     onOpenLinkGrabber: () -> Unit = {},
     onOpenSavedPages: () -> Unit = {},
+    expandedState: MutableState<Boolean>,
 ) {
     Surface(
         modifier = Modifier.semantics { testTag = "browser_toolbar" },
@@ -1257,7 +1271,7 @@ private fun BrowserToolbar(
                                 capturedLinks = capturedLinks,
                                 onOpenLinkGrabber = onOpenLinkGrabber,
                                 onOpenSavedPages = onOpenSavedPages,
-                                expandedState = browserMenuExpanded,
+                                expandedState = expandedState,
                             )
                         }
                     }

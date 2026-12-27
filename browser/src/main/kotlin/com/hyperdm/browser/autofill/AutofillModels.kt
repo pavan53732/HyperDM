@@ -147,21 +147,43 @@ sealed interface AutofillInboundOutcome {
         val skipped: Int,
     ) : AutofillInboundOutcome
 
-    /** A login form was submitted with typed credentials; they were handed to [AutofillBridge.captures]. */
+    /** A credential form was submitted with typed values; they were handed to [AutofillBridge.captures]. */
     data class CredentialCaptured(
         val tabId: String,
         val origin: AutofillOrigin,
         val formId: String,
         val username: String,
+        val kind: AutofillCaptureKind = AutofillCaptureKind.PASSWORD,
     ) : AutofillInboundOutcome {
         override fun toString(): String =
-            "CredentialCaptured(tabId=$tabId, origin=$origin, formId=$formId, username=<redacted>)"
+            "CredentialCaptured(tabId=$tabId, origin=$origin, formId=$formId, kind=$kind, " +
+                "username=<redacted>)"
     }
 }
 
 /**
- * Credentials captured from a submitted login form on the active, HTTPS document, for the
- * app-layer save/update prompt (W13-08).
+ * Form shape that produced an [AutofillCapture].
+ */
+enum class AutofillCaptureKind {
+    /** Login form: username + existing password (`formSubmitted`). */
+    PASSWORD,
+
+    /**
+     * Signup / change-password form: username + at least one `newPassword` field
+     * (`newPasswordSubmitted`, W13-12). GeckoView's autofill hints never emit `newPassword`
+     * (see `AutofillCompatHelper`), so this page-side capture is the only source for those fields.
+     */
+    NEW_PASSWORD,
+}
+
+/**
+ * Credentials captured from a submitted credential form on the active, HTTPS document, for the
+ * app-layer save/update prompt (W13-08 / W13-12).
+ *
+ * [kind] records the form shape: [AutofillCaptureKind.PASSWORD] for a login form and
+ * [AutofillCaptureKind.NEW_PASSWORD] for a signup / change-password form. Both reach the same
+ * prompt path (`AutofillPromptStateMachine.offer`), which decides SAVE (no entry for the origin
+ * and username) or UPDATE (matching entry).
  *
  * Deliberately not part of [AutofillEvent]: those never carry field values, while a save prompt
  * needs the typed password. The value exists only in memory, is never logged or persisted here,
@@ -173,6 +195,7 @@ class AutofillCapture(
     val origin: AutofillOrigin,
     val username: String,
     password: String,
+    val kind: AutofillCaptureKind = AutofillCaptureKind.PASSWORD,
 ) {
     private val secret: String = password
 
@@ -182,7 +205,8 @@ class AutofillCapture(
     val hasPassword: Boolean get() = secret.isNotEmpty()
 
     override fun toString(): String =
-        "AutofillCapture(tabId=$tabId, origin=$origin, username=<redacted>, password=<redacted>)"
+        "AutofillCapture(tabId=$tabId, origin=$origin, kind=$kind, username=<redacted>, " +
+            "password=<redacted>)"
 }
 
 /**

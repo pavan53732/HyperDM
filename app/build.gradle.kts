@@ -17,9 +17,10 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // Each gate runs in its own process with a clean app data dir: tabs, the fixture
-        // port, media cache and the download database can never leak between tests.
-        testInstrumentationRunnerArguments["clearPackageData"] = "true"
+        // Orchestrator isolates each gate in its own process. Package data is NOT cleared:
+        // the physical-phone policy preserves existing app state (no uninstall, pm clear or
+        // clearPackageData), so instrumentation runs must never wipe com.hyperdm.app.
+        testInstrumentationRunnerArguments["clearPackageData"] = "false"
         vectorDrawables {
             useSupportLibrary = true
         }

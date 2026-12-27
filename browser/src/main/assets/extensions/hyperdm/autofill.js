@@ -4,11 +4,15 @@
 // native HyperDM shell explicitly sends back over the `hyperdm-autofill` native port.
 //
 // Privacy invariants:
-//  - Field values, page text, form names, ids, labels, placeholders, URLs and cookies are never
-//    read for reporting, stored, logged or sent. Only opaque script-generated ids, a classified
-//    field kind ("username" | "password" | "newPassword") and a per-document random token cross
-//    the bridge.
-//  - "newPassword" fields are reported but never filled.
+//  - Page text, form names, ids, labels, placeholders, URLs and cookies are never read for
+//    reporting, stored, logged or sent. Only opaque script-generated ids, a classified field
+//    kind ("username" | "password" | "newPassword") and a per-document random token cross the
+//    bridge for detection.
+//  - Typed credential values are only read inside `captureSubmission`, which runs on the form's
+//    own submit event on an HTTPS top-level document, and are only ever posted to the native
+//    save/update prompt as `formSubmitted` (login form) or `newPasswordSubmitted` (signup /
+//    change-password form). Nothing is logged or retained by this script.
+//  - "newPassword" fields are reported and captured on submit but never filled.
 //  - No credential is ever offered or filled by this script on its own: fills only happen when
 //    native sends an explicit `fill` message bound to this exact document token.
 //
@@ -536,9 +540,16 @@
       }, typeof delayMs === 'number' ? delayMs : SCAN_DEBOUNCE_MS);
     }
 
-    // Reports the credentials typed into a submitted login form so the native save/update prompt
-    // (W13-08) can offer to store them. Signup / change-password forms (newPassword fields) and
-    // non-login forms are never captured; nothing is logged or retained here.
+    // Reports the credentials typed into a submitted credential form so the native save/update
+    // prompt (W13-08) can offer to store them. Two shapes share the same strictly bound channel:
+    //  - login form (username + current-password, no newPassword field) -> `formSubmitted`;
+    //  - signup / change-password form (username + at least one newPassword field) ->
+    //    `newPasswordSubmitted`. GeckoView's autofill hints never emit `newPassword`
+    //    (see AutofillCompatHelper), so this page-side classification is the only source for
+    //    those fields. Every typed new-password box must agree; a mismatch means the user is
+    //    still typing and nothing is captured.
+    // Forms without a username field and non-credential forms are never captured; nothing is
+    // logged or retained here.
     function captureSubmission(event) {
       if (state.documentToken === null) return false;
       if (!state.pageOrigin || !/^https:\/\//i.test(String(state.pageOrigin))) return false;
@@ -558,28 +569,52 @@
       if (!form) return false;
       var usernameFieldId = null;
       var passwordFieldId = null;
+      var newPasswordFieldIds = [];
       for (var f = 0; f < form.fields.length; f++) {
         var field = form.fields[f];
-        if (field.kind === KIND_NEW_PASSWORD) return false;
+        if (field.kind === KIND_NEW_PASSWORD) newPasswordFieldIds.push(field.fieldId);
         if (field.kind === KIND_USERNAME && usernameFieldId === null) usernameFieldId = field.fieldId;
         if (field.kind === KIND_PASSWORD && passwordFieldId === null) passwordFieldId = field.fieldId;
       }
-      if (!usernameFieldId || !passwordFieldId) return false;
+      if (!usernameFieldId) return false;
       var usernameTarget = env.registry.get(usernameFieldId);
-      var passwordTarget = env.registry.get(passwordFieldId);
-      if (!usernameTarget || !passwordTarget) return false;
+      if (!usernameTarget || !usernameTarget.el) return false;
       var usernameEl = usernameTarget.el;
-      var passwordEl = passwordTarget.el;
-      if (!usernameEl || !passwordEl) return false;
-      if (!isEditableInput(usernameEl) || !isEditableInput(passwordEl)) return false;
+      if (!isEditableInput(usernameEl)) return false;
       var username = typeof usernameEl.value === 'string' ? usernameEl.value.trim() : '';
-      var password = typeof passwordEl.value === 'string' ? passwordEl.value : '';
-      if (password.length === 0 || password.length > MAX_VALUE_CHARS) return false;
       if (username.length > MAX_USERNAME_CHARS) return false;
+      var messageType = null;
+      var password = null;
+      if (newPasswordFieldIds.length > 0) {
+        // Signup / change-password: every new-password box that holds a value must agree.
+        for (var n = 0; n < newPasswordFieldIds.length; n++) {
+          var newTarget = env.registry.get(newPasswordFieldIds[n]);
+          if (!newTarget || !newTarget.el || !isEditableInput(newTarget.el)) return false;
+          var value = typeof newTarget.el.value === 'string' ? newTarget.el.value : '';
+          if (value.length > MAX_VALUE_CHARS) return false;
+          if (value.length === 0) continue;
+          if (password === null) {
+            password = value;
+          } else if (password !== value) {
+            return false;
+          }
+        }
+        if (password === null) return false;
+        messageType = 'newPasswordSubmitted';
+      } else {
+        if (!passwordFieldId) return false;
+        var passwordTarget = env.registry.get(passwordFieldId);
+        if (!passwordTarget || !passwordTarget.el) return false;
+        var passwordEl = passwordTarget.el;
+        if (!isEditableInput(passwordEl)) return false;
+        password = typeof passwordEl.value === 'string' ? passwordEl.value : '';
+        if (password.length === 0 || password.length > MAX_VALUE_CHARS) return false;
+        messageType = 'formSubmitted';
+      }
       var sent = post({
         protocol: PROTOCOL,
         v: VERSION,
-        type: 'formSubmitted',
+        type: messageType,
         documentToken: state.documentToken,
         formId: formId,
         username: username,
