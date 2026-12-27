@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wave 14 Reader mode, read-aloud and Quick Settings tile strings (W14-08).
+     Kept in a separate file from strings_wave14.xml so parallel Wave 14 lanes never collide. -->
+<resources>
+    <!-- Quick Settings tile: Read webpage aloud (2.1.17) -->
+    <string name="w14_tile_read_aloud_label">Read webpage aloud</string>
+    <string name="w14_tile_read_aloud_active">Stop reading aloud</string>
+    <string name="w14_tile_read_aloud_subtitle_idle">Reader text</string>
+    <string name="w14_tile_read_aloud_subtitle_active">Speaking</string>
+
+    <!-- Reader mode (2.1.16) -->
+    <string name="w14_reader_title">Reader mode</string>
+    <string name="w14_reader_open">Open in Reader mode</string>
+    <string name="w14_reader_close">Close Reader mode</string>
+    <string name="w14_reader_loading">Extracting article\u2026</string>
+    <string name="w14_reader_reading_time">%1$d min read</string>
+    <string name="w14_reader_word_count">%1$d words</string>
+    <string name="w14_reader_search_hint">Find in article</string>
+    <string name="w14_reader_search_count">%1$d of %2$d</string>
+    <string name="w14_reader_search_no_matches">No matches</string>
+    <string name="w14_reader_save">Save to library</string>
+    <string name="w14_reader_saved">Saved to library</string>
+    <string name="w14_reader_save_failed">Couldn\'t save this article</string>
+    <string name="w14_reader_copy_text">Copy text</string>
+    <string name="w14_reader_share_text">Share text</string>
+
+    <!-- Reader failure messages -->
+    <string name="w14_reader_error_empty">This page has no readable content.</string>
+    <string name="w14_reader_error_too_large">This page is too large to open in Reader mode.</string>
+    <string name="w14_reader_error_no_content">Reader mode couldn\'t find an article on this page.</string>
+    <string name="w14_reader_error_malformed">This page couldn\'t be read in Reader mode.</string>
+
+    <!-- Read aloud / TTS (2.1.17) -->
+    <string name="w14_tts_play">Read aloud</string>
+    <string name="w14_tts_pause">Pause reading</string>
+    <string name="w14_tts_resume">Resume reading</string>
+    <string name="w14_tts_stop">Stop reading</string>
+    <string name="w14_tts_clear_queue">Stop and clear queue</string>
+    <string name="w14_tts_speaking_progress">Reading paragraph %1$d of %2$d</string>
+    <string name="w14_tts_rate">Speech rate</string>
+    <string name="w14_tts_error_unavailable">Text-to-speech isn\'t available on this device.</string>
+    <string name="w14_tts_error_language_unavailable">No text-to-speech voice is installed for this language.</string>
+    <string name="w14_tts_error_synthesis">Text-to-speech couldn\'t read this text.</string>
+    <string name="w14_tts_error_network">This text-to-speech voice needs a network connection.</string>
+    <string name="w14_tts_error_invalid">There is nothing to read aloud.</string>
+    <string name="w14_tts_error_unknown">Text-to-speech stopped unexpectedly.</string>
+</resources>

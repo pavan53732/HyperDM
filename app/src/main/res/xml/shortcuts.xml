@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Static launcher shortcuts (2.14.9, W14-05). Dynamic shortcuts are published by
+     LauncherShortcutSync; this file carries the userscript manager entry point. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="userscripts"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/usr_shortcut_label"
+        android:shortcutLongLabel="@string/usr_shortcut_long_label">
+        <intent
+            android:action="android.intent.action.MAIN"
+            android:targetPackage="com.hyperdm.app"
+            android:targetClass="com.hyperdm.app.MainActivity">
+            <extra
+                android:name="com.hyperdm.app.extra.OPEN_USERSCRIPTS"
+                android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>

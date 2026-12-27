@@ -110,6 +110,9 @@ fun LinkGrabberScreen(
     val progress by viewModel.progress.collectAsStateWithLifecycle()
     val showFullName by viewModel.showFullFileName.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
+    val cloudItems by viewModel.cloudItems.collectAsStateWithLifecycle()
+    val cloudById = remember(cloudItems) { cloudItems.associateBy { it.id } }
+    val selectableResults = results.filter { cloudById[it.url]?.selectable ?: true }
 
     var showOptions by rememberSaveable { mutableStateOf(false) }
     var showFilters by rememberSaveable { mutableStateOf(false) }
@@ -225,7 +228,8 @@ fun LinkGrabberScreen(
             Surface(tonalElevation = 3.dp) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        val allSelected = results.isNotEmpty() && selected.size == results.size
+                        val allSelected = selectableResults.isNotEmpty() &&
+                            selectableResults.all { it.url in selected }
                         Checkbox(
                             checked = allSelected,
                             onCheckedChange = { viewModel.setSelectAllSelected(it) },
@@ -244,7 +248,7 @@ fun LinkGrabberScreen(
                         }
                         Button(
                             onClick = {
-                                val chosen = viewModel.selectedLinks().ifEmpty { results }
+                                val chosen = viewModel.selectedLinks().ifEmpty { selectableResults }
                                 if (chosen.isNotEmpty()) {
                                     if (onDownloadLinks != null) {
                                         onDownloadLinks(chosen, saveOptions)
@@ -383,21 +387,28 @@ fun LinkGrabberScreen(
                     }
                 } else {
                     items(items = results, key = { it.url }) { link ->
+                        val cloudItem = cloudById[link.url]
+                        val cloudSelectable = cloudItem?.selectable ?: true
+                        // Cloud rows open/preview the share link the user pasted; the row URL is the
+                        // internal cloud:// identity and is never handed to the browser or preview.
+                        val openTarget = cloudItem?.shareUrl ?: link.url
                         GrabbedLinkRow(
                             link = link,
                             fullFileName = showFullName,
-                            selected = link.url in selected,
-                            onToggle = { viewModel.toggleSelected(link.url) },
+                            selected = cloudSelectable && link.url in selected,
+                            cloudItem = cloudItem,
+                            onToggle = { if (cloudSelectable) viewModel.toggleSelected(link.url) },
                             onPreview = {
-                                if (onPreviewLink != null) onPreviewLink(link)
-                                else {
+                                if (onPreviewLink != null) {
+                                    onPreviewLink(if (cloudItem != null) link.copy(url = openTarget) else link)
+                                } else {
                                     com.hyperdm.app.features.browseractions.PendingLinkPreview.set(
-                                        com.hyperdm.app.features.browseractions.LinkPreviewRequest(url = link.url),
+                                        com.hyperdm.app.features.browseractions.LinkPreviewRequest(url = openTarget),
                                     )
                                     PendingDestination.set("feature/link-preview")
                                 }
                             },
-                            onOpen = { onOpenUrl(link.url) },
+                            onOpen = { onOpenUrl(openTarget) },
                         )
                     }
                     item(key = "bottom-spacer") { Spacer(Modifier.height(16.dp)) }
@@ -676,20 +687,25 @@ private fun GrabbedLinkRow(
     link: GrabbedLink,
     fullFileName: Boolean,
     selected: Boolean,
+    cloudItem: CloudGrabberItem? = null,
     onToggle: () -> Unit,
     onPreview: () -> Unit,
     onOpen: () -> Unit,
 ) {
+    val selectable = cloudItem?.selectable ?: true
     Surface(
         shape = MaterialTheme.shapes.small,
         color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(horizontal = 8.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (selectable) Modifier.clickable(onClick = onToggle) else Modifier)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.Top,
         ) {
-            Checkbox(checked = selected, onCheckedChange = { onToggle() })
+            Checkbox(checked = selected, onCheckedChange = { onToggle() }, enabled = selectable)
             Spacer(Modifier.width(6.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -699,6 +715,13 @@ private fun GrabbedLinkRow(
                     maxLines = if (fullFileName) 6 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (cloudItem != null && !cloudItem.selectable) {
+                    Text(
+                        text = cloudStateReason(cloudItem.state),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 val meta = buildList {
                     if (link.sizeBytes != null && link.sizeBytes > 0) add(formatSize(link.sizeBytes))
                     if (link.durationSeconds != null && link.durationSeconds > 0) add(formatDuration(link.durationSeconds))
@@ -735,6 +758,18 @@ private fun GrabbedLinkRow(
         }
     }
 }
+
+@Composable
+private fun cloudStateReason(state: CloudGrabberItemState): String = stringResource(
+    when (state) {
+        CloudGrabberItemState.READY -> R.string.wave12_grabber_cloud_ready
+        CloudGrabberItemState.BEARER_AUTH_REQUIRED -> R.string.wave12_grabber_cloud_bearer_required
+        CloudGrabberItemState.RESTRICTED -> R.string.wave12_grabber_cloud_restricted
+        CloudGrabberItemState.AUTH_REQUIRED -> R.string.wave12_grabber_cloud_auth_required
+        CloudGrabberItemState.FAILED -> R.string.wave12_grabber_cloud_failed
+        CloudGrabberItemState.UNSUPPORTED -> R.string.wave12_grabber_cloud_unsupported
+    },
+)
 
 private fun formatSize(bytes: Long): String = when {
     bytes >= 1073741824L -> "%.2f GB".format(Locale.US, bytes / 1073741824.0)

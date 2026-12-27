@@ -43,6 +43,12 @@ This pass prioritised, and verified deeply: §2.17 bookmarks and history, §2.18
 5. **Keep module boundaries.** `:core` stays Android-independent, `:app` wires features,
    `:downloads` owns transfer contracts, `:storage` implements persistence, `:testing` is
    instrumentation-only (`AGENTS.md`, `docs/ARCHITECTURE.md`).
+6. **Named third-party telemetry exception (H6 ruling, 2026-12-27).** ML Kit on-device translation
+   (`com.google.mlkit:translate:17.0.3`) is allowed under H6, including its transitive Google
+   `com.google.android.datatransport` (CCT telemetry) and Play Services base/tasks classes. The first-party
+   zero-log posture is unchanged; the zero-telemetry statement must name this exception, and the privacy
+   evidence (W15-03 addendum) and release notes/gap list carry it. Page text stays on device in the
+   provider contract.
 
 ## Related HyperDM documents
 

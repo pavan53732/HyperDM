@@ -70,6 +70,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -87,6 +88,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -106,12 +109,27 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hyperdm.app.features.vault.AutofillCompatHelper
+import com.hyperdm.app.features.vault.AutofillPromptSheet
+import com.hyperdm.app.features.vault.AutofillSurface
+import dagger.hilt.android.EntryPointAccessors
+import com.hyperdm.app.di.TranslateBarEntryPoint
+import com.hyperdm.app.features.translate.TranslateBarHost
+import com.hyperdm.app.features.translate.TranslateBarPhase
+import com.hyperdm.app.features.translate.TranslateViewModel
 import com.hyperdm.app.R
 import com.hyperdm.app.downloads.DownloadSheetContent
 import com.hyperdm.app.downloads.MediaPreview
 import com.hyperdm.app.downloads.VideoReadyBanner
 import com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin
+import com.hyperdm.app.ui.ScreenPrivacyController
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
+import com.hyperdm.browser.chrome.BrowserMenuState
+import com.hyperdm.browser.chrome.EdgeGestureContext
+import com.hyperdm.browser.chrome.EdgeGestureEffect
+import com.hyperdm.browser.chrome.EdgeGestureInput
+import com.hyperdm.browser.chrome.EdgeGestureRouting
 import com.hyperdm.browser.chrome.MenuStripController
 import com.hyperdm.browser.chrome.MenuStripState
 import com.hyperdm.browser.chrome.TabSwipeDirection
@@ -166,6 +184,7 @@ fun BrowserScreen(
     onOpenClearData: () -> Unit = {},
     onOpenPlayer: (String) -> Unit = {},
     onTranslatePage: (String) -> Unit = {},
+    onOpenReader: (String) -> Unit = {},
     onOpenPrivacy: () -> Unit = {},
     onManageFilters: () -> Unit = {},
     onOpenLinkEditor: (
@@ -174,6 +193,7 @@ fun BrowserScreen(
         tabId: String?,
         documentId: String?,
     ) -> Unit = { _, _, _, _ -> },
+    onAutofillPromptVisibilityChanged: (Boolean) -> Unit = {},
 ) {
     val tabs by viewModel.tabs.collectAsStateWithLifecycle()
     val selected by viewModel.selectedTab.collectAsStateWithLifecycle()
@@ -186,6 +206,17 @@ fun BrowserScreen(
     val revealed by viewModel.revealed.collectAsStateWithLifecycle()
     val sheetOpen by viewModel.sheetOpen.collectAsStateWithLifecycle()
     val pendingPrivateDownload by viewModel.pendingPrivateDownload.collectAsStateWithLifecycle()
+    val autofillPromptState by viewModel.autofillPromptState.collectAsStateWithLifecycle()
+    // W13-10 P1: the host shields the window with FLAG_SECURE while the save/update prompt sheet
+    // (which shows the captured username and page origin) is on screen.
+    val autofillPromptVisible = ScreenPrivacyController.isPromptVisible(autofillPromptState)
+    val currentOnAutofillPromptVisibilityChanged by rememberUpdatedState(onAutofillPromptVisibilityChanged)
+    LaunchedEffect(autofillPromptVisible) {
+        currentOnAutofillPromptVisibilityChanged(autofillPromptVisible)
+    }
+    DisposableEffect(Unit) {
+        onDispose { currentOnAutofillPromptVisibilityChanged(false) }
+    }
     LaunchedEffect(Unit) {
         viewModel.editorRequests.collect { request ->
             onOpenLinkEditor(request.url, request.origin, request.tabId, request.documentId)
@@ -201,12 +232,44 @@ fun BrowserScreen(
     val permissionPrompt by viewModel.permissionPrompt.collectAsStateWithLifecycle()
     val protection by viewModel.protectionState.collectAsStateWithLifecycle()
     val protectionOpen by viewModel.protectionPanelOpen.collectAsStateWithLifecycle()
+    val translateEntryPoint = EntryPointAccessors.fromApplication(
+        LocalContext.current.applicationContext,
+        TranslateBarEntryPoint::class.java,
+    )
+    val translateViewModel: TranslateViewModel = viewModel(
+        factory = TranslateViewModel.factory(
+            engine = translateEntryPoint.translateEnginePort(),
+            preferences = translateEntryPoint.siteTranslationPreferences(),
+        ),
+    )
+    LaunchedEffect(selected?.tabId, selected?.url, selected?.state) {
+        val tab = selected ?: return@LaunchedEffect
+        if (tab.url.isBlank()) return@LaunchedEffect
+        if (tab.state == TabLoadState.LOADED) {
+            translateViewModel.onPageLoaded(tab.tabId, tab.url, pageLanguage = null)
+        } else {
+            translateViewModel.bindTab(tab.tabId, tab.url, pageLanguage = null)
+        }
+    }
+    val knownOpenTabIds = remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(tabs) {
+        val open = tabs.map { it.tabId }.toSet()
+        knownOpenTabIds.value.filterNot { it in open }.forEach(translateViewModel::onTabClosed)
+        knownOpenTabIds.value = open
+    }
     val aiRankingStatus by viewModel.aiRankingStatus.collectAsStateWithLifecycle()
     val addressSuggestions by viewModel.addressSuggestions.collectAsStateWithLifecycle()
     val searchPreferences by viewModel.searchPreferences.collectAsStateWithLifecycle()
     val searchProfile by viewModel.activeSearchProfile.collectAsStateWithLifecycle()
     val shellPreferences by viewModel.shellPreferences.collectAsStateWithLifecycle()
     val recentlyClosed by viewModel.recentlyClosed.collectAsStateWithLifecycle()
+    val cloudflareFix by viewModel.cloudflareFix.collectAsStateWithLifecycle()
+    val cloudflareDetected = com.hyperdm.browser.chrome.CloudflareHelper.isCloudflareChallenge(
+        com.hyperdm.browser.chrome.CloudflarePageInput(
+            selected?.title.orEmpty(),
+            selected?.url.orEmpty(),
+        ),
+    )
     val activeSearchSettings = searchPreferences.forProfile(searchProfile)
     val layout = remember(shellPreferences.addressBarPosition, shellPreferences.oneHandMode) {
         toolbarLayout(shellPreferences.addressBarPosition, shellPreferences.oneHandMode)
@@ -215,6 +278,11 @@ fun BrowserScreen(
     val urlStack by urlStackFlow.collectAsStateWithLifecycle(UrlStack())
     val scrollYFlow = remember(engine) { engine?.session?.scrollY ?: flowOf(0) }
     val scrollY by scrollYFlow.collectAsStateWithLifecycle(0)
+    // Real page/video fullscreen reported by GeckoView's ContentDelegate.onFullScreen; it feeds
+    // EdgeGestureContext.pageOwnsFullscreen so edge gestures stay suppressed while the page owns
+    // the screen (2.2.5 / 2.2.18).
+    val pageFullscreenFlow = remember(engine) { engine?.session?.pageFullscreen ?: flowOf(false) }
+    val pageOwnsFullscreen by pageFullscreenFlow.collectAsStateWithLifecycle(false)
     val desktopSite = remember(selected?.url, selected?.desktopMode, shellPreferences) {
         val url = selected?.url.orEmpty()
         url.isNotBlank() && resolveDesktopMode(url, shellPreferences, selected?.desktopMode)
@@ -237,6 +305,8 @@ fun BrowserScreen(
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     var menuStripState by remember { mutableStateOf(MenuStripState()) }
+    // The overflow menu's expanded state is hoisted so the right-edge gesture opens that same menu.
+    val browserMenuExpanded = remember { mutableStateOf(false) }
     var showCloneDialog by remember { mutableStateOf(false) }
     var showRecentlyClosedDialog by remember { mutableStateOf(false) }
 
@@ -475,6 +545,11 @@ fun BrowserScreen(
                 downloadCount = sheetState.videos.sumOf { it.qualities.size } +
                     sheetState.possibleLinks.size,
                 selectedMuted = selected?.muted == true,
+                cloudflareDetected = cloudflareDetected,
+                cloudflareFix = cloudflareFix,
+                onFixCloudflare = {
+                    viewModel.fixCloudflare(selected?.title.orEmpty(), selected?.url.orEmpty())
+                },
                 desktopSite = desktopSite,
                 hasTabLinks = tabs.any { it.url.isNotBlank() },
                 hasRecentlyClosed = recentlyClosed.isNotEmpty(),
@@ -528,7 +603,14 @@ fun BrowserScreen(
                 onOpenQr = onOpenQr,
                 onOpenClearData = onOpenClearData,
                 onOpenPlayer = onOpenPlayer,
-                onTranslatePage = onTranslatePage,
+                onTranslatePage = {
+                    if (translateViewModel.ui.value.phase == TranslateBarPhase.TRANSLATED) {
+                        translateViewModel.showOriginal()
+                    } else {
+                        translateViewModel.translate()
+                    }
+                },
+                onOpenReader = { selected?.tabId?.takeIf { it.isNotBlank() }?.let(onOpenReader) },
                 onCloneTab = { showCloneDialog = true },
                 onSharePage = { sharePage() },
                 onProtection = { viewModel.openProtectionPanel() },
@@ -543,6 +625,7 @@ fun BrowserScreen(
                 },
                 currentTitle = selected?.title.orEmpty(),
                 capturedLinks = sheetState.videos.flatMap { g -> g.qualities.map { it.url } },
+                expandedState = browserMenuExpanded,
             )
             if (!layout.isBottom && addressFocused) {
                 AddressSuggestionsPanel(
@@ -595,6 +678,10 @@ fun BrowserScreen(
                                 .semantics { stateDescription = loadingDescription },
                         )
                     }
+                    TranslateBarHost(
+                        viewModel = translateViewModel,
+                        onOpenExternalUrl = { url -> viewModel.openUrl(url) },
+                    )
                     ProtectionBannerColumn(
                         banners = bannersFor(
                             popupApproval = popupApproval,
@@ -683,7 +770,16 @@ fun BrowserScreen(
                     key(current.session) {
                         AndroidView(
                             factory = { ctx ->
-                                GeckoView(ctx).also { current.session.attachTo(it) }
+                                GeckoView(ctx).also { view ->
+                                    current.session.attachTo(view)
+                                    // W13-09: let third-party autofill providers surface
+                                    // suggestions through the browser's virtual structure.
+                                    view.importantForAutofill =
+                                        AutofillCompatHelper.importantForAutofillFor(
+                                            AutofillSurface.BROWSER_CONTENT,
+                                        )
+                                    view.setAutofillEnabled(true)
+                                }
                             },
                             modifier = Modifier.fillMaxSize(),
                             onRelease = { current.session.detachFrom(it) },
@@ -712,74 +808,122 @@ fun BrowserScreen(
                             .padding(start = 12.dp, end = 64.dp, top = 8.dp),
                     )
                 }
+                val edgeDensity = LocalDensity.current.density
+                val edgeScreenWidth =
+                    LocalConfiguration.current.screenWidthDp.toFloat() * edgeDensity
+                val edgeScreenHeight =
+                    LocalConfiguration.current.screenHeightDp.toFloat() * edgeDensity
+                val edgeContext = EdgeGestureContext(
+                    fullscreenActive = fullscreen,
+                    gesturesEnabled = true,
+                    overlayOpen = protectionOpen,
+                    pageOwnsFullscreen = pageOwnsFullscreen,
+                    menuStripVisible = menuStripState.visible,
+                )
+                fun handleEdgeGesture(startX: Float, startY: Float, dx: Float, dy: Float) {
+                    val effect = EdgeGestureRouting.route(
+                        EdgeGestureInput(startX, startY, dx, dy, edgeScreenWidth, edgeScreenHeight),
+                        edgeContext,
+                        edgeDensity,
+                        BrowserMenuState(open = browserMenuExpanded.value),
+                    )
+                    when (effect) {
+                        EdgeGestureEffect.RevealMenuStrip ->
+                            menuStripState = MenuStripController.reveal(menuStripState)
+                        EdgeGestureEffect.OpenTabs -> onOpenTabs()
+                        is EdgeGestureEffect.OpenBrowserMenu -> {
+                            focusManager.clearFocus()
+                            browserMenuExpanded.value = effect.menu.open
+                        }
+                        EdgeGestureEffect.None -> Unit
+                    }
+                }
+                // Fullscreen: pull down at the top edge to reveal the hidden menu strip.
                 if (fullscreen) {
-                    // Pull down at the top edge to reveal the hidden menu strip.
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
                             .height(28.dp)
-                            .pointerInput(Unit) {
+                            .pointerInput(edgeContext) {
                                 var total = 0f
+                                var startX = 0f
+                                var startY = 0f
                                 detectVerticalDragGestures(
-                                    onDragStart = { total = 0f },
+                                    onDragStart = { pos ->
+                                        total = 0f
+                                        startX = pos.x
+                                        startY = pos.y
+                                    },
                                     onVerticalDrag = { change, dragAmount ->
                                         change.consume()
                                         total += dragAmount
                                     },
-                                    onDragEnd = {
-                                        if (total > EDGE_REVEAL_PX) {
-                                            menuStripState = MenuStripController.reveal(menuStripState)
-                                        }
-                                    },
+                                    onDragEnd = { handleEdgeGesture(startX, startY, 0f, total) },
                                     onDragCancel = { total = 0f },
                                 )
                             },
                     )
-                    // Swipe in from the left edge to open the tab list.
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .fillMaxHeight()
-                            .width(20.dp)
-                            .pointerInput(Unit) {
-                                var total = 0f
-                                detectHorizontalDragGestures(
-                                    onDragStart = { total = 0f },
-                                    onHorizontalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        total += dragAmount
-                                    },
-                                    onDragEnd = {
-                                        if (total > EDGE_SWIPE_PX) onOpenTabs()
-                                    },
-                                    onDragCancel = { total = 0f },
-                                )
-                            },
-                    )
-                    // Swipe in from the right edge to reveal the menu strip.
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .fillMaxHeight()
-                            .width(20.dp)
-                            .pointerInput(Unit) {
-                                var total = 0f
-                                detectHorizontalDragGestures(
-                                    onDragStart = { total = 0f },
-                                    onHorizontalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        total += dragAmount
-                                    },
-                                    onDragEnd = {
-                                        if (total < -EDGE_SWIPE_PX) {
-                                            menuStripState = MenuStripController.reveal(menuStripState)
-                                        }
-                                    },
-                                    onDragCancel = { total = 0f },
-                                )
-                            },
-                    )
+                }
+                // Swipe in from the left edge to open the tab list (fullscreen and windowed).
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxHeight()
+                        .width(20.dp)
+                        .pointerInput(edgeContext) {
+                            var total = 0f
+                            var startX = 0f
+                            var startY = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { pos ->
+                                    total = 0f
+                                    startX = pos.x
+                                    startY = pos.y
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    total += dragAmount
+                                },
+                                onDragEnd = { handleEdgeGesture(startX, startY, total, 0f) },
+                                onDragCancel = { total = 0f },
+                            )
+                        },
+                )
+                // Swipe in from the right edge: reveal the menu strip in fullscreen; outside
+                // fullscreen this opens the browser overflow menu (2.2.5).
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .width(20.dp)
+                        .pointerInput(edgeContext) {
+                            var total = 0f
+                            var startX = 0f
+                            var startY = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { pos ->
+                                    total = 0f
+                                    startX = pos.x
+                                    startY = pos.y
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    total += dragAmount
+                                },
+                                onDragEnd = {
+                                    handleEdgeGesture(
+                                        edgeScreenWidth - 20f * edgeDensity + startX,
+                                        startY,
+                                        total,
+                                        0f,
+                                    )
+                                },
+                                onDragCancel = { total = 0f },
+                            )
+                        },
+                )
+                if (fullscreen) {
                     if (menuStripState.visible) {
                         FullscreenMenuStrip(
                             modifier = Modifier
@@ -927,6 +1071,16 @@ fun BrowserScreen(
             }
         }
     }
+    // Wave 13 save/update password prompt (W13-08): rendered over the page for a credential
+    // captured from a submitted login form. The plaintext password never reaches this
+    // composable tree; the sheet only receives the masked state.
+    AutofillPromptSheet(
+        state = autofillPromptState,
+        onConfirm = viewModel::confirmAutofillPrompt,
+        onDismiss = viewModel::dismissAutofillPrompt,
+        onToggleNeverPrompt = viewModel::setAutofillNeverPromptSelected,
+        onNeverPromptForSite = viewModel::neverPromptAutofillForSite,
+    )
 }
 
 /**
@@ -972,6 +1126,7 @@ private fun BrowserToolbar(
     onOpenClearData: () -> Unit,
     onOpenPlayer: (String) -> Unit,
     onTranslatePage: (String) -> Unit,
+    onOpenReader: () -> Unit = {},
     onCloneTab: () -> Unit,
     onSharePage: () -> Unit,
     onProtection: () -> Unit,
@@ -980,6 +1135,9 @@ private fun BrowserToolbar(
     onCopyAllTabLinks: () -> Unit,
     onOpenRecentlyClosed: () -> Unit,
     selectedMuted: Boolean,
+    cloudflareDetected: Boolean = false,
+    cloudflareFix: CloudflareFixState = CloudflareFixState(),
+    onFixCloudflare: () -> Unit = {},
     desktopSite: Boolean,
     hasTabLinks: Boolean,
     hasRecentlyClosed: Boolean,
@@ -990,6 +1148,7 @@ private fun BrowserToolbar(
     capturedLinks: List<String> = emptyList(),
     onOpenLinkGrabber: () -> Unit = {},
     onOpenSavedPages: () -> Unit = {},
+    expandedState: MutableState<Boolean>,
 ) {
     Surface(
         modifier = Modifier.semantics { testTag = "browser_toolbar" },
@@ -1077,6 +1236,9 @@ private fun BrowserToolbar(
                                 showTabsItem = !showTabChip,
                                 currentUrl = currentUrl,
                                 selectedMuted = selectedMuted,
+                                cloudflareDetected = cloudflareDetected,
+                                cloudflareFix = cloudflareFix,
+                                onFixCloudflare = onFixCloudflare,
                                 desktopSite = desktopSite,
                                 hasTabLinks = hasTabLinks,
                                 hasRecentlyClosed = hasRecentlyClosed,
@@ -1092,6 +1254,7 @@ private fun BrowserToolbar(
                                 onOpenClearData = onOpenClearData,
                                 onOpenPlayer = onOpenPlayer,
                                 onTranslatePage = onTranslatePage,
+                                onOpenReader = onOpenReader,
                                 onOpenPrivacy = onOpenPrivacy,
                                 onManageFilters = onManageFilters,
                                 onCloneTab = onCloneTab,
@@ -1108,6 +1271,7 @@ private fun BrowserToolbar(
                                 capturedLinks = capturedLinks,
                                 onOpenLinkGrabber = onOpenLinkGrabber,
                                 onOpenSavedPages = onOpenSavedPages,
+                                expandedState = expandedState,
                             )
                         }
                     }
@@ -1457,6 +1621,9 @@ private fun BrowserOverflowMenu(
     showTabsItem: Boolean,
     currentUrl: String,
     selectedMuted: Boolean,
+    cloudflareDetected: Boolean = false,
+    cloudflareFix: CloudflareFixState = CloudflareFixState(),
+    onFixCloudflare: () -> Unit = {},
     desktopSite: Boolean,
     hasTabLinks: Boolean,
     hasRecentlyClosed: Boolean,
@@ -1472,6 +1639,7 @@ private fun BrowserOverflowMenu(
     onOpenClearData: () -> Unit,
     onOpenPlayer: (String) -> Unit,
     onTranslatePage: (String) -> Unit,
+    onOpenReader: () -> Unit = {},
     onCloneTab: () -> Unit,
     onReload: () -> Unit,
     onSharePage: () -> Unit,
@@ -1489,11 +1657,21 @@ private fun BrowserOverflowMenu(
     capturedLinks: List<String> = emptyList(),
     onOpenLinkGrabber: () -> Unit = {},
     onOpenSavedPages: () -> Unit = {},
+    expandedState: MutableState<Boolean>,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by expandedState
     var pendingNavigation by remember { mutableStateOf<(() -> Unit)?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    LaunchedEffect(cloudflareFix.notDetected) {
+        if (cloudflareFix.notDetected) {
+            android.widget.Toast.makeText(
+                context,
+                R.string.cf_fix_not_detected,
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
     // Run navigation after the popup window has dismissed; navigating in the same frame
     // as the menu click can stall the NavHost transition until the next input event.
     LaunchedEffect(expanded) {
@@ -1652,6 +1830,19 @@ private fun BrowserOverflowMenu(
                 expanded = false
                 onToggleMute()
             }
+            if (cloudflareFix.waiting) {
+                OverflowItem(
+                    stringResource(R.string.cf_fix_reloading_in, cloudflareFix.secondsRemaining),
+                    enabled = false,
+                ) {}
+            } else if (cloudflareFix.giveUp) {
+                OverflowItem(stringResource(R.string.cf_fix_give_up), enabled = false) {}
+            } else if (cloudflareDetected) {
+                OverflowItem(stringResource(R.string.cf_fix_action)) {
+                    expanded = false
+                    onFixCloudflare()
+                }
+            }
             OverflowItem(
                 stringResource(
                     if (desktopSite) R.string.browser_mobile_site else R.string.browser_desktop_site,
@@ -1679,6 +1870,10 @@ private fun BrowserOverflowMenu(
             OverflowItem(stringResource(R.string.browser_translate_page), enabled = currentUrl.isNotBlank()) {
                 expanded = false
                 onTranslatePage(currentUrl)
+            }
+            OverflowItem(stringResource(R.string.w14_reader_open), enabled = currentUrl.isNotBlank()) {
+                expanded = false
+                onOpenReader()
             }
             OverflowItem(stringResource(R.string.browser_video_overlay), enabled = currentUrl.isNotBlank()) {
                 expanded = false

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Integration reference for the Wave 14 Quick Settings tile "Read webpage aloud" (W14-08, 2.1.17).
+     Android does not consume an XML tile descriptor: the platform reads the <service> element in
+     AndroidManifest.xml (delivered verbatim by ReaderTileSpec.MANIFEST_SERVICE_SNIPPET) and the
+     tile's runtime state lives in Tile (onStartListening/onClick in ReaderTileService). This
+     file mirrors those manifest attributes as plain data so reviewers can diff them against
+     AndroidManifest.xml without reading code; it uses no framework attribute namespace so AAPT2
+     treats it as an opaque XML resource. -->
+<reader-tile
+    service="com.hyperdm.app.features.reader.ReaderTileService"
+    action="android.service.quicksettings.action.QS_TILE"
+    permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+    exported="true"
+    label="@string/w14_tile_read_aloud_label"
+    icon="@drawable/ic_w14_tile_read_aloud"
+    metaToggleable="android.service.quicksettings.TOGGLEABLE_TILE=true"
+    metaActive="android.service.quicksettings.ACTIVE_TILE=true" />

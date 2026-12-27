@@ -19,6 +19,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * - 4: per-job transfer overrides and extended site-control columns; see [MIGRATION_3_4].
  * - 5: adds `bm_folders`, `bm_placements` and `saved_pages`; earlier tables are preserved by
  *   [MIGRATION_4_5].
+ * - 6: adds `torrents`, `torrent_files`, `torrent_trackers`; earlier tables are preserved by
+ *   `TorrentMigrations.MIGRATION_5_6` (additive `CREATE TABLE/INDEX` only, no destructive
+ *   fallback).
+ * - 7: adds `userscripts`, `userscript_permissions`, `userscript_logs`; earlier tables are
+ *   preserved by `UserscriptMigration.MIGRATION_6_7` (additive `CREATE TABLE/INDEX IF NOT EXISTS`).
+ * - 8: adds the encrypted vault tables `vault_entries` and `vault_folders`; earlier tables are
+ *   preserved by `VaultMigration.MIGRATION_7_8` (additive `CREATE TABLE/INDEX IF NOT EXISTS` only).
  */
 @Database(
     entities = [
@@ -30,8 +37,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         com.hyperdm.storage.database.wave8.BookmarkFolderEntity::class,
         com.hyperdm.storage.database.wave8.BookmarkPlacementEntity::class,
         com.hyperdm.storage.database.wave8.SavedPageEntity::class,
+        com.hyperdm.storage.torrent.TorrentJobEntity::class,
+        com.hyperdm.storage.torrent.TorrentFileEntity::class,
+        com.hyperdm.storage.torrent.TorrentTrackerEntity::class,
+        com.hyperdm.storage.userscript.UserscriptEntity::class,
+        com.hyperdm.storage.userscript.UserscriptPermissionEntity::class,
+        com.hyperdm.storage.userscript.UserscriptLogEntity::class,
+        com.hyperdm.storage.vault.VaultEntryEntity::class,
+        com.hyperdm.storage.vault.VaultFolderEntity::class,
     ],
-    version = 5,
+    version = 8,
     exportSchema = false,
 )
 abstract class HyperDatabase : RoomDatabase() {
@@ -46,6 +61,12 @@ abstract class HyperDatabase : RoomDatabase() {
     abstract fun wave8BookmarkDao(): com.hyperdm.storage.database.wave8.Wave8BookmarkDao
 
     abstract fun savedPageDao(): com.hyperdm.storage.database.wave8.SavedPageDao
+
+    abstract fun torrentDao(): com.hyperdm.storage.torrent.TorrentDao
+
+    abstract fun userscriptDao(): com.hyperdm.storage.userscript.UserscriptDao
+
+    abstract fun vaultDao(): com.hyperdm.storage.vault.VaultDao
 
     companion object {
 
@@ -134,9 +155,21 @@ abstract class HyperDatabase : RoomDatabase() {
             }
         }
 
+        /** Adds the Wave 11 torrent jobs/files/trackers tables (additive only). */
+        val MIGRATION_5_6: Migration = com.hyperdm.storage.torrent.TorrentMigrations.MIGRATION_5_6
+
+        /** Adds the Wave 14 userscript tables/logs (additive only). */
+        val MIGRATION_6_7: Migration = com.hyperdm.storage.userscript.UserscriptMigration.MIGRATION_6_7
+
+        /** Adds the Wave 13 encrypted password-vault tables (additive only, v7 -> v8). */
+        val MIGRATION_7_8: Migration = com.hyperdm.storage.vault.VaultMigration.MIGRATION_7_8
+
         fun create(context: Context): HyperDatabase =
             Room.databaseBuilder(context.applicationContext, HyperDatabase::class.java, "hyperdm.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
+                    MIGRATION_6_7, MIGRATION_7_8,
+                )
                 .build()
     }
 }

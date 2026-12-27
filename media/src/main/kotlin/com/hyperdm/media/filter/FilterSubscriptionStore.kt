@@ -118,7 +118,7 @@ class FilterSubscriptionStore(private val storage: FilterPreferenceStorage) {
     private fun supportedUri(value: String): Boolean = try {
         val uri = URI(value.removePrefix("loadurl:"))
         uri.scheme in setOf("http", "https") && uri.host != null && uri.userInfo == null
-    } catch (_: IllegalArgumentException) { false }
+    } catch (_: Exception) { false }
 
     companion object {
         private const val SOURCES = "sources"

@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Wave 14 · W14-07: compact in-page translate bar (2.15.1, 2.15.4) -->
+
+    <!-- Actions and accessibility descriptions -->
+    <string name="translate_action">Translate</string>
+    <string name="translate_action_cd">Translate page to %1$s</string>
+    <string name="translate_retry">Retry</string>
+    <string name="translate_retry_cd">Retry translating page to %1$s</string>
+    <string name="translate_cancel">Cancel</string>
+    <string name="translate_cancel_cd">Cancel translation</string>
+    <string name="translate_show_original">Show original</string>
+    <string name="translate_show_original_cd">Show original page text without reloading</string>
+    <string name="translate_dismiss_cd">Close translate bar</string>
+    <string name="translate_not_now">Not now</string>
+    <string name="translate_not_now_cd">Not now, do not translate this page</string>
+    <string name="translate_open_handoff">Open translation page</string>
+    <string name="translate_open_handoff_cd">Open the translation page in the browser</string>
+    <string name="translate_target_language_cd">Target language: %1$s</string>
+    <string name="translate_auto_translate">Always translate</string>
+    <string name="translate_auto_translate_cd">Always translate pages on this site</string>
+    <string name="translate_loading_cd">Translating page</string>
+
+    <!-- Status lines -->
+    <string name="translate_status_ready">Translate this page</string>
+    <string name="translate_status_ready_restored">Showing the original page</string>
+    <string name="translate_status_translating">Translating…</string>
+    <string name="translate_status_translated">Translated to %1$s</string>
+    <string name="translate_status_prompt">Translate this page to %1$s?</string>
+    <string name="translate_status_disabled">Translation is not available on this page</string>
+    <string name="translate_status_empty">Nothing to translate on this page</string>
+
+    <!-- Typed failure messages (never include page text or URLs) -->
+    <string name="translate_error_invalid_request">Pick a different target language for this page</string>
+    <string name="translate_error_unsupported_language">This language is not supported for translation</string>
+    <string name="translate_error_source_required">Choose a page language for this site to translate it</string>
+    <string name="translate_error_engine_unavailable">Translation is not available on this device</string>
+    <string name="translate_error_model_download_required">The translation model for this language is not downloaded</string>
+    <string name="translate_error_model_download_failed">Could not download the translation model</string>
+    <string name="translate_error_provider_timeout">Translation took too long</string>
+    <string name="translate_error_provider_failed">Translation failed</string>
+    <string name="translate_error_no_provider">No translation service is available</string>
+    <string name="translate_error_page_unavailable">This page is not ready to translate</string>
+    <string name="translate_error_handoff_not_supported">Translation is not available for this page</string>
+    <string name="translate_error_handoff_only">On-device translation is not available for this language</string>
+    <string name="translate_error_page_script_error">The page did not respond to translation</string>
+
+    <!-- Notices -->
+    <string name="translate_notice_preference_not_saved">Could not save the translation setting for this site</string>
+
+    <!-- Language names (on-device target languages) -->
+    <string name="translate_lang_unknown">Language %1$s</string>
+    <string name="translate_lang_af">Afrikaans</string>
+    <string name="translate_lang_ar">Arabic</string>
+    <string name="translate_lang_be">Belarusian</string>
+    <string name="translate_lang_bg">Bulgarian</string>
+    <string name="translate_lang_bn">Bengali</string>
+    <string name="translate_lang_ca">Catalan</string>
+    <string name="translate_lang_cs">Czech</string>
+    <string name="translate_lang_cy">Welsh</string>
+    <string name="translate_lang_da">Danish</string>
+    <string name="translate_lang_de">German</string>
+    <string name="translate_lang_el">Greek</string>
+    <string name="translate_lang_en">English</string>
+    <string name="translate_lang_eo">Esperanto</string>
+    <string name="translate_lang_es">Spanish</string>
+    <string name="translate_lang_et">Estonian</string>
+    <string name="translate_lang_fa">Persian</string>
+    <string name="translate_lang_fi">Finnish</string>
+    <string name="translate_lang_fr">French</string>
+    <string name="translate_lang_ga">Irish</string>
+    <string name="translate_lang_gl">Galician</string>
+    <string name="translate_lang_gu">Gujarati</string>
+    <string name="translate_lang_hi">Hindi</string>
+    <string name="translate_lang_hr">Croatian</string>
+    <string name="translate_lang_ht">Haitian Creole</string>
+    <string name="translate_lang_hu">Hungarian</string>
+    <string name="translate_lang_id">Indonesian</string>
+    <string name="translate_lang_is">Icelandic</string>
+    <string name="translate_lang_it">Italian</string>
+    <string name="translate_lang_iw">Hebrew</string>
+    <string name="translate_lang_ja">Japanese</string>
+    <string name="translate_lang_ka">Georgian</string>
+    <string name="translate_lang_kn">Kannada</string>
+    <string name="translate_lang_ko">Korean</string>
+    <string name="translate_lang_lt">Lithuanian</string>
+    <string name="translate_lang_lv">Latvian</string>
+    <string name="translate_lang_mk">Macedonian</string>
+    <string name="translate_lang_mr">Marathi</string>
+    <string name="translate_lang_ms">Malay</string>
+    <string name="translate_lang_mt">Maltese</string>
+    <string name="translate_lang_nl">Dutch</string>
+    <string name="translate_lang_no">Norwegian</string>
+    <string name="translate_lang_pl">Polish</string>
+    <string name="translate_lang_pt">Portuguese</string>
+    <string name="translate_lang_ro">Romanian</string>
+    <string name="translate_lang_ru">Russian</string>
+    <string name="translate_lang_sk">Slovak</string>
+    <string name="translate_lang_sl">Slovenian</string>
+    <string name="translate_lang_sq">Albanian</string>
+    <string name="translate_lang_sv">Swedish</string>
+    <string name="translate_lang_sw">Swahili</string>
+    <string name="translate_lang_ta">Tamil</string>
+    <string name="translate_lang_te">Telugu</string>
+    <string name="translate_lang_th">Thai</string>
+    <string name="translate_lang_tl">Tagalog</string>
+    <string name="translate_lang_tr">Turkish</string>
+    <string name="translate_lang_uk">Ukrainian</string>
+    <string name="translate_lang_ur">Urdu</string>
+    <string name="translate_lang_vi">Vietnamese</string>
+    <string name="translate_lang_zh">Chinese</string>
+</resources>

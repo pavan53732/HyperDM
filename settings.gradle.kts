@@ -12,6 +12,7 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
         maven { url = uri("https://maven.mozilla.org/maven2") }
+        maven { url = uri("https://dl.frostwire.com/maven"); content { includeGroup("com.frostwire") } }
     }
 }
 

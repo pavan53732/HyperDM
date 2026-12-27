@@ -21,7 +21,8 @@ object FilenameSanitizer {
      * bytes while keeping the final extension.
      */
     fun sanitize(raw: String, fallback: String = "video.mp4"): String {
-        val cleaned = SPOOFING.replace(ISOLATES.replace(raw, ""), "")
+        val valid = raw.withoutUnpairedSurrogates()
+        val cleaned = SPOOFING.replace(ISOLATES.replace(valid, ""), "")
             .map { c -> if (c in FORBIDDEN_CHARS || c.isISOControl()) ' ' else c }
             .joinToString("")
             .replace(Regex("[\\s\\p{Z}]+"), " ")
@@ -59,12 +60,48 @@ object FilenameSanitizer {
         val suffix = if (extension.isEmpty()) "" else "." + extension
         val budget = MAX_NAME_BYTES - suffix.toByteArray(Charsets.UTF_8).size
         if (budget <= 0) return null
-        var kept = ""
-        for (ch in stem) {
-            val candidate = kept + ch
-            if (candidate.toByteArray(Charsets.UTF_8).size > budget) break
-            kept = candidate
+        val kept = StringBuilder()
+        var used = 0
+        var index = 0
+        while (index < stem.length) {
+            val codePoint = stem.codePointAt(index)
+            // A surrogate here can only be unpaired: never copy an invalid code point.
+            if (Character.getType(codePoint) == Character.SURROGATE.toInt()) break
+            val size = utf8Size(codePoint)
+            if (used + size > budget) break
+            kept.appendCodePoint(codePoint)
+            used += size
+            index += Character.charCount(codePoint)
         }
-        return if (kept.isEmpty()) null else kept + suffix
+        val trimmed = kept.toString().trimEnd(' ', '.')
+        return if (trimmed.isEmpty()) null else trimmed + suffix
+    }
+
+    /** UTF-8 length of one valid Unicode code point. */
+    private fun utf8Size(codePoint: Int): Int = when {
+        codePoint < 0x80 -> 1
+        codePoint < 0x800 -> 2
+        codePoint < 0x10000 -> 3
+        else -> 4
+    }
+
+    /** Drops unpaired UTF-16 surrogates so the result is always valid Unicode text. */
+    private fun String.withoutUnpairedSurrogates(): String {
+        if (none { Character.isSurrogate(it) }) return this
+        val out = StringBuilder(length)
+        var index = 0
+        while (index < length) {
+            val c = this[index]
+            if (Character.isHighSurrogate(c) && index + 1 < length && Character.isLowSurrogate(this[index + 1])) {
+                out.append(c).append(this[index + 1])
+                index += 2
+            } else if (Character.isSurrogate(c)) {
+                index++
+            } else {
+                out.append(c)
+                index++
+            }
+        }
+        return out.toString()
     }
 }

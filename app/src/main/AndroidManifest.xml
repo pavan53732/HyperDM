@@ -11,6 +11,11 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Signature-level bind permission for the HyperDM Downloader SDK bound service (2.23.11, H7). -->
+    <permission
+        android:name="com.hyperdm.app.permission.BIND_HYPERDM_SDK"
+        android:protectionLevel="signature" />
+
     <!--
         Privacy: keep browsing and download state off Android backup and device-to-device
         transfer. Eligible data would otherwise include files/open_tabs.txt (tab URLs/titles),
@@ -61,6 +66,24 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+
+            <!--
+                Google Drive OAuth redirect (2.11.3, W12-04, H4): custom-scheme callback
+                com.hyperdm.app:/oauth2redirect. Matches DriveAuthConfig.redirectUri; live OAuth
+                registration and the helper call site stay open (H4 mock-only).
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="com.hyperdm.app"
+                    android:path="/oauth2redirect" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- 5 selectable launcher icons (2.21.6); targetActivity declared above. -->
@@ -244,6 +267,32 @@
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+    <service
+        android:name="com.hyperdm.app.features.reader.ReaderTileService"
+        android:label="@string/w14_tile_read_aloud_label"
+        android:icon="@drawable/ic_w14_tile_read_aloud"
+        android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+        android:exported="true">
+        <intent-filter>
+            <action android:name="android.service.quicksettings.action.QS_TILE" />
+        </intent-filter>
+        <meta-data
+            android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+            android:value="true" />
+        <meta-data
+            android:name="android.service.quicksettings.ACTIVE_TILE"
+            android:value="true" />
+    </service>
+        <!-- HyperDM Downloader SDK bound service (2.23.11, H7): bind-only, caller-gated. -->
+        <service
+            android:name=".sdk.HyperDmSdkService"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="com.hyperdm.app.permission.BIND_HYPERDM_SDK">
+            <intent-filter>
+                <action android:name="com.hyperdm.app.action.BIND_HYPERDM_SDK" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

@@ -55,8 +55,8 @@ import java.security.MessageDigest
  * The URL is only ever used as input; assertions and failure messages name files, states and
  * hashes, never the address.
  *
- * Run on the API 37 AVD (`Medium_Phone_API_37.0`) with:
- * `gradlew.bat :app:connectedDebugAndroidTest`
+ * Run on the connected physical phone `ZA223MZ5LX` (arm64-v8a) only, never an emulator, with
+ * the instrumentation runner class argument naming this test class.
  */
 @RunWith(AndroidJUnit4::class)
 class DirectMp4FlowTest {
@@ -503,7 +503,7 @@ class DirectMp4FlowTest {
         /** Upper bound for generated count labels; the fixture page has one video. */
         const val MAX_EXPECTED_MEDIA = 32
 
-        /** Gecko startup and the first page load on an emulator are slow. */
+        /** Gecko startup and the first page load on a cold phone start are slow. */
         const val GECKO_TIMEOUT_MS = 60_000L
 
         /** Time for the page to load and its MP4 to be observed and confirmed. */

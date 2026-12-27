@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Wave 12 (W12-07) — shared Cloud Picker strings (catalog 2.11.6, 2.11.7).
+  Wave-owned file: every key is cloud_picker_-prefixed so it cannot collide with shared strings.
+  Owner-disabled and restricted-file wording is deliberately honest: they never ask the user to
+  sign in.
+-->
+<resources>
+
+    <!-- Title and providers -->
+    <string name="cloud_picker_title">Choose cloud files</string>
+    <string name="cloud_picker_provider_google_drive">Google Drive</string>
+    <string name="cloud_picker_provider_dropbox">Dropbox</string>
+    <string name="cloud_picker_provider_mega">MEGA</string>
+
+    <!-- Navigation and chrome -->
+    <string name="cloud_picker_back">Back</string>
+    <string name="cloud_picker_up">Go to parent folder</string>
+    <string name="cloud_picker_breadcrumbs">Folder path</string>
+
+    <!-- Loading, empty, error, disabled -->
+    <string name="cloud_picker_loading">Loading cloud files…</string>
+    <string name="cloud_picker_loading_folder">Loading folder…</string>
+    <string name="cloud_picker_empty">This folder is empty</string>
+    <string name="cloud_picker_empty_hint">There is nothing to download in this folder.</string>
+    <string name="cloud_picker_retry">Try again</string>
+    <string name="cloud_picker_dismiss">Dismiss</string>
+    <string name="cloud_picker_incomplete_folder">This folder list is incomplete: the provider did not return every item.</string>
+    <string name="cloud_picker_single_file_hint">This link points to a single file.</string>
+
+    <!-- Sort -->
+    <string name="cloud_picker_sort_label">Sort by</string>
+    <string name="cloud_picker_sort_name_ascending">Name A–Z</string>
+    <string name="cloud_picker_sort_name_descending">Name Z–A</string>
+    <string name="cloud_picker_sort_size_ascending">Size, smallest first</string>
+    <string name="cloud_picker_sort_size_descending">Size, largest first</string>
+
+    <!-- Selection -->
+    <string name="cloud_picker_select_all">Select all</string>
+    <string name="cloud_picker_clear_selection">Clear selection</string>
+    <string name="cloud_picker_confirm">Add selected</string>
+    <string name="cloud_picker_confirm_with_count">Add %1$d selected</string>
+    <string name="cloud_picker_selected_count">%1$d selected</string>
+    <string name="cloud_picker_selection_summary">%1$d selected · %2$s</string>
+    <string name="cloud_picker_selection_size_unknown">size unknown</string>
+    <string name="cloud_picker_nothing_selected">Nothing selected yet</string>
+    <string name="cloud_picker_zip_supported">Dropbox can download this whole folder as one ZIP.</string>
+
+    <!-- Rows -->
+    <string name="cloud_picker_folder_label">Folder</string>
+    <string name="cloud_picker_file_label">File</string>
+    <string name="cloud_picker_open_folder_desc">Open folder %1$s</string>
+    <string name="cloud_picker_select_item_desc">Select %1$s</string>
+    <string name="cloud_picker_item_selected_desc">%1$s, selected</string>
+    <string name="cloud_picker_item_not_selected_desc">%1$s, not selected</string>
+    <string name="cloud_picker_item_restricted_desc">%1$s, not selectable: %2$s</string>
+    <string name="cloud_picker_item_size_unknown">Size unknown</string>
+    <string name="cloud_picker_item_size">%1$s</string>
+    <string name="cloud_picker_item_child_count">%1$d items</string>
+
+    <!-- Sizes -->
+    <string name="cloud_picker_size_bytes">%1$d B</string>
+    <string name="cloud_picker_size_kb">%1$.1f KB</string>
+    <string name="cloud_picker_size_mb">%1$.1f MB</string>
+    <string name="cloud_picker_size_gb">%1$.2f GB</string>
+
+    <!-- Honest notices mapped from CloudRestrictionReason (2.11.7) -->
+    <string name="cloud_picker_notice_owner_disabled">The owner of this file has turned off downloads. Downloading is not possible for this item.</string>
+    <string name="cloud_picker_notice_restricted_file">The cloud provider restricts this file, so it cannot be downloaded.</string>
+    <string name="cloud_picker_notice_access_denied">Access to this cloud item was denied.</string>
+    <string name="cloud_picker_notice_locked_video">This video is locked by its owner and can only be played in the browser.</string>
+    <string name="cloud_picker_notice_sign_in_required">Sign in to the cloud provider to continue.</string>
+    <string name="cloud_picker_notice_session_expired">Your cloud session has expired.</string>
+    <string name="cloud_picker_notice_unsupported_link">This cloud link is not supported.</string>
+    <string name="cloud_picker_notice_invalid_share_key">This shared link is missing a valid access key.</string>
+    <string name="cloud_picker_notice_not_found">The cloud item was not found.</string>
+    <string name="cloud_picker_notice_link_expired">This shared cloud link has expired.</string>
+    <string name="cloud_picker_notice_rate_limited">The cloud provider is rate limiting requests. Try again later.</string>
+    <string name="cloud_picker_notice_quota_exceeded">The provider download quota was exceeded. Try again later.</string>
+    <string name="cloud_picker_notice_account_blocked">The cloud provider account is blocked or disabled. Signing in again will not help until the block is lifted.</string>
+    <string name="cloud_picker_notice_transient_failure">The cloud provider returned a temporary error. Try again later.</string>
+    <string name="cloud_picker_notice_malformed_response">The cloud provider returned a response that could not be understood.</string>
+    <string name="cloud_picker_notice_unknown">The cloud provider request failed.</string>
+
+    <!-- Honest next steps mapped from CloudUserAction -->
+    <string name="cloud_picker_action_sign_in">Sign in to the provider, then try again.</string>
+    <string name="cloud_picker_action_refresh_session">Refresh the session, then try again.</string>
+    <string name="cloud_picker_action_retry_later">Wait a moment and try again.</string>
+    <string name="cloud_picker_action_request_access">Request access to this file from its owner.</string>
+    <string name="cloud_picker_action_contact_owner">Contact the owner of this file.</string>
+    <string name="cloud_picker_action_open_in_browser">Open the link in the browser instead.</string>
+    <string name="cloud_picker_action_choose_other_file">Choose a different file.</string>
+
+    <!-- Disabled picker states (auth) -->
+    <string name="cloud_picker_disabled_signed_out">No cloud account is signed in. Sign in to the provider to browse shared files.</string>
+    <string name="cloud_picker_disabled_session_expired">The saved session has expired and cannot be refreshed. Sign in again to browse shared files.</string>
+    <string name="cloud_picker_disabled_account_blocked">This cloud account is blocked or disabled by the provider, so its files cannot be browsed here.</string>
+
+    <!-- Wave 12 Link Grabber cloud expansion (W12-08) -->
+    <string name="wave12_grabber_cloud_ready">Ready to download</string>
+    <string name="wave12_grabber_cloud_bearer_required">Sign-in needs the cloud picker; open this link in the cloud picker to download</string>
+    <string name="wave12_grabber_cloud_restricted">Not downloadable</string>
+    <string name="wave12_grabber_cloud_auth_required">Sign in to this cloud account</string>
+    <string name="wave12_grabber_cloud_failed">Could not resolve this cloud link</string>
+    <string name="wave12_grabber_cloud_unsupported">This cloud link type is not supported</string>
+    <string name="wave12_grabber_cloud_blocked_selected">Some selected cloud items cannot be downloaded</string>
+    <string name="wave12_grabber_cloud_expanding">Resolving cloud links.</string>
+
+</resources>
