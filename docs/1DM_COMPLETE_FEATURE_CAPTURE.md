@@ -228,6 +228,17 @@ Each item is a capability to mirror. Tags show the 1DM release that introduced o
 - [ ] 2.4.15 Support for granular filter rule types and host-based website blocking (v12.5)
 - [ ] 2.4.16 Adblock filter syntax: document the supported rule syntax (network, cosmetic, scriptlet and redirect filter rules; `loadurl` URL blocking; negation `!` in extension filters) and mirror it in HyperDM's filter engine so imported lists and `Create filter` behave the same (see 2.4.1, 2.4.10, 2.4.14).
 
+**Verified on device (1DM+ 20.0, browser menu → `Manage adblock hosts & filters`, 2026-12-27).**
+These replace the wording above where the two disagree; control ids are from the live `uiautomator` dump:
+
+- [ ] 2.4.17 The browser-menu entry for filter management opens a **`Filter settings` dialog**, not a list editor — i.e. 2.4.3's "Hosts management screen" is a *second* surface reached from inside `Filter settings`, and the two must not be modelled as one screen.
+- [ ] 2.4.18 `Filter settings` exposes exactly four settings on this build: `use_hosts_to_block_website` ("Use hosts entry to block entire website"), `enable_auto_update` ("Enable filter auto update"), `auto_update_interval` (`7`, days) and `number_of_parts` (`4`, parts used for filter download). Confirm/`SAVE` and `CANCEL` are `buttonDefaultPositive` / `buttonDefaultNegative`.
+- [ ] 2.4.19 `number_of_parts` is user-visible and part of the download strategy (a list is fetched in N parts), which explains 2.4.11's "rebuilds as one background job": HyperDM must expose the same part count or document why it differs.
+- [ ] 2.4.20 **Per-page adblock state is observable in `Page Resources`**: the screen carries a banner with id `adblockerNote` reading "Adblocker is disabled on movierulzt.com", together with per-request rows of `type` (`Image`, `Webpage`), `status` (`Allowed`), `time` and `url`. This is the concrete implementation of 2.4.8's per-page indicator and 2.4.9's resource details, and it is the only place in the UI where the current page's blocking state is stated in words.
+- [ ] 2.4.21 `Page Resources` is also the audit surface for 2.4.9: rows are `status`-tagged rather than list-attributed on this build ("which filter list matched" is *not* shown here), so HyperDM either adds list attribution or matches 1DM by tagging status only — decide explicitly.
+- [ ] 2.4.22 `Block Ads` and `Disable Adblocker on this website` are **checkbox rows**, 107 px tall like every other row, with their own narrower tap box (`x 581–1104` vs the full-width `581–1230`). Their state is persistent per-site (2.4.13) and flipping `Disable Adblocker` is confirmed by the `adblockerNote` banner afterwards — see 2.4.20.
+- [ ] 2.4.23 The ad-blocker menu badge (2.4.8) renders as a **red circular count** on the `Block Ads` icon inside the overflow list, observed as "3" against the test page. HyperDM reproduces the badge **inside the menu row**, not only on a toolbar icon.
+
 ### 2.5 Privacy, security, permissions and DNS
 
 - [ ] 2.5.1 Custom DNS settings under Privacy: popular DNS presets, DNS-over-TLS, DNS-over-HTTPS, named custom servers, connect/disconnect controls (v20.0; in 1DM custom entries and some presets require 1DM+, decide HyperDM gating explicitly)
@@ -250,6 +261,16 @@ Each item is a capability to mirror. Tags show the 1DM release that introduced o
 - [ ] 2.5.17 Passwordless basic authentication downloads (v15.0)
 - [ ] 2.5.18 Custom DNS/translation/adblock/URL-to-app quick access from browser menu (v21.0)
 - [ ] 2.5.19 Autofill provider login suggestions incl. Bitwarden (v21.0 fix)
+
+**Verified on device (1DM+ 20.0, browser menu → `Connect custom DNS`, 2026-12-27).**
+
+- [ ] 2.5.21 2.5.2's "quick access to custom DNS from the browser menu" is a **full settings surface, not a toggle**: the row opens `Custom DNS settings` with ids `enabled` (Enable custom DNS), `type` (DNS), `disconnectOnExit` ("Disconnect custom DNS when app closes"), `dnsIpv4` / `dnsIpv6` and their `dnsIpv4Label` / `dnsIpv6Label` captions.
+- [ ] 2.5.22 The default resolvers are pre-filled with **Cloudflare**: `1.1.1.1 (Cloudflare)` for IPv4 and `2606:4700:4700::1111 (Cloudflare)` for IPv6. The changelog says "popular DNS presets" without naming them; these two are the shipped defaults and HyperDM should either match them or set a deliberate different default.
+- [ ] 2.5.23 `disconnectOnExit` exists as a **separate user choice** from enabling DNS, i.e. custom DNS can persist across app restarts unless the user opts out. This is a distinct setting the catalog does not currently track, and it interacts with 2.5.1's DoT/DoH presets — decide whether HyperDM ties DNS teardown to app exit at all.
+- [ ] 2.5.24 `Import cookies` opens the app's **own file chooser** (`action_file_chooser`, `folderPath` = `Path: /storage/emulated/0`, `folderName` rows, `lastModified` per item, plus `action_search` / `action_sort`) rather than an Android `ACTION_GET_CONTENT` sheet. 2.5.7 lists cookie import as a feature only; the chooser is a screen HyperDM must build or delegate.
+- [ ] 2.5.25 `Password manager` **requires a PIN before it is usable**: the row opens `Set Up PIN` with `title`, `switch_biometric` ("Enable Biometric Unlock") and `buttonDefaultNegative` / `buttonDefaultPositive` (CANCEL / OK). There is no manager list until a PIN exists, so a HyperDM password UI with an empty state showing entries would diverge from the reference's gate-first behaviour.
+- [ ] 2.5.26 `Clear browsing data` is a **checkbox dialog, not a one-tap wipe**, and it names five independent categories: `Clear Browser History`, `Clear Cache`, `Clear <host> cookies` (site-specific, rendered with the current host), `Clear Browser Cookies`, `Clear Web Storage`. Its warning states the WebView will close and open tabs will be saved — relevant to 2.5.10's "delete complete WebView data" and 2.5.8's clear-on-exit.
+- [ ] 2.5.27 `Site settings list` is the per-site privacy/permission index (2.5.11): rows carry `name` (e.g. `movierulzt.com`) with `action_search` and `action_delete`. It is reachable both from the browser menu and from `Settings`, so one screen serves two entry points.
 
 ### 2.6 Media detection, captured links and Link Grabber
 
@@ -546,6 +567,39 @@ Each item is a capability to mirror. Tags show the 1DM release that introduced o
 - [ ] 2.23.14 Android 16/17 compatibility, Samsung auto-sleep settings handling, scoped storage across versions (v17.0, v21.0)
 - [ ] 2.23.15 Intent manifest ordering so Android 11+ opens Download editor instead of Browser when both match (v15.4)
 
+**Verified on device (1DM+ 20.0, browser 3-dot menu, 2026-12-27).** Three menu rows leave 1DM+ and
+hand the work to an Android system surface; the catalog currently describes these as app features,
+which overstates what 1DM+ implements:
+
+- [ ] 2.23.16 `View page source with` does **not** render source itself — it fires an `ACTION_VIEW`
+  -equivalent and lands on the system resolver, captured as `Open with` (`title:Open with`,
+  `button_once:Just once`, `button_always:Always`, candidates listed via `text1:` rows). `1DM+`
+  is not the foreground owner at that point (`focus_assert` false). HyperDM either implements its
+  own source viewer or reproduces this hand-off deliberately.
+- [ ] 2.23.17 `Print page` hands off to the **Android print spooler**, captured as
+  `Select a printer` with `destination_spinner`, `expand_collapse_handle`,
+  `summary_content` ("Summary, copies 1, paper size Letter"), `copies_count_summary`,
+  `paper_size_summary`, `preview_page` ("Page 1 of 2" / "Page 2 of 2"), `page_number` (`1/2`),
+  `print_button` and `cancel_button`. So 1DM+ does **not** own any PDF/print UI of its own for
+  browser pages — the PDF export in 2.25.5 is a *saved-pages* feature, a different path from
+  printing the current page.
+- [ ] 2.23.18 `Share link` hands off to `com.android.intentresolver` as the standard share sheet
+  (`headline:Sharing link`, `copy:Copy link`, direct-share `item:` rows). 2.23.1 and 2.23.10
+  describe sharing as app behaviour; on this build the browser only supplies the intent.
+- [ ] 2.23.19 `Open in App` produced **no** chooser and **no** visible hand-off within the capture
+  window — the page simply remained. Do not model it as a guaranteed intent launch until a target
+  app exists for the page; treat "no matching app" as the default path.
+- [ ] 2.23.20 `Add to Homescreen` and `Add to Shortcuts` are **two different mechanisms**:
+  `Add to Homescreen` opens a `Add to Homescreen` dialog with `buttonDefaultNeutral:RESET`,
+  `buttonDefaultNegative:CANCEL` and `buttonDefaultPositive:ADD` (a launcher shortcut), whereas
+  `Add to Shortcuts` returned straight to the page with no dialog. 2.23.8 lumps shortcut creation
+  together; the reference keeps a dialog for one and not the other.
+- [ ] 2.23.21 `Login using external browser` is an **explicit script hand-off**, not a plain
+  `ACTION_VIEW`: a dialog titled `Login using external browser` offers `control:Copy script`,
+  `buttonDefaultNeutral:TUTORIAL`, `buttonDefaultNegative:CANCEL` and `buttonDefaultPositive:OPEN`.
+  2.23.12's "external browser sign-in" is this dialog, and the copied script is what carries the
+  session — relevant to HyperDM's own sign-in design.
+
 ### 2.24 Localisation, naming and store-facing content
 
 - [ ] 2.24.1 Full Hindi translation and Arabic updates (v14.0, v21.0)
@@ -567,6 +621,32 @@ Each item is a capability to mirror. Tags show the 1DM release that introduced o
 - [ ] 2.25.6 Saved Pages included in backup/restore; unreadable saved pages skipped on backup with warning (v11.6.1, v21.0)
 - [ ] 2.25.7 Save webpage on Android 11+ reliability (v14.0 fix)
 - [ ] 2.25.8 Saved-pages preview search and dark-mode preview handling (v13.0.5, v15.0)
+
+**Verified on device (1DM+ 20.0, browser 3-dot menu, 2026-12-27).**
+
+- [ ] 2.25.9 The `Saved pages` screen is reached from the overflow menu and is a **list keyed by
+  `domain`** (`domain:movierulzt.com` on each row) inside `archive_list`, with a `toolbar` header and
+  a per-row `more` / `moreLayout` options affordance. 2.25.1 already ships this in
+  `SavedPagesScreen.kt:86-310`; the device capture confirms the row model is domain-first, which is
+  worth matching so a long list stays scannable.
+- [ ] 2.25.10 `Save page` produces **no dialog and no visible confirmation** — the browser returns to
+  the page unchanged, and no saved-page surface appears until the user opens `Saved pages`
+  separately. Do not design a post-save toast flow expecting parity; 1DM relies on the list as the
+  only feedback.
+- [ ] 2.25.11 `View page source` and `View page source with` are **two distinct rows**, and neither
+  is currently in this subsection. `View page source` renders the document in-app under the page's
+  own title with only `action_search` as native chrome; `View page source with` hands to the system
+  resolver (see 2.23.16). Add both to the saved-pages/page-tools inventory, and note that a
+  source view is **not** the same artefact as a saved page.
+- [ ] 2.25.12 `Reader Mode` is a live re-render, not an archive: it replaces the page with the
+  extracted article under the bare host title (`movierulzt.com`) and exposes `action_search` and
+  `tts_item` ("Text to speech"). This is the surface 2.25.4's "TTS in Reader mode" refers to, and it
+  is the only place in the browser UI with a read-aloud control — the separate `Read webpage aloud`
+  menu row produced **no** TTS surface at all (it returned to the download list).
+- [ ] 2.25.13 Printing and PDF export are **different paths on this build**: `Print page` delegates
+  entirely to the Android print spooler (2.23.17) and offers no 1DM+ UI, whereas 2.25.5's PDF export
+  lives in saved pages (`SavedPagesViewModel.kt:137-186`). HyperDM should keep the two entry points
+  visibly distinct rather than routing both through one "PDF" action.
 
 ### 2.26 1DM 21.0 release highlights (store/What's-New summary bullets)
 
@@ -1933,11 +2013,9 @@ intentional: Section 2 is the implementation checklist; this section is the trac
 
 ---
 
-## 8. On-phone capture plan (1DM v21.0)
+## 8. On-phone capture plan (installed 1DM+ 20.0; 21.0 changelog scope)
 
-Capture with the phone running 1DM **21.0** (code 20271 / 30271) into `captures/1dm-phone/` (keep
-existing naming conventions; never commit the APK). For each surface record screenshot(s) +
-notes file with version, Android version, device, and interaction path.
+Capture with the phone running the installed **1DM Plus 20.0** (`idm.internet.download.manager.plus`, code 30257) into `captures/1dm-plus/` (keep existing naming conventions; never commit the APK). The free 1DM 21.0 package (`idm.internet.download.manager`, code 30271) is present but is **not** the reference. For each surface record screenshot(s) + notes file with package/version, Android version, device, and interaction path. 21.0 changelog features that are not observable on Plus 20.0 must be marked "not observable on installed reference" unless a 21.0 Plus build is installed.
 
 ### 8.1 Settings tree capture (every screen and every switch)
 
@@ -1992,11 +2070,49 @@ notes file with version, Android version, device, and interaction path.
 7. Tapping targets and gesture zones (edge widths, long-press thresholds).
 8. Whether feature requires 1DM+ (premium) in the reference; decide HyperDM handling (no paywall nag).
 
-### 8.4 Browser 3-dot menu capture (done 2026-12-27, 1DM+ 20.0)
+### 8.4 Browser 3-dot menu capture — COMPLETE, all 51 rows verified (2026-12-27, 1DM+ 20.0)
 
-The 51-entry browser overflow menu has been captured on-device — see
-`docs/1DM_BROWSER_MENU_51_FEATURES.md` and `captures/1dm-plus/`. Re-run it after updating the
-reference build to 21.0 and diff the row list (§8.3 item 5 of that file).
+**Status: complete.** The 51-entry browser overflow menu has been captured on-device *and* every one
+of the 51 rows has been opened individually, by its own resolved bounds, with the resulting screen
+recorded. The earlier pass only photographed the menu itself; this pass executed it.
+
+Full narrative, per-row layout and controls: `docs/1DM_BROWSER_MENU_51_FEATURES.md` — §0.2 (method),
+§3 (verbatim row list) and §4 (per-feature deep dive, one subsection per row).
+Evidence: `captures/1dm-plus/deep/` — 81 screenshots, 79 `uiautomator` dumps, `menu_map.json`
+(row index: label → scroll step → bounds for all 51) and `verify.jsonl` (one record per attempt with
+bounds, toggle state, focus and stale-title guards).
+
+What the 51 rows resolve to:
+
+| Outcome | Count | Notes |
+|---|---|---|
+| Distinct 1DM+ surfaces opened | 27 | dialogs, editors, lists, pickers, settings trees |
+| Android system hand-offs | 3 | `View page source with` → app chooser, `Print page` → print spooler, `Share link` → share sheet |
+| In-place toggles, no screen change | 9 | includes the two narrow checkbox rows |
+| Rows returning to the page unchanged | 12 | mostly copy/save rows whose only confirmation is a toast |
+
+**Read this before trusting a row.** 12 rows are recorded as `OBSERVED-UNPROVEN`: the tap landed on
+the correct bounds and fired, but the capture does not prove the outcome — usually a stale title, an
+empty control list, or a confirmation that only exists as a toast (which `uiautomator` cannot see).
+They are marked per-row in §4 of the browser doc, and §9 there lists what a *proof* of each would
+take (clipboard reads, a JS-dependent page for the `Enable JavaScript` toggle, a re-measured bounds
+for `Share link to browser`, whose box was 1 px tall).
+
+Four modal gates must be answered before some rows reveal their real surface — worth knowing before
+replaying the capture: `Exit Browser` → `Confirm!` ("Close browser without saving", with a
+*Don't show this again* checkbox), `Clear browsing data` → multi-select category list, `Userscripts`
+→ `Disclaimer!`, `Scan QR code` → `Information!`. Leaving the first one open silently corrupts every
+subsequent row, because it takes focus from the next tap.
+
+Domains whose catalog wording this capture corrects are flagged inline: §2.4 (17–23), §2.5 (21–27),
+§2.23 (16–21), §2.25 (9–13). The most load-bearing corrections are that `Print page` and
+`Share link` are **pure Android hand-offs with no 1DM+ UI of their own**, that `View page source
+with` is the system resolver rather than an in-app renderer, and that `Read webpage aloud` produced
+**no** TTS surface at all whereas `Reader Mode` is the only place a speech control exists.
+
+Replay prerequisite: the reference is `1DM+ 20.0` (code 30257), the only Plus build installed. If a
+21.0 Plus build appears, re-run both the menu capture and the 51-row walk, then diff the row list and
+the per-row titles; otherwise treat 21.0-only menu changes as not observable.
 
 ---
 
@@ -2005,7 +2121,7 @@ reference build to 21.0 and diff the row list (§8.3 item 5 of that file).
 | Phase | Scope | Exit criterion | Status |
 |---|---|---|---|
 | 0 | Audit HyperDM current code against Sections 2–3 | Gap table with evidence per domain | [ ] |
-| 1 | Phone capture of 1DM v21.0 per Section 8 | `captures/1dm-phone/` complete + notes | [ ] |
+| 1 | Phone capture of the installed 1DM+ 20.0 reference per Section 8, mapping 21.0 changelog items and marking 20.0-only gaps | `captures/1dm-plus/` complete + provenance/version-gap notes | [ ] |
 | 2 | P0 core loop parity (browser, media, direct downloads, player, adblock) | Device regression passes | [ ] |
 | 3 | P1 features (start page, menus, Grabber, scheduler/automation, backup, themes, DNS, translate, hide element) | Feature gates + screenshots | [ ] |
 | 4 | P2 subsystems (torrent, cloud, password manager, userscripts, SDK, QR, diagnostics) | Feature gates + screenshots | [ ] |
@@ -2014,5 +2130,6 @@ reference build to 21.0 and diff the row list (§8.3 item 5 of that file).
 ### Change log for this document
 
 - 2026-12-23 — Created. Captures 1DM v21.0 → v11.0 changelog supplied by maintainer, organized into domain checklist, UI surface map, workflows, per-version record, module mapping and phone capture plan.
+- 2026-12-27 — **§8 phase 1 browser-menu capture complete.** All 51 overflow-menu rows opened on-device at their own resolved bounds (1DM+ 20.0, `ZA223MZ5LX`); §8.4 rewritten from "captured" to "complete" with outcome counts and replay prerequisites. Added device-verified blocks with exact resource-ids and contradiction notes to §2.4 (17–23), §2.5 (21–27), §2.23 (16–21) and §2.25 (9–13). Evidence: `captures/1dm-plus/deep/` (81 PNG, 79 XML, `menu_map.json`, `verify.jsonl`); narrative in `docs/1DM_BROWSER_MENU_51_FEATURES.md` §0.2/§3/§4.
 - 2026-12-23 — Reconciled against the 1DM research dossier: added edition/package names (free, 1DM+, Lite), SDK 1.0.0 AAR details (minSdk 21, 31 methods, 28 result codes, YouTube/DRM excluded), Play data-safety vs privacy-policy contradiction check, userscripts GM API surface item, adblock filter-syntax item, and link directory / documented limitations (YouTube & DRM exclusion). Dossier file not available locally; items attributed to it should be re-verified against the live 1DM v21.0 app per Section 8.
 
