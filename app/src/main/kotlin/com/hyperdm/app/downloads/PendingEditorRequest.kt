@@ -1,9 +1,8 @@
 package com.hyperdm.app.downloads
 
+import com.hyperdm.app.di.PendingEditorRequestHolder
 import com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * One-way holder for a browser/captured request to open the add-link editor.
@@ -11,6 +10,9 @@ import kotlinx.coroutines.flow.asStateFlow
  * The browser/capture surface accepts a URL together with its [DownloadEditorOrigin] and
  * optional tab/document attribution; [DownloadsScreen] consumes it once. In-memory only —
  * no raw URL is persisted or logged here.
+ *
+ * State now lives in [PendingEditorRequestHolder]; this object is a source-compatible facade
+ * kept for existing call sites.
  */
 object PendingEditorRequest {
 
@@ -21,17 +23,17 @@ object PendingEditorRequest {
         val documentId: String? = null,
     )
 
-    private val _request = MutableStateFlow<Request?>(null)
-    val request: StateFlow<Request?> = _request.asStateFlow()
+    @Volatile
+    internal var holder: PendingEditorRequestHolder = PendingEditorRequestHolder()
 
-    fun accept(url: String, origin: DownloadEditorOrigin, tabId: String? = null, documentId: String? = null) {
-        if (url.isBlank()) return
-        _request.value = Request(url.trim(), origin, tabId, documentId)
-    }
+    val request: StateFlow<Request?> get() = holder.request
 
-    fun consume(): Request? {
-        val current = _request.value
-        _request.value = null
-        return current
+    fun accept(url: String, origin: DownloadEditorOrigin, tabId: String? = null, documentId: String? = null) =
+        holder.accept(url, origin, tabId, documentId)
+
+    fun consume(): Request? = holder.consume()
+
+    internal fun resetForTest() {
+        holder = PendingEditorRequestHolder()
     }
 }

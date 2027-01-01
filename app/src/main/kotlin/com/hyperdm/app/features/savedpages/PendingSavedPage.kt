@@ -1,9 +1,8 @@
 package com.hyperdm.app.features.savedpages
 
+import com.hyperdm.app.di.PendingSavedPageHolder
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -17,15 +16,24 @@ data class PendingSavedPageRequest(
     val asPdf: Boolean,
 )
 
+/**
+ * State now lives in [PendingSavedPageHolder]; this object is a source-compatible facade kept for
+ * existing call sites.
+ */
 object PendingSavedPage {
-    private val _request = MutableStateFlow<PendingSavedPageRequest?>(null)
-    val request: StateFlow<PendingSavedPageRequest?> = _request.asStateFlow()
 
-    fun set(request: PendingSavedPageRequest?) {
-        _request.value = request
+    @Volatile
+    internal var holder: PendingSavedPageHolder = PendingSavedPageHolder()
+
+    val request: StateFlow<PendingSavedPageRequest?> get() = holder.request
+
+    fun set(request: PendingSavedPageRequest?) = holder.set(request)
+
+    fun consume(): PendingSavedPageRequest? = holder.consume()
+
+    internal fun resetForTest() {
+        holder = PendingSavedPageHolder()
     }
-
-    fun consume(): PendingSavedPageRequest? = _request.value.also { _request.value = null }
 }
 
 /**

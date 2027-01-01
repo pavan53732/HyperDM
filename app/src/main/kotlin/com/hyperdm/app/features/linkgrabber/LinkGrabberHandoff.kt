@@ -1,8 +1,10 @@
 package com.hyperdm.app.features.linkgrabber
 
+import com.hyperdm.app.di.PendingLinkGrabberLaunchHolder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 
 /**
  * Browser → Link Grabber launch payload (2.6.17: launching from the browser shows captured links
@@ -40,15 +42,24 @@ data class GrabberLaunchRequest(
     }
 }
 
+/**
+ * State now lives in [PendingLinkGrabberLaunchHolder]; this object is a source-compatible facade
+ * kept for existing call sites.
+ */
 object PendingLinkGrabberLaunch {
-    private val _request = MutableStateFlow<GrabberLaunchRequest?>(null)
-    val request: StateFlow<GrabberLaunchRequest?> = _request.asStateFlow()
 
-    fun set(request: GrabberLaunchRequest?) {
-        _request.value = request
+    @Volatile
+    internal var holder: PendingLinkGrabberLaunchHolder = PendingLinkGrabberLaunchHolder()
+
+    val request: StateFlow<GrabberLaunchRequest?> get() = holder.request
+
+    fun set(request: GrabberLaunchRequest?) = holder.set(request)
+
+    fun consume(): GrabberLaunchRequest? = holder.consume()
+
+    internal fun resetForTest() {
+        holder = PendingLinkGrabberLaunchHolder()
     }
-
-    fun consume(): GrabberLaunchRequest? = _request.value.also { _request.value = null }
 }
 
 /** Batch download request produced by Grabber "Download selected" for the Downloads queue. */
@@ -67,5 +78,5 @@ object PendingGrabberDownloadBatch {
         _batch.value = batch
     }
 
-    fun consume(): GrabberDownloadBatch? = _batch.value.also { _batch.value = null }
+    fun consume(): GrabberDownloadBatch? = _batch.getAndUpdate { null }
 }

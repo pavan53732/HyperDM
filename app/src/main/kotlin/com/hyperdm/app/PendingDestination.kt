@@ -1,22 +1,28 @@
 package com.hyperdm.app
 
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.hyperdm.app.di.PendingDestinationHolder
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * A destination requested by an external deep link (for example tapping the download
  * progress notification). Handed from [MainActivity] to the navigation host without touching
  * persisted state. Consumed exactly once.
+ *
+ * State now lives in [PendingDestinationHolder]; this object is a source-compatible facade kept
+ * for existing call sites.
  */
 object PendingDestination {
 
-    private val _route = MutableStateFlow<String?>(null)
-    val route: StateFlow<String?> = _route.asStateFlow()
+    @Volatile
+    internal var holder: PendingDestinationHolder = PendingDestinationHolder()
 
-    fun set(value: String?) {
-        _route.value = value
+    val route: StateFlow<String?> get() = holder.route
+
+    fun set(value: String?) = holder.set(value)
+
+    fun consume(): String? = holder.consume()
+
+    internal fun resetForTest() {
+        holder = PendingDestinationHolder()
     }
-
-    fun consume(): String? = _route.value.also { _route.value = null }
 }

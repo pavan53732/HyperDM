@@ -1,21 +1,27 @@
 package com.hyperdm.app.browser
 
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.hyperdm.app.di.PendingOpenUrlHolder
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * A link delivered by `ACTION_VIEW`, handed from [com.hyperdm.app.MainActivity] to the browser
  * screen without touching persisted state. Consumed exactly once.
+ *
+ * State now lives in [PendingOpenUrlHolder]; this object is a source-compatible facade kept for
+ * existing call sites.
  */
 object PendingOpenUrl {
 
-    private val _url = MutableStateFlow<String?>(null)
-    val url: StateFlow<String?> = _url.asStateFlow()
+    @Volatile
+    internal var holder: PendingOpenUrlHolder = PendingOpenUrlHolder()
 
-    fun set(value: String?) {
-        _url.value = value
+    val url: StateFlow<String?> get() = holder.url
+
+    fun set(value: String?) = holder.set(value)
+
+    fun consume(): String? = holder.consume()
+
+    internal fun resetForTest() {
+        holder = PendingOpenUrlHolder()
     }
-
-    fun consume(): String? = _url.value.also { _url.value = null }
 }

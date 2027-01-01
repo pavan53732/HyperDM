@@ -1,12 +1,11 @@
 package com.hyperdm.app.features.cloud
 
+import com.hyperdm.app.di.PendingCloudLinkHolder
 import com.hyperdm.downloads.cloud.CloudError
 import com.hyperdm.downloads.cloud.CloudLink
 import com.hyperdm.downloads.cloud.CloudResult
 import com.hyperdm.downloads.cloud.CloudTransferTarget
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * In-memory holder for the classified cloud link that opened the Cloud Picker (2.11.6).
@@ -14,17 +13,23 @@ import kotlinx.coroutines.flow.asStateFlow
  * [CloudLink] is not Parcelable and carries a sensitive normalized URL/share key, so it never
  * travels in a navigation route argument or saved state: the picker route is fixed and reads the
  * holder. The holder is cleared on confirm and on back.
+ *
+ * State now lives in [PendingCloudLinkHolder]; this object is a source-compatible facade kept for
+ * existing call sites.
  */
 object PendingCloudLink {
-    private val _link = MutableStateFlow<CloudLink?>(null)
-    val link: StateFlow<CloudLink?> = _link.asStateFlow()
 
-    fun set(link: CloudLink?) {
-        _link.value = link
-    }
+    @Volatile
+    internal var holder: PendingCloudLinkHolder = PendingCloudLinkHolder()
 
-    fun clear() {
-        _link.value = null
+    val link: StateFlow<CloudLink?> get() = holder.link
+
+    fun set(link: CloudLink?) = holder.set(link)
+
+    fun clear() = holder.clear()
+
+    internal fun resetForTest() {
+        holder = PendingCloudLinkHolder()
     }
 }
 

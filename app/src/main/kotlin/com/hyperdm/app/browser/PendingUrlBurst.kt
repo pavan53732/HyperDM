@@ -1,23 +1,27 @@
 package com.hyperdm.app.browser
 
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.hyperdm.app.di.PendingUrlBurstHolder
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * A bounded batch of validated links handed from a feature screen to the browser without
  * touching persisted state. Consumed exactly once; raw URLs never reach a log or diagnostic.
+ *
+ * State now lives in [PendingUrlBurstHolder]; this object is a source-compatible facade kept for
+ * existing call sites.
  */
 object PendingUrlBurst {
 
-    private val _urls = MutableStateFlow<List<String>>(emptyList())
-    val urls: StateFlow<List<String>> = _urls.asStateFlow()
+    @Volatile
+    internal var holder: PendingUrlBurstHolder = PendingUrlBurstHolder()
 
-    fun set(values: List<String>) {
-        _urls.value = values.distinct().take(MAX_BURST)
+    val urls: StateFlow<List<String>> get() = holder.urls
+
+    fun set(values: List<String>) = holder.set(values)
+
+    fun consume(): List<String> = holder.consume()
+
+    internal fun resetForTest() {
+        holder = PendingUrlBurstHolder()
     }
-
-    fun consume(): List<String> = _urls.value.also { _urls.value = emptyList() }
-
-    private const val MAX_BURST = 20
 }
