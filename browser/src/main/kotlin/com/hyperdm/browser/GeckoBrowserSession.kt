@@ -434,6 +434,65 @@ class GeckoBrowserSession(
         }
     }
 
+    private val _findResults = MutableStateFlow(com.hyperdm.browser.tabs.FindInPageState())
+    val findResults: StateFlow<com.hyperdm.browser.tabs.FindInPageState> = _findResults.asStateFlow()
+    private var lastFindQuery: String = ""
+
+    fun findInPage(query: String) {
+        lastFindQuery = query
+        if (query.isEmpty()) {
+            clearFind()
+            return
+        }
+        geckoSession.finder.find(query, 0).accept { result ->
+            if (result != null) {
+                _findResults.value = com.hyperdm.browser.tabs.FindInPageState(
+                    query = query,
+                    currentMatch = result.current,
+                    totalMatches = result.total,
+                )
+            }
+        }
+    }
+
+    fun findNext() {
+        if (lastFindQuery.isEmpty()) return
+        geckoSession.finder.find(null, 0).accept { result ->
+            if (result != null) {
+                _findResults.value = com.hyperdm.browser.tabs.FindInPageState(
+                    query = lastFindQuery,
+                    currentMatch = result.current,
+                    totalMatches = result.total,
+                )
+            }
+        }
+    }
+
+    fun findPrevious() {
+        if (lastFindQuery.isEmpty()) return
+        geckoSession.finder.find(null, GeckoSession.FINDER_FIND_BACKWARDS).accept { result ->
+            if (result != null) {
+                _findResults.value = com.hyperdm.browser.tabs.FindInPageState(
+                    query = lastFindQuery,
+                    currentMatch = result.current,
+                    totalMatches = result.total,
+                )
+            }
+        }
+    }
+
+    fun clearFind() {
+        lastFindQuery = ""
+        geckoSession.finder.clear()
+        _findResults.value = com.hyperdm.browser.tabs.FindInPageState()
+    }
+
+    fun setJavascriptEnabled(enabled: Boolean) {
+        if (geckoSession.settings.allowJavascript != enabled) {
+            geckoSession.settings.allowJavascript = enabled
+        }
+    }
+
     /** Sets the per-tab desktop override (null follows the per-site/global preference). */
     fun setDesktopOverride(desktop: Boolean?) {
         desktopOverride = desktop

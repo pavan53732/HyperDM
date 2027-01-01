@@ -119,4 +119,13 @@
     <string name="browser_copy_link_toast">Link copied</string>
     <string name="tabs_drawer_title">Tabs</string>
     <string name="tabs_search_hint">Search tabs</string>
+    <string name="browser_find_in_page">Find in Page</string>
+    <string name="browser_find_in_page_hint">Search…</string>
+    <string name="browser_find_previous">Previous match</string>
+    <string name="browser_find_next">Next match</string>
+    <string name="browser_view_page_source">View page source</string>
+    <string name="browser_view_page_source_with">View page source with</string>
+    <string name="browser_print_page">Print page</string>
+    <string name="browser_dark_mode">Dark mode</string>
+    <string name="browser_enable_javascript">Enable JavaScript</string>
 </resources>

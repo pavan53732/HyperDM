@@ -317,6 +317,10 @@ fun BrowserScreen(
     // The overflow menu's expanded state is hoisted so the right-edge gesture opens that same menu.
     val browserMenuExpanded = remember { mutableStateOf(false) }
     val tabsDrawerOpen = remember { mutableStateOf(false) }
+    val findResults by viewModel.findResults.collectAsStateWithLifecycle()
+    var findOpen by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var pageSourceHtml by remember { mutableStateOf<String?>(null) }
     var showCloneDialog by remember { mutableStateOf(false) }
     var showRecentlyClosedDialog by remember { mutableStateOf(false) }
 
@@ -813,6 +817,24 @@ fun BrowserScreen(
                         )
                     }
                 }
+                if (findOpen) {
+                    FindInPageBar(
+                        query = findQuery,
+                        state = findResults,
+                        onQueryChange = { q ->
+                            findQuery = q
+                            viewModel.findInPage(q)
+                        },
+                        onPrevious = { viewModel.findPrevious() },
+                        onNext = { viewModel.findNext() },
+                        onClose = {
+                            findOpen = false
+                            findQuery = ""
+                            viewModel.clearFind()
+                        },
+                        modifier = Modifier.align(Alignment.TopCenter),
+                    )
+                }
                 if (protectionOpen && protectionModel != null) {
                     ProtectionPanel(
                         model = protectionModel,
@@ -1152,6 +1174,8 @@ fun BrowserScreen(
         activeFilterSourceCount = activeFilterSourceCount,
         adblockerDisabledOnSite = viewModel.isAdblockerDisabledOnSite(selected?.url.orEmpty()) ||
             protection?.relaxed == true,
+        darkMode = viewModel.isCurrentSiteDarkMode(selected?.url.orEmpty()),
+        javascriptEnabled = viewModel.isCurrentSiteJavascriptEnabled(selected?.url.orEmpty()),
         onBack = { viewModel.goBack() },
         onForward = { viewModel.goForward() },
         onReload = { viewModel.reload() },
@@ -1232,6 +1256,48 @@ fun BrowserScreen(
         onOpenClipboardLinks = onOpenClipboardLinks,
         onOpenClearData = onOpenClearData,
         onOpenPlayer = onOpenPlayer,
+        onViewPageSource = {
+            val url = selected?.url.orEmpty()
+            drawerScope.launch {
+                val html = com.hyperdm.app.features.savedpages.PageArchiveFetcher.fetchHtml(url)
+                if (html == null) {
+                    android.widget.Toast.makeText(
+                        context,
+                        R.string.wave8_sp_save_failed,
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    pageSourceHtml = html
+                }
+            }
+        },
+        onViewPageSourceWith = {
+            val url = selected?.url.orEmpty()
+            drawerScope.launch {
+                val html = com.hyperdm.app.features.savedpages.PageArchiveFetcher.fetchHtml(url)
+                if (html == null || !BrowserPageTools.openSourceWith(context, html)) {
+                    android.widget.Toast.makeText(
+                        context,
+                        R.string.wave8_sp_save_failed,
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        },
+        onPrintPage = {
+            val url = selected?.url.orEmpty()
+            val title = selected?.title.orEmpty()
+            drawerScope.launch {
+                val html = com.hyperdm.app.features.savedpages.PageArchiveFetcher.fetchHtml(url)
+                if (html == null || !BrowserPageTools.printPage(context, title, url, html)) {
+                    android.widget.Toast.makeText(
+                        context,
+                        R.string.wave8_sp_save_failed,
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        },
         onSavePage = {
             val url = selected?.url.orEmpty()
             val title = selected?.title.orEmpty()
@@ -1281,6 +1347,7 @@ fun BrowserScreen(
             }
         },
         onOpenSavedPages = onOpenSavedPages,
+        onFindInPage = { findOpen = true },
         onCopyLink = {
             val url = selected?.url.orEmpty()
             if (url.isNotBlank()) {
@@ -1295,7 +1362,9 @@ fun BrowserScreen(
         onCopyAllTabLinks = { viewModel.copyAllTabLinks() },
         onOpenBookmarks = onOpenBookmarks,
         onSharePage = { sharePage() },
+        onToggleDarkMode = { viewModel.toggleSiteDarkMode() },
         onToggleDesktopSite = { viewModel.toggleSiteDesktopMode() },
+        onToggleJavascript = { viewModel.toggleSiteJavascript() },
         onAddToShortcuts = {
             com.hyperdm.app.features.homepage.BrowserShortcutActions.addToShortcutsWithFeedback(
                 context,
@@ -1340,6 +1409,14 @@ fun BrowserScreen(
         onNewTab = { viewModel.newTab(privateTab = false) },
         onOpenFullTabSwitcher = onOpenTabs,
     )
+
+    pageSourceHtml?.let { html ->
+        PageSourceDialog(
+            title = selected?.title.orEmpty(),
+            html = html,
+            onDismiss = { pageSourceHtml = null },
+        )
+    }
 }
 
 /**

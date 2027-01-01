@@ -118,7 +118,25 @@ interface TabEngine {
 
     /** Applies the tab's desktop-mode override (null = follow site/global preference). */
     fun setDesktopMode(desktop: Boolean?) {}
+
+    /** Current in-page find match counts for the active tab. */
+    val findResults: Flow<FindInPageState> get() = kotlinx.coroutines.flow.emptyFlow()
+
+    fun findInPage(query: String) {}
+    fun findNext() {}
+    fun findPrevious() {}
+    fun clearFind() {}
+
+    /** Applies the per-site JavaScript enabled setting to the underlying session. */
+    fun setJavascriptEnabled(enabled: Boolean) {}
 }
+
+/** In-page search match progress. */
+data class FindInPageState(
+    val query: String = "",
+    val currentMatch: Int = 0,
+    val totalMatches: Int = 0,
+)
 
 /** Engine state reduced to what scheduling needs. */
 data class TabEngineState(

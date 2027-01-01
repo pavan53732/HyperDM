@@ -39,9 +39,11 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
@@ -53,8 +55,10 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.ListAlt
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
@@ -122,6 +126,8 @@ internal fun BrowserOverflowPanel(
     blockAdsEnabled: Boolean,
     activeFilterSourceCount: Int,
     adblockerDisabledOnSite: Boolean,
+    darkMode: Boolean,
+    javascriptEnabled: Boolean,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onReload: () -> Unit,
@@ -144,14 +150,20 @@ internal fun BrowserOverflowPanel(
     onOpenClipboardLinks: () -> Unit,
     onOpenClearData: () -> Unit,
     onOpenPlayer: (String) -> Unit,
+    onViewPageSource: () -> Unit,
+    onViewPageSourceWith: () -> Unit,
+    onPrintPage: () -> Unit,
     onSavePage: () -> Unit,
     onSavePagePdf: () -> Unit,
     onOpenSavedPages: () -> Unit,
+    onFindInPage: () -> Unit,
     onCopyLink: () -> Unit,
     onCopyAllTabLinks: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onSharePage: () -> Unit,
+    onToggleDarkMode: () -> Unit,
     onToggleDesktopSite: () -> Unit,
+    onToggleJavascript: () -> Unit,
     onAddToShortcuts: () -> Unit,
     onOpenReader: () -> Unit,
     onManageFilters: () -> Unit,
@@ -384,6 +396,33 @@ internal fun BrowserOverflowPanel(
                             }
                             item {
                                 PanelActionRow(
+                                    Icons.Filled.Code,
+                                    stringResource(R.string.browser_view_page_source),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onViewPageSource()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.OpenInNew,
+                                    stringResource(R.string.browser_view_page_source_with),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onViewPageSourceWith()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.Print,
+                                    stringResource(R.string.browser_print_page),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onPrintPage()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
                                     Icons.Filled.Save,
                                     stringResource(R.string.browser_save_page),
                                     enabled = currentUrl.isNotBlank(),
@@ -403,6 +442,15 @@ internal fun BrowserOverflowPanel(
                             item {
                                 PanelActionRow(Icons.Filled.Save, stringResource(R.string.wave8_sp_title)) {
                                     onDismiss(); onOpenSavedPages()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.FindInPage,
+                                    stringResource(R.string.browser_find_in_page),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onFindInPage()
                                 }
                             }
                             item {
@@ -439,6 +487,16 @@ internal fun BrowserOverflowPanel(
                             }
                             item {
                                 PanelToggleRow(
+                                    icon = Icons.Filled.DarkMode,
+                                    label = stringResource(R.string.browser_dark_mode),
+                                    checked = darkMode,
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onToggleDarkMode()
+                                }
+                            }
+                            item {
+                                PanelToggleRow(
                                     icon = Icons.Filled.DesktopWindows,
                                     label = stringResource(
                                         if (desktopSite) R.string.browser_mobile_site else R.string.browser_desktop_site,
@@ -447,6 +505,16 @@ internal fun BrowserOverflowPanel(
                                     enabled = currentUrl.isNotBlank(),
                                 ) {
                                     onDismiss(); onToggleDesktopSite()
+                                }
+                            }
+                            item {
+                                PanelToggleRow(
+                                    icon = Icons.Filled.Code,
+                                    label = stringResource(R.string.browser_enable_javascript),
+                                    checked = javascriptEnabled,
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onToggleJavascript()
                                 }
                             }
                             item {

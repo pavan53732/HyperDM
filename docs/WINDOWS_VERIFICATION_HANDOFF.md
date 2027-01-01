@@ -111,6 +111,13 @@ Verify the latest cloud changes on the freshly installed build:
    - Ordinal tab rows (`1.`, `2.`...) with active tab highlight and `✕` close button
    - Bottom 5-icon bar: **Power** (close all) / **Back** / **Home** / **Forward** / **+** (new tab).
 
+### D. Batch A Page Tools & Per-Site Toggles
+1. **Find in Page**: Open from `⋮` menu, type a word on the page, verify `current/total` match count and **Previous / Next / Close** buttons.
+2. **Dark mode**: Toggle **Dark mode** in `⋮` menu on a light page, verify forced dark rendering applies immediately and images/videos remain un-inverted; toggle off and verify it restores.
+3. **Enable JavaScript**: Uncheck **Enable JavaScript** in `⋮` menu, verify the page reloads with JS disabled (`GeckoSessionSettings.allowJavascript = false`); re-check and verify JS resumes.
+4. **View page source** & **View page source with**: Verify **View page source** opens the searchable monospace source viewer, and **View page source with** opens Android's `Open with` chooser via `FileProvider`.
+5. **Print page**: Tap **Print page** in `⋮` menu and verify the Android `PrintManager` spooler opens with a preview.
+
 ---
 
 ## 7. Required Evidence to Report

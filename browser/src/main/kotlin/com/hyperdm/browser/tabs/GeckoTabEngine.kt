@@ -77,6 +77,12 @@ class GeckoTabEngine internal constructor(
     override fun setMuted(muted: Boolean) = session.setMuted(muted)
 
     override fun setDesktopMode(desktop: Boolean?) = session.setDesktopOverride(desktop)
+    override val findResults: Flow<FindInPageState> get() = session.findResults
+    override fun findInPage(query: String) = session.findInPage(query)
+    override fun findNext() = session.findNext()
+    override fun findPrevious() = session.findPrevious()
+    override fun clearFind() = session.clearFind()
+    override fun setJavascriptEnabled(enabled: Boolean) = session.setJavascriptEnabled(enabled)
 
     /** Idempotent: returns the renderer to the pool exactly once. */
     override fun close() {

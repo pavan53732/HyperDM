@@ -84,6 +84,7 @@ data class SiteControlState(
     val javascript: JavascriptPolicy = JavascriptPolicy.ENABLED,
     val cookies: CookiesPolicy = CookiesPolicy.ACCEPT_ALL,
     val notifications: NotificationsPolicy = NotificationsPolicy.BLOCK,
+    val darkModeEnabled: Boolean = false,
 ) {
     val relaxed: Boolean get() = protectionLevel == ProtectionLevel.RELAXED
 }
@@ -164,6 +165,9 @@ class SiteControlStore(
 
     fun setJavascript(site: SiteKey, policy: JavascriptPolicy): SiteControlState =
         update(site) { it.copy(javascript = policy) }
+
+    fun setDarkMode(site: SiteKey, enabled: Boolean): SiteControlState =
+        update(site) { it.copy(darkModeEnabled = enabled) }
 
     fun setCookies(site: SiteKey, policy: CookiesPolicy): SiteControlState =
         update(site) { it.copy(cookies = policy) }

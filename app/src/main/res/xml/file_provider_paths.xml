@@ -10,4 +10,5 @@
 -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <files-path name="files" path="completed_downloads/" />
+    <cache-path name="shared_source" path="shared_source/" />
 </paths>

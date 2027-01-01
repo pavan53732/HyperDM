@@ -114,6 +114,17 @@ object BrowserExtensionPort {
         }
     }
 
+    /** Pushes per-site dark mode state to connected document ports for [site]. */
+    @Synchronized fun setSiteDarkMode(site: SiteKey, enabled: Boolean) {
+        val msg = JSONObject().put("type", "dark-mode").put("enabled", enabled)
+        ports.toList().forEach { candidate ->
+            val conn = connections[candidate]?.invoke() ?: return@forEach
+            if (conn.site() == site) {
+                runCatching { candidate.postMessage(msg) }.onFailure { disconnect(candidate) }
+            }
+        }
+    }
+
     private fun onHideRule(message: JSONObject, port: WebExtension.Port) {
         val connection = connectionFor(port)?.takeIf { port.sender.session != null } ?: return
         val host = message.optString("host").trim().lowercase().removeSuffix(".")
@@ -184,8 +195,11 @@ object BrowserExtensionPort {
             siteControls?.stateFor(site)?.let { it.cosmeticRulesEnabled && !it.relaxed } != false
         val selectors = JSONArray()
         if (enabled) cosmeticsForHost(site.value).forEach { (selector, _) -> selectors.put(selector) }
+        val darkMode = siteControls?.stateFor(site)?.darkModeEnabled == true
         reply(port, JSONObject().put("type", "cosmetic-result")
-            .put("requestId", message.optString("requestId")).put("selectors", selectors))
+            .put("requestId", message.optString("requestId"))
+            .put("darkMode", darkMode)
+            .put("selectors", selectors))
     }
 
     fun publishFilters(snapshot: BrowserFilterSnapshot) {

@@ -862,6 +862,69 @@ class BrowserViewModel @Inject constructor(
         return resolveDesktopMode(url, browserPreferences.current(), tab.desktopMode)
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val findResults: StateFlow<com.hyperdm.browser.tabs.FindInPageState> = _selectedEngine
+        .flatMapLatest { engine ->
+            engine?.session?.findResults ?: flowOf(com.hyperdm.browser.tabs.FindInPageState())
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, com.hyperdm.browser.tabs.FindInPageState())
+
+    fun findInPage(query: String) {
+        _selectedEngine.value?.session?.findInPage(query)
+    }
+
+    fun findNext() {
+        _selectedEngine.value?.session?.findNext()
+    }
+
+    fun findPrevious() {
+        _selectedEngine.value?.session?.findPrevious()
+    }
+
+    fun clearFind() {
+        _selectedEngine.value?.session?.clearFind()
+    }
+
+    fun isCurrentSiteDarkMode(url: String): Boolean {
+        if (url.isBlank()) return false
+        val site = SiteKey(DefaultSiteKeyProvider.siteKey(url))
+        return siteControls.stateFor(site).darkModeEnabled
+    }
+
+    fun toggleSiteDarkMode(): Boolean {
+        val url = _selectedEngine.value?.session?.state?.value?.url.orEmpty()
+        if (url.isBlank()) return false
+        val site = SiteKey(DefaultSiteKeyProvider.siteKey(url))
+        val next = !siteControls.stateFor(site).darkModeEnabled
+        siteControls.setDarkMode(site, next)
+        com.hyperdm.browser.protection.BrowserExtensionPort.setSiteDarkMode(site, next)
+        return next
+    }
+
+    fun isCurrentSiteJavascriptEnabled(url: String): Boolean {
+        if (url.isBlank()) return true
+        val site = SiteKey(DefaultSiteKeyProvider.siteKey(url))
+        return siteControls.stateFor(site).javascript == com.hyperdm.browser.manage.JavascriptPolicy.ENABLED
+    }
+
+    fun toggleSiteJavascript(): Boolean {
+        val engine = _selectedEngine.value ?: return true
+        val url = engine.session.state.value.url
+        if (url.isBlank()) return true
+        val site = SiteKey(DefaultSiteKeyProvider.siteKey(url))
+        val currentlyEnabled = siteControls.stateFor(site).javascript == com.hyperdm.browser.manage.JavascriptPolicy.ENABLED
+        val nextEnabled = !currentlyEnabled
+        val nextPolicy = if (nextEnabled) {
+            com.hyperdm.browser.manage.JavascriptPolicy.ENABLED
+        } else {
+            com.hyperdm.browser.manage.JavascriptPolicy.DISABLED
+        }
+        siteControls.setJavascript(site, nextPolicy)
+        engine.session.setJavascriptEnabled(nextEnabled)
+        engine.session.reload()
+        return nextEnabled
+    }
+
     /** Loads one entry from the Back long-press URL stack in the selected tab. */
     fun goToHistoryUrl(url: String) {
         if (url.isBlank()) return
