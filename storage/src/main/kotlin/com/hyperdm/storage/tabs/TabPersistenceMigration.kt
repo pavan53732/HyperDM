@@ -27,6 +27,8 @@ object TabPersistenceMigration {
                     "`id` TEXT NOT NULL, `tabId` TEXT NOT NULL, `url` TEXT NOT NULL, " +
                     "`title` TEXT NOT NULL, `mimeType` TEXT, `qualityLabel` TEXT, " +
                     "`referrer` TEXT, `capturedAtMs` INTEGER NOT NULL, " +
+                    "`variantsJson` TEXT, `tracksJson` TEXT, `durationMs` INTEGER, " +
+                    "`estimatedSizeBytes` INTEGER, `segmentCount` INTEGER, " +
                     "PRIMARY KEY(`id`))",
             )
             db.execSQL(

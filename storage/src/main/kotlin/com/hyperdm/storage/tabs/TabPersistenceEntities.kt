@@ -40,6 +40,11 @@ data class TabRecordEntity(
  *
  * Holds the media items a tab has surfaced so they can be restored after a restart.
  * [url] and [referrer] are redacted in [toString].
+ *
+ * The enriched HLS/DASH columns ([variantsJson], [tracksJson], [durationMs],
+ * [estimatedSizeBytes], [segmentCount]) are optional and nullable so rows written by older
+ * builds keep loading unchanged. [variantsJson] and [tracksJson] carry raw manifest URLs and
+ * are therefore never rendered by [toString].
  */
 @Entity(tableName = "tab_media_cache", indices = [Index(value = ["tabId"])])
 data class TabMediaCacheEntity(
@@ -51,9 +56,17 @@ data class TabMediaCacheEntity(
     val qualityLabel: String?,
     val referrer: String?,
     val capturedAtMs: Long,
+    val variantsJson: String? = null,
+    val tracksJson: String? = null,
+    val durationMs: Long? = null,
+    val estimatedSizeBytes: Long? = null,
+    val segmentCount: Int? = null,
 ) {
     override fun toString(): String =
         "TabMediaCacheEntity(id=$id, tabId=$tabId, url=${redactForLog(url)}, title=$title, " +
             "mimeType=$mimeType, qualityLabel=$qualityLabel, " +
-            "referrer=${redactForLog(referrer)}, capturedAtMs=$capturedAtMs)"
+            "referrer=${redactForLog(referrer)}, capturedAtMs=$capturedAtMs, " +
+            "variantsJson=${redactForLog(variantsJson)}, tracksJson=${redactForLog(tracksJson)}, " +
+            "durationMs=$durationMs, estimatedSizeBytes=$estimatedSizeBytes, " +
+            "segmentCount=$segmentCount)"
 }

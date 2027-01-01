@@ -237,4 +237,119 @@ class RoomTabMediaCacheTest {
             assertTrue(rendered.contains("[redacted]"))
         }
     }
+
+    @Test
+    fun enrichedMediaRoundTripsThroughCache() = runBlocking {
+        val dao = FakeTabPersistenceDao()
+        val cache = RoomTabMediaCache(dao)
+
+        val item = CachedTabMedia(
+            id = "m-hls",
+            tabId = "tab-1",
+            url = "https://cdn.example.com/master.m3u8?token=master-secret",
+            title = "HLS stream",
+            mimeType = "application/vnd.apple.mpegurl",
+            qualityLabel = "auto",
+            referrer = "https://example.com/watch?session=ref-secret",
+            capturedAtMs = 42L,
+            variants = listOf(
+                CachedTabMediaVariant(
+                    url = "https://cdn.example.com/1080/index.m3u8?token=variant-secret",
+                    resolution = "1920x1080",
+                    codecs = "avc1.640028,mp4a.40.2",
+                    bandwidth = 5_000_000,
+                    width = 1920,
+                    height = 1080,
+                ),
+                CachedTabMediaVariant(url = "https://cdn.example.com/480/index.m3u8"),
+            ),
+            tracks = listOf(
+                CachedTabMediaTrack(
+                    url = "https://cdn.example.com/audio/en.m3u8?token=track-secret",
+                    kind = "audio",
+                    label = "English",
+                    language = "en",
+                ),
+                CachedTabMediaTrack(url = "https://cdn.example.com/subs/en.vtt", kind = "subtitles"),
+            ),
+            durationMs = 1_800_000L,
+            estimatedSizeBytes = 750_000_000L,
+            segmentCount = 1_200,
+        )
+
+        cache.put(item)
+
+        val loaded = cache.getForTab("tab-1").single()
+        assertEquals(item, loaded)
+        assertEquals(2, loaded.variants.size)
+        assertEquals("1920x1080", loaded.variants.first().resolution)
+        assertEquals("avc1.640028,mp4a.40.2", loaded.variants.first().codecs)
+        assertEquals(5_000_000, loaded.variants.first().bandwidth)
+        assertEquals(1920, loaded.variants.first().width)
+        assertEquals(1080, loaded.variants.first().height)
+        assertEquals(null, loaded.variants[1].resolution)
+        assertEquals(2, loaded.tracks.size)
+        assertEquals("audio", loaded.tracks.first().kind)
+        assertEquals("English", loaded.tracks.first().label)
+        assertEquals("en", loaded.tracks.first().language)
+        assertEquals(null, loaded.tracks[1].label)
+        assertEquals(1_800_000L, loaded.durationMs)
+        assertEquals(750_000_000L, loaded.estimatedSizeBytes)
+        assertEquals(1_200, loaded.segmentCount)
+    }
+
+    @Test
+    fun enrichedToStringNeverLeaksVariantOrTrackUrls() {
+        val variantUrl = "https://cdn.example.com/1080/index.m3u8?token=variant-secret"
+        val trackUrl = "https://cdn.example.com/audio/en.m3u8?token=track-secret"
+        val item = CachedTabMedia(
+            id = "m-1",
+            tabId = "tab-1",
+            url = "https://cdn.example.com/master.m3u8?token=master-secret",
+            title = "Stream",
+            variants = listOf(CachedTabMediaVariant(url = variantUrl, resolution = "1920x1080")),
+            tracks = listOf(CachedTabMediaTrack(url = trackUrl, kind = "audio", language = "en")),
+            durationMs = 1_000L,
+            estimatedSizeBytes = 2_000L,
+            segmentCount = 3,
+        )
+
+        val rendered = item.toString()
+        listOf(variantUrl, trackUrl, "variant-secret", "track-secret", "master-secret").forEach {
+            assertFalse(rendered.contains(it))
+        }
+        assertTrue(rendered.contains("[redacted]"))
+        assertFalse(item.variants.single().toString().contains(variantUrl))
+        assertFalse(item.tracks.single().toString().contains(trackUrl))
+        assertTrue(item.variants.single().toString().contains("[redacted]"))
+        assertTrue(item.tracks.single().toString().contains("[redacted]"))
+    }
+
+    @Test
+    fun malformedEnrichedJsonDecodesToEmptyLists() = runBlocking {
+        val dao = FakeTabPersistenceDao()
+        val cache = RoomTabMediaCache(dao)
+
+        dao.upsertMedia(
+            TabMediaCacheEntity(
+                id = "m-bad",
+                tabId = "tab-1",
+                url = "https://cdn.example.com/master.m3u8",
+                title = "Broken",
+                mimeType = null,
+                qualityLabel = null,
+                referrer = null,
+                capturedAtMs = 1L,
+                variantsJson = "{not-json",
+                tracksJson = "[{\"kind\":\"audio\"}]",
+            ),
+        )
+
+        val loaded = cache.getForTab("tab-1").single()
+        assertTrue(loaded.variants.isEmpty())
+        assertTrue(loaded.tracks.isEmpty())
+        assertEquals(null, loaded.durationMs)
+        assertEquals(null, loaded.estimatedSizeBytes)
+        assertEquals(null, loaded.segmentCount)
+    }
 }
