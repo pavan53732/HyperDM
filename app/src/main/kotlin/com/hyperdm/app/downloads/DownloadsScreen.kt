@@ -37,6 +37,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -55,7 +59,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -155,7 +161,10 @@ fun DownloadsScreen(
     val fileHashes by viewModel.fileHashes.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val order by viewModel.order.collectAsStateWithLifecycle()
+    val pendingRemovalIds by viewModel.pendingRemovalIds.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val snackbarHostState = remember { SnackbarHostState() }
     var filter by rememberSaveable { mutableStateOf(DownloadFilter.ALL.name) }
     var showAddLink by rememberSaveable { mutableStateOf(false) }
     var showMultiLinkImport by rememberSaveable { mutableStateOf(false) }
@@ -211,11 +220,11 @@ fun DownloadsScreen(
         }
     }
 
-    val visible = remember(jobs, activeFilter, activeSort, searchQuery, order) {
+    val visible = remember(jobs, pendingRemovalIds, activeFilter, activeSort, searchQuery, order) {
         val q = searchQuery.trim()
         val orderIndex = order.withIndex().associate { (index, id) -> id to index }
         jobs.filter { job ->
-            job.matches(activeFilter) && (
+            job.id !in pendingRemovalIds && job.matches(activeFilter) && (
                 q.isBlank() ||
                     job.fileName.contains(q, ignoreCase = true) ||
                     job.hostLabel.contains(q, ignoreCase = true)
@@ -234,6 +243,7 @@ fun DownloadsScreen(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -567,7 +577,23 @@ fun DownloadsScreen(
                         )
                     }
                 } else {
-                    EmptyState(activeFilter, onAddLink = { showAddLink = true })
+                    EmptyState(
+                        filter = activeFilter,
+                        onAddLink = { showAddLink = true },
+                        onPasteFromClipboard = {
+                            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                            val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+                            if (clipText.startsWith("http://", ignoreCase = true) ||
+                                clipText.startsWith("https://", ignoreCase = true) ||
+                                clipText.startsWith("magnet:", ignoreCase = true)
+                            ) {
+                                prefilledUrl = clipText
+                                showAddLink = true
+                            } else {
+                                showAddLink = true
+                            }
+                        },
+                    )
                 }
             } else {
                 // The All view groups by state; a single keyed LazyColumn still lays it out,
@@ -602,16 +628,41 @@ fun DownloadsScreen(
                                     }
                                 },
                                 onLongPress = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     selectedIds = if (row.job.id in selectedIds) {
                                         selectedIds - row.job.id
                                     } else {
                                         selectedIds + row.job.id
                                     }
                                 },
-                                onPause = { viewModel.pause(row.job) },
-                                onCancel = { viewModel.cancel(row.job) },
-                                onRetry = { viewModel.retry(row.job) },
-                                onDownloadNow = { viewModel.downloadNow(row.job) },
+                                onPause = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.pause(row.job)
+                                },
+                                onCancel = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.stageRemoval(row.job.id)
+                                    scope.launch {
+                                        val result = snackbarHostState.showSnackbar(
+                                            message = context.getString(R.string.downloads_removed),
+                                            actionLabel = context.getString(R.string.downloads_undo),
+                                            duration = SnackbarDuration.Short,
+                                        )
+                                        if (result == SnackbarResult.ActionPerformed) {
+                                            viewModel.undoRemoval(row.job.id)
+                                        } else {
+                                            viewModel.commitRemoval(row.job)
+                                        }
+                                    }
+                                },
+                                onRetry = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.retry(row.job)
+                                },
+                                onDownloadNow = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.downloadNow(row.job)
+                                },
                                 onOpen = { viewModel.open(row.job) },
                                 onShare = { viewModel.share(row.job) },
                                 onAction = { action ->

@@ -470,6 +470,23 @@ class DownloadsViewModel @Inject constructor(
         viewModelScope.launch { queue.pause(job.id) }
     }
 
+    private val _pendingRemovalIds = MutableStateFlow<Set<String>>(emptySet())
+    val pendingRemovalIds: StateFlow<Set<String>> = _pendingRemovalIds.asStateFlow()
+
+    fun stageRemoval(jobId: String) {
+        _pendingRemovalIds.value = _pendingRemovalIds.value + jobId
+    }
+
+    fun undoRemoval(jobId: String) {
+        _pendingRemovalIds.value = _pendingRemovalIds.value - jobId
+    }
+
+    fun commitRemoval(job: DownloadJob) {
+        val wasStaged = job.id in _pendingRemovalIds.value
+        _pendingRemovalIds.value = _pendingRemovalIds.value - job.id
+        if (wasStaged) cancel(job)
+    }
+
     fun cancel(job: DownloadJob) {
         viewModelScope.launch { queue.delete(job.id, deleteFile = false) }
     }
