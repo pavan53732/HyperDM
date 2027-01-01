@@ -19,6 +19,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -30,6 +31,13 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hyperdm.core.preferences.ThemeMode
+
+/**
+ * Whether the *effective* scheme is dark, after Follow System / explicit Light / explicit Dark
+ * and custom-theme resolution. Semantic colours read this instead of [isSystemInDarkTheme] so an
+ * explicit override never leaves status accents on the wrong palette.
+ */
+val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
 /**
  * HyperDM's Material 3 theme, realised from [docs/UI_BRAND_1DM.md].
@@ -44,81 +52,82 @@ import com.hyperdm.core.preferences.ThemeMode
  * default: the app keeps its own purple identity instead of taking the wallpaper's tint.
  */
 private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFF5E35B1),
+    primary = Color(0xFF6E38E0),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFF7E57C2),
-    onPrimaryContainer = Color(0xFFFFFFFF),
-    inversePrimary = Color(0xFFB39DDB),
-    secondary = Color(0xFF7E57C2),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFEADDFF),
-    onSecondaryContainer = Color(0xFF21005D),
-    tertiary = Color(0xFFFFD54F),
-    onTertiary = Color(0xFF3A2500),
-    tertiaryContainer = Color(0xFFFFECC7),
-    onTertiaryContainer = Color(0xFF2A1B00),
+    primaryContainer = Color(0xFFE7DDFF),
+    onPrimaryContainer = Color(0xFF21005D),
+    inversePrimary = Color(0xFF9B5CFF),
+    secondary = Color(0xFF0088CC),
+    onSecondary = Color(0xFF00131F),
+    secondaryContainer = Color(0xFFD6EEFF),
+    onSecondaryContainer = Color(0xFF00131F),
+    tertiary = Color(0xFF0088CC),
+    onTertiary = Color(0xFF00131F),
+    tertiaryContainer = Color(0xFFD6EEFF),
+    onTertiaryContainer = Color(0xFF00131F),
     error = Color(0xFFD50000),
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFFDAD6),
     onErrorContainer = Color(0xFF410002),
     background = Color(0xFFFFFFFF),
-    onBackground = Color(0xFF000000),
+    onBackground = Color(0xFF0B0A12),
     surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF000000),
-    surfaceVariant = Color(0xFFF8F8F8),
-    onSurfaceVariant = Color(0xFF575757),
-    surfaceTint = Color(0xFF5E35B1),
-    inverseSurface = Color(0xFF303030),
-    inverseOnSurface = Color(0xFFFFFFFF),
-    outline = Color(0xFFCCCCCC),
-    outlineVariant = Color(0xFFE0E0E0),
+    onSurface = Color(0xFF0B0A12),
+    surfaceVariant = Color(0xFFF4F2FA),
+    onSurfaceVariant = Color(0xFF4A4560),
+    surfaceTint = Color(0xFF6E38E0),
+    inverseSurface = Color(0xFF171526),
+    inverseOnSurface = Color(0xFFF4F3FA),
+    outline = Color(0xFFC9C4DA),
+    outlineVariant = Color(0xFFE2DEF0),
     scrim = Color(0xFF000000),
-    surfaceDim = Color(0xFFE0E0E0),
+    surfaceDim = Color(0xFFE2DEF0),
     surfaceBright = Color(0xFFFFFFFF),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFFAFAFA),
-    surfaceContainer = Color(0xFFF2F2F2),
-    surfaceContainerHigh = Color(0xFFEFEFEF),
-    surfaceContainerHighest = Color(0xFFE8E8E8),
+    surfaceContainerLow = Color(0xFFFAF9FE),
+    surfaceContainer = Color(0xFFF4F2FA),
+    surfaceContainerHigh = Color(0xFFEFEDF7),
+    surfaceContainerHighest = Color(0xFFE9E6F3),
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = Color(0xFFB39DDB),
-    onPrimary = Color(0xFF3A1D6E),
-    primaryContainer = Color(0xFF4A2D7F),
+    // AMOLED-first Midnight: the canvas is near-black, cards lift to a violet-tinted surface.
+    primary = Color(0xFF9B5CFF),
+    onPrimary = Color(0xFF080910),
+    primaryContainer = Color(0xFF2A1B4D),
     onPrimaryContainer = Color(0xFFEADDFF),
-    inversePrimary = Color(0xFF5E35B1),
-    secondary = Color(0xFFCDB4DB),
-    onSecondary = Color(0xFF2E1540),
-    secondaryContainer = Color(0xFF4A2D7F),
-    onSecondaryContainer = Color(0xFFEADDFF),
-    tertiary = Color(0xFFFFD54F),
-    onTertiary = Color(0xFF3A2500),
-    tertiaryContainer = Color(0xFF5A4200),
-    onTertiaryContainer = Color(0xFFFFECC7),
+    inversePrimary = Color(0xFF6E38E0),
+    secondary = Color(0xFF36C9FF),
+    onSecondary = Color(0xFF080910),
+    secondaryContainer = Color(0xFF0E2A3A),
+    onSecondaryContainer = Color(0xFFB8E9FF),
+    tertiary = Color(0xFF36C9FF),
+    onTertiary = Color(0xFF080910),
+    tertiaryContainer = Color(0xFF0E2A3A),
+    onTertiaryContainer = Color(0xFFB8E9FF),
     error = Color(0xFFFF8A80),
     onError = Color(0xFF410002),
     errorContainer = Color(0xFF93000A),
     onErrorContainer = Color(0xFFFFDAD6),
-    background = Color(0xFF303030),
-    onBackground = Color(0xFFFFFFFF),
-    surface = Color(0xFF303030),
-    onSurface = Color(0xFFFFFFFF),
-    surfaceVariant = Color(0xFF2E2E2E),
-    onSurfaceVariant = Color(0xFFAAAAAA),
-    surfaceTint = Color(0xFFB39DDB),
-    inverseSurface = Color(0xFFFFFFFF),
-    inverseOnSurface = Color(0xFF303030),
-    outline = Color(0xFF575757),
-    outlineVariant = Color(0xFF424242),
+    background = Color(0xFF080910),
+    onBackground = Color(0xFFF4F3FA),
+    surface = Color(0xFF171526),
+    onSurface = Color(0xFFF4F3FA),
+    surfaceVariant = Color(0xFF211E36),
+    onSurfaceVariant = Color(0xFFA9A4C2),
+    surfaceTint = Color(0xFF9B5CFF),
+    inverseSurface = Color(0xFFF4F3FA),
+    inverseOnSurface = Color(0xFF171526),
+    outline = Color(0xFF3A3552),
+    outlineVariant = Color(0xFF2A2640),
     scrim = Color(0xFF000000),
-    surfaceDim = Color(0xFF1E1E1E),
-    surfaceBright = Color(0xFF4A4A4A),
-    surfaceContainerLowest = Color(0xFF262626),
-    surfaceContainerLow = Color(0xFF2B2B2B),
-    surfaceContainer = Color(0xFF383838),
-    surfaceContainerHigh = Color(0xFF424242),
-    surfaceContainerHighest = Color(0xFF4A4A4A),
+    surfaceDim = Color(0xFF080910),
+    surfaceBright = Color(0xFF2A2640),
+    surfaceContainerLowest = Color(0xFF080910),
+    surfaceContainerLow = Color(0xFF12101F),
+    surfaceContainer = Color(0xFF171526),
+    surfaceContainerHigh = Color(0xFF1F1C33),
+    surfaceContainerHighest = Color(0xFF262240),
 )
 
 /**
@@ -273,7 +282,10 @@ fun HyperDMTheme(
         runCatching { com.hyperdm.app.settings.integration.LauncherShortcutSync.sync(context) }
     }
 
-    CompositionLocalProvider(LocalCustomThemeTokens provides customTokens) {
+    CompositionLocalProvider(
+        LocalCustomThemeTokens provides customTokens,
+        LocalIsDarkTheme provides effectiveDark,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = HyperTypography,

@@ -1,6 +1,5 @@
 package com.hyperdm.app.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -23,7 +22,7 @@ val LocalCustomThemeTokens = staticCompositionLocalOf<CustomThemeTokens?> { null
 object HyperDMSemanticColors {
 
     private val dark: Boolean
-        @Composable get() = isSystemInDarkTheme()
+        @Composable get() = LocalIsDarkTheme.current
 
     private val custom: CustomThemeTokens?
         @Composable get() = LocalCustomThemeTokens.current
@@ -53,6 +52,22 @@ object HyperDMSemanticColors {
     /** Informational accent. */
     val info: Color
         @Composable get() = palette.info
+
+    /** Electric Blue accent: links, live data, secondary emphasis. */
+    val electricBlue: Color
+        @Composable get() = palette.electricBlue
+
+    /** Hyper Purple accent: primary emphasis, selection, focus. */
+    val hyperPurple: Color
+        @Composable get() = palette.hyperPurple
+
+    /** The app canvas behind cards: AMOLED near-black in dark, white in light. */
+    val midnightCanvas: Color
+        @Composable get() = palette.midnightCanvas
+
+    /** Raised card / sheet fill that sits on [midnightCanvas]. */
+    val surfaceCard: Color
+        @Composable get() = palette.surfaceCard
 
     /** Allowed request / resource. */
     val allowed: Color
@@ -142,6 +157,10 @@ private class SemanticPalette(
     val warning: Color,
     val error: Color,
     val info: Color,
+    val electricBlue: Color,
+    val hyperPurple: Color,
+    val midnightCanvas: Color,
+    val surfaceCard: Color,
     val allowed: Color,
     val blocked: Color,
     val redirected: Color,
@@ -160,6 +179,10 @@ private val LightSemantic = SemanticPalette(
     warning = Color(0xFFFFA900),
     error = Color(0xFFD50000),
     info = Color(0xFF3F51B5),
+    electricBlue = Color(0xFF0088CC),
+    hyperPurple = Color(0xFF6E38E0),
+    midnightCanvas = Color(0xFFFFFFFF),
+    surfaceCard = Color(0xFFFFFFFF),
     allowed = Color(0xFF2E7D32),
     blocked = Color(0xFFE53935),
     redirected = Color(0xFF888888),
@@ -178,6 +201,10 @@ private val DarkSemantic = SemanticPalette(
     warning = Color(0xFFFFA900),
     error = Color(0xFFD50000),
     info = Color(0xFF3F51B5),
+    electricBlue = Color(0xFF36C9FF),
+    hyperPurple = Color(0xFF9B5CFF),
+    midnightCanvas = Color(0xFF080910),
+    surfaceCard = Color(0xFF171526),
     allowed = Color(0xFF2E7D32),
     blocked = Color(0xFFE53935),
     redirected = Color(0xFF888888),

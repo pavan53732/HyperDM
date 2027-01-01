@@ -70,22 +70,23 @@ data class CustomThemeTokens(
         const val DEFAULT_CUSTOM_ICON_COLOR = 0xFF5E35B1L
 
         val DEFAULT_LIGHT = CustomThemeTokens()
+        /** AMOLED Midnight: #080910 canvas, #171526 cards, #9B5CFF / #36C9FF accents. */
         val DEFAULT_DARK = CustomThemeTokens(
-            toolbar = DEFAULT_TOOLBAR,
-            statusBar = DEFAULT_TOOLBAR,
-            navigationBar = 0xFF262626L,
-            progressBackground = 0xFF424242L,
-            progressFinished = 0xFF8CA638L,
+            toolbar = 0xFF171526L,
+            statusBar = 0xFF080910L,
+            navigationBar = 0xFF080910L,
+            progressBackground = 0xFF211E36L,
+            progressFinished = 0xFF36C9FFL,
             progressPaused = DEFAULT_PROGRESS_PAUSED,
-            progressStopped = 0xFFFF8A80L,
-            fab = DEFAULT_TOOLBAR,
-            dialogBackground = 0xFF303030L,
-            addressBarFocusOverlay = 0x335E35B1L,
-            addressBarInnerBackground = 0xFF2E2E2EL,
-            addressBarProgress = 0xFFB39DDBL,
-            currentTabSelection = DEFAULT_CURRENT_TAB_SELECTION,
-            popupWindow = 0xFF303030L,
-            customIconColor = 0xFFB39DDBL,
+            progressStopped = 0xFFFF6B6BL,
+            fab = 0xFF9B5CFFL,
+            dialogBackground = 0xFF171526L,
+            addressBarFocusOverlay = 0x339B5CFFL,
+            addressBarInnerBackground = 0xFF211E36L,
+            addressBarProgress = 0xFF36C9FFL,
+            currentTabSelection = 0xFF9B5CFFL,
+            popupWindow = 0xFF171526L,
+            customIconColor = 0xFF9B5CFFL,
         )
 
         fun defaultFor(dark: Boolean): CustomThemeTokens = if (dark) DEFAULT_DARK else DEFAULT_LIGHT

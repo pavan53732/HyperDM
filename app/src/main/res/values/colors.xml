@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Window and splash colors; the Compose scheme in HyperDMTheme.kt is the source of truth. -->
-    <color name="primary">#5E35B1</color>
-    <color name="primary_container">#7E57C2</color>
-    <color name="secondary">#7E57C2</color>
+    <color name="primary">#6E38E0</color>
+    <color name="primary_container">#8B5CF6</color>
+    <color name="secondary">#0088CC</color>
     <color name="background">#FFFFFF</color>
     <color name="surface">#FFFFFF</color>
     <color name="error">#D50000</color>
@@ -13,6 +13,6 @@
 
     <!-- Launcher icon brand color (the same purple in light and dark). -->
     <color name="ic_launcher_background">#5E35B1</color>
-    <!-- Brand purple behind the white splash glyph, on both light and dark devices. -->
-    <color name="splash_background">#5E35B1</color>
+    <!-- AMOLED Midnight canvas behind the white splash glyph, on both light and dark devices. -->
+    <color name="splash_background">#080910</color>
 </resources>
