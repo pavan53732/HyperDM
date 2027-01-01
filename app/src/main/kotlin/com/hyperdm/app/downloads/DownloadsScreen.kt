@@ -474,7 +474,34 @@ fun DownloadsScreen(
         },
     ) { padding ->
         val counts = remember(jobs) { DownloadFilter.entries.associateWith { f -> jobs.count { it.matches(f) } } }
+        val speedHistory by viewModel.speedHistory.collectAsStateWithLifecycle()
+        val aggregateSpeed = remember(rates) { rates.values.sumOf { it.bytesPerSecond } }
+        val combinedEta = remember(rates) { rates.values.mapNotNull { it.etaSeconds }.maxOrNull() }
+        val activeCount = remember(jobs) {
+            jobs.count {
+                it.state == DownloadState.RUNNING || it.state == DownloadState.FINALIZING
+            }
+        }
+        val queuedCount = remember(jobs) {
+            jobs.count {
+                it.state == DownloadState.QUEUED ||
+                    it.state == DownloadState.HELD ||
+                    it.state == DownloadState.RETRY_PENDING
+            }
+        }
+        val completedCount = remember(jobs) { jobs.count { it.state == DownloadState.COMPLETED } }
         Column(Modifier.fillMaxSize().padding(padding)) {
+            if (selectedIds.isEmpty()) {
+                DownloadSpeedHeroCard(
+                    speedBytesPerSecond = aggregateSpeed,
+                    etaSeconds = combinedEta,
+                    samples = speedHistory,
+                    activeCount = activeCount,
+                    queuedCount = queuedCount,
+                    completedCount = completedCount,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
             if (selectedIds.isNotEmpty()) {
                 Text(
                     stringResource(R.string.downloads_selection_hint),

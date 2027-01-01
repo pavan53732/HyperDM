@@ -532,6 +532,17 @@ internal fun JobRow(
                     }
                 },
         ) {
+            val visualState = when (job.state) {
+                DownloadState.COMPLETED -> DownloadVisualState.COMPLETED
+                DownloadState.FAILED, DownloadState.ACTION_REQUIRED, DownloadState.CANCELLED -> DownloadVisualState.FAILED
+                DownloadState.PAUSED, DownloadState.HELD -> DownloadVisualState.PAUSED
+                DownloadState.QUEUED, DownloadState.RUNNING, DownloadState.RETRY_PENDING, DownloadState.FINALIZING -> DownloadVisualState.ACTIVE
+            }
+            val thumbnail = rememberDownloadThumbnail(
+                pathOrUri = job.publishedUri ?: job.tempPath,
+                fileName = job.fileName,
+                completed = job.state == DownloadState.COMPLETED,
+            )
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -539,7 +550,23 @@ internal fun JobRow(
                     .padding(start = Gutter),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FileTypeIcon(job.fileName)
+                Box(
+                    modifier = Modifier.size(52.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    FileThumbnailTile(
+                        thumbnail = thumbnail,
+                        fileName = job.fileName,
+                        tileSize = 42.dp,
+                        cornerRadius = 12.dp,
+                    )
+                    AnimatedDownloadRing(
+                        progress = fraction ?: 0f,
+                        state = visualState,
+                        diameter = 52.dp,
+                        strokeWidth = 3.5.dp,
+                    )
+                }
                 Spacer(Modifier.width(Gutter))
                 Column(
                     Modifier
@@ -579,29 +606,18 @@ internal fun JobRow(
                                 onShare,
                             )
                         }
-                        DownloadState.QUEUED, DownloadState.RUNNING, DownloadState.RETRY_PENDING ->
-                            JobAction(
-                                Icons.Filled.Pause,
-                                stringResource(R.string.downloads_action_pause),
-                                onPause,
-                            )
-                        DownloadState.HELD ->
-                            JobAction(
-                                Icons.Filled.PlayArrow,
-                                stringResource(R.string.downloads_action_download_now),
-                                onDownloadNow,
-                            )
-                        DownloadState.PAUSED ->
-                            JobAction(
-                                Icons.Filled.PlayArrow,
-                                stringResource(R.string.downloads_action_resume),
-                                onRetry,
-                            )
-                        DownloadState.FAILED, DownloadState.ACTION_REQUIRED ->
-                            JobAction(
-                                Icons.Filled.Refresh,
-                                stringResource(R.string.downloads_action_retry),
-                                onRetry,
+                        DownloadState.QUEUED,
+                        DownloadState.RUNNING,
+                        DownloadState.RETRY_PENDING,
+                        DownloadState.HELD,
+                        DownloadState.PAUSED,
+                        DownloadState.FAILED,
+                        DownloadState.ACTION_REQUIRED ->
+                            DownloadPillActionButton(
+                                state = visualState,
+                                onPause = onPause,
+                                onResume = if (job.state == DownloadState.HELD) onDownloadNow else onRetry,
+                                onRetry = onRetry,
                             )
                         DownloadState.FINALIZING, DownloadState.CANCELLED -> Unit
                     }

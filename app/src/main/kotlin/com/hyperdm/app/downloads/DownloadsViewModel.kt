@@ -158,6 +158,11 @@ class DownloadsViewModel @Inject constructor(
     // Last progress sample per job, used to derive a display-only speed and ETA.
     private val rateSamples = HashMap<String, Pair<Long, Long>>() // id -> (bytes, at)
 
+    private val _speedHistory = MutableStateFlow<List<Float>>(emptyList())
+
+    /** Rolling 30-sample aggregate throughput history (bytes/sec) for the hero waveform. */
+    val speedHistory: StateFlow<List<Float>> = _speedHistory.asStateFlow()
+
     /**
      * Bytes per second and remaining seconds per running job, from consecutive queue
      * emissions (the queue reports progress about four times a second). Display only: it
@@ -189,6 +194,13 @@ class DownloadsViewModel @Inject constructor(
         }
         val live = current.mapTo(HashSet()) { it.id }
         rateSamples.keys.retainAll(live)
+        val aggregate = rates.values.sumOf { it.bytesPerSecond }.toFloat()
+        val hasRunning = current.any {
+            it.state == DownloadState.RUNNING || it.state == DownloadState.FINALIZING
+        }
+        if (hasRunning || _speedHistory.value.isNotEmpty()) {
+            _speedHistory.value = (_speedHistory.value + aggregate).takeLast(30)
+        }
         return rates
     }
 
