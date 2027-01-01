@@ -136,6 +136,14 @@ Verify the latest cloud changes on the freshly installed build:
 1. **1–51 Menu Order**: Scroll the `⋮` 3-dot panel from top to bottom and verify all 51 items appear in the exact 1DM+ sequence (`New Tab` → `Switch to Incognito` → `Open Downloads` → `Password manager` → `Secured DNS` → `Remember tabs & Exit` → `Exit` → ... → `Manage adblock hosts & filters` → `Site settings` → `Userscripts` → `Settings` → `About`), followed by the HyperDM live utilities.
 2. **Native Picture-in-Picture**: Tap **Enter picture-in-picture** on a tab with `MainActivity` supporting PiP and confirm `PlayerPip.enter(activity, 16, 9)` enters system PiP (or falls back to the overlay player when PiP is unavailable).
 
+### H. AndroidX SplashScreen & 4-Step First-Run Onboarding
+1. **Unit Tests**: Run `.\gradlew.bat :app:testDebugUnitTest --tests "com.hyperdm.app.features.onboarding.*"` and confirm `OnboardingStoreTest` and `OnboardingLaunchPolicyTest` pass.
+2. **First-Run Flow** (fresh clean install on `ZA223MZ5LX`):
+   - Launch `com.hyperdm.app/.MainActivity` and verify the `Theme.HyperDM.Splash` splash transitions smoothly into `ROUTE_ONBOARDING` with the bottom nav bar hidden and **no** premature notification permission dialog on Step 1.
+   - Step through **Welcome** → **Storage** (choose custom folder or keep `Downloads/HyperDM`) → **Permissions** (grant `POST_NOTIFICATIONS` / optional battery) → **Defaults** (theme, search engine, strict protection) → **Get Started**.
+   - Confirm onboarding transitions into `ROUTE_BROWSER` and pressing Back does not return to onboarding.
+3. **Second Launch & Deep Link**: Force-stop and relaunch `MainActivity` and confirm it lands directly on `ROUTE_BROWSER` (no onboarding replay). On a fresh install launched via `ACTION_VIEW` / `ACTION_SEND`, confirm onboarding is bypassed straight to `ROUTE_BROWSER`.
+
 ---
 
 ## 7. Required Evidence to Report

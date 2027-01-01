@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Shared navigation -->
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_get_started">Get Started</string>
+    <string name="onboarding_step_progress">Step %1$d of %2$d</string>
+    <string name="onboarding_logo_description">HyperDM logo</string>
+    <string name="onboarding_optional">Optional</string>
+    <string name="onboarding_granted">Granted</string>
+
+    <!-- Step 1: Welcome -->
+    <string name="onboarding_welcome_title">Welcome to HyperDM</string>
+    <string name="onboarding_welcome_subtitle">A fast, private download manager for everything you watch and save.</string>
+    <string name="onboarding_feature_adfree_title">Ad-free browsing</string>
+    <string name="onboarding_feature_adfree_body">Browse without ads, pop-ups or trackers getting in the way.</string>
+    <string name="onboarding_feature_capture_title">Auto video and stream capture</string>
+    <string name="onboarding_feature_capture_body">HyperDM spots playable media on a page and offers to save it.</string>
+    <string name="onboarding_feature_downloads_title">Multi-part and torrent downloads</string>
+    <string name="onboarding_feature_downloads_body">Split large files across connections, or add torrents and magnet links.</string>
+
+    <!-- Step 2: Download folder -->
+    <string name="onboarding_storage_title">Where should downloads go?</string>
+    <string name="onboarding_storage_subtitle">Pick a folder you can reach from your file manager. You can change this later in Settings.</string>
+    <string name="onboarding_storage_default_title">Default folder</string>
+    <string name="onboarding_storage_default_body">Downloads/HyperDM</string>
+    <string name="onboarding_storage_selected">Selected: %1$s</string>
+    <string name="onboarding_choose_folder">Choose Folder</string>
+    <string name="onboarding_use_default_folder">Use Default Folder</string>
+
+    <!-- Step 3: Permissions and reliability -->
+    <string name="onboarding_permissions_title">Permissions and reliability</string>
+    <string name="onboarding_permissions_subtitle">These keep you informed about finished downloads and stop long transfers from being killed.</string>
+    <string name="onboarding_notifications_title">Allow notifications</string>
+    <string name="onboarding_notifications_body">See download progress and completion alerts.</string>
+    <string name="onboarding_notifications_allow">Allow Notifications</string>
+    <string name="onboarding_battery_title">Unrestricted battery</string>
+    <string name="onboarding_battery_body">Prevents the system from pausing large downloads in the background.</string>
+    <string name="onboarding_battery_allow">Unrestricted Battery</string>
+
+    <!-- Step 4: Quick defaults -->
+    <string name="onboarding_defaults_title">Quick defaults</string>
+    <string name="onboarding_defaults_subtitle">Set the basics now. Everything here can be changed later.</string>
+    <string name="onboarding_theme_title">Theme</string>
+    <string name="onboarding_theme_system">System</string>
+    <string name="onboarding_theme_light">Light</string>
+    <string name="onboarding_theme_dark">Dark</string>
+    <string name="onboarding_search_engine_title">Search Engine</string>
+    <string name="onboarding_strict_protection_title">Strict Protection</string>
+    <string name="onboarding_strict_protection_body">Block known trackers and risky scripts more aggressively. Some sites may break.</string>
+
+</resources>

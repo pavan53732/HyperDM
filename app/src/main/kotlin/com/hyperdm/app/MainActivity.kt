@@ -13,6 +13,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.activity.viewModels
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -75,6 +76,9 @@ import com.hyperdm.app.downloads.DownloadsViewModel
 import com.hyperdm.app.features.browserdata.ClearBrowsingDataScreen
 import com.hyperdm.app.features.mediaplayer.OverlayVideoPlayer
 import com.hyperdm.app.features.mediaplayer.VideoPlaybackController
+import com.hyperdm.app.features.onboarding.OnboardingLaunchPolicy
+import com.hyperdm.app.features.onboarding.OnboardingRoute
+import com.hyperdm.app.features.onboarding.OnboardingStore
 import com.hyperdm.app.features.reader.ReaderController
 import com.hyperdm.app.features.reader.ReaderExtractionPort
 import com.hyperdm.app.features.reader.ReaderReadAloudWiring
@@ -156,12 +160,31 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var vaultBiometricAuthenticator: AndroidBiometricAuthenticator
+
+    @Inject
+    lateinit var onboardingStore: OnboardingStore
+
     private val browserViewModel: BrowserViewModel by viewModels()
     private var canFinishOnBack: () -> Boolean = { true }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Hold the system splash until the first frame is ready to draw. The condition is
+        // released right after Hilt injection and the onboarding decision, so the splash never
+        // outlives the work it is covering.
+        var startupReady = false
+        val splashScreen = installSplashScreen()
+        splashScreen.setKeepOnScreenCondition { !startupReady }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Hilt injection has completed by now, so onboardingStore is usable. A shared or viewed
+        // link is an external deep link: the user asked for that content, not for onboarding.
+        val isExternalDeepLink = intent?.action == Intent.ACTION_SEND ||
+            (intent?.action == Intent.ACTION_VIEW && intent?.data != null)
+        val showOnboarding = OnboardingLaunchPolicy.shouldShowOnboarding(
+            completedVersion = onboardingStore.completedVersion(),
+            isExternalDeepLink = isExternalDeepLink,
+        )
+        startupReady = true
         // Privacy hardening (W13-10 P1): FLAG_SECURE is scoped, not blanket. AppNav drives
         // ScreenPrivacyController so only the vault destination, an unlocked vault session and the
         // autofill prompt sheet are hidden from screenshots, screen recordings and the recents
@@ -191,7 +214,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        requestNotificationPermission()
+        if (!showOnboarding) requestNotificationPermission()
         // Daily userscript update pass (W14-04): idempotent KEEP; safe if WorkManager is unavailable.
         runCatching { com.hyperdm.app.userscripts.UserscriptUpdateWorker.schedule(applicationContext) }
         // Read-aloud host for the Quick Settings tile (W14-08/W14-11): shares the singleton TTS controller.
@@ -233,6 +256,7 @@ class MainActivity : ComponentActivity() {
                     userscriptStoragePort = userscriptStoragePort,
                     passwordVaultRepository = passwordVaultRepository,
                     vaultLockManager = vaultLockManager,
+                    showOnboarding = showOnboarding,
                     secureWindowPort = SecureWindowPort { secure ->
                         if (secure) {
                             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -356,6 +380,7 @@ private fun AppNav(
     userscriptStoragePort: UserscriptStoragePort,
     passwordVaultRepository: PasswordVaultRepository,
     vaultLockManager: VaultLockManager,
+    showOnboarding: Boolean,
     secureWindowPort: SecureWindowPort,
     onExitBoundaryChanged: (() -> Boolean) -> Unit,
 ) {
@@ -363,8 +388,11 @@ private fun AppNav(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     onExitBoundaryChanged {
-        navController.currentBackStackEntry?.destination?.route == ROUTE_BROWSER &&
-            navController.previousBackStackEntry == null
+        val route = navController.currentBackStackEntry?.destination?.route
+        // Onboarding is a root destination too: Back there exits the app instead of leaving an
+        // empty back stack behind.
+        route == ROUTE_ONBOARDING ||
+            (route == ROUTE_BROWSER && navController.previousBackStackEntry == null)
     }
     // The browser can take over the whole screen; its bottom navigation is part of that.
     var browserFullscreen by rememberSaveable { mutableStateOf(false) }
@@ -442,7 +470,7 @@ private fun AppNav(
     ) { padding ->
         NavHost(
             navController = navController,
-            startDestination = ROUTE_BROWSER,
+            startDestination = if (showOnboarding) ROUTE_ONBOARDING else ROUTE_BROWSER,
             modifier = Modifier
                 .padding(padding)
                 .clipToBounds(),
@@ -451,6 +479,17 @@ private fun AppNav(
             popEnterTransition = { popEnterMotion() },
             popExitTransition = { popExitMotion() },
         ) {
+            composable(ROUTE_ONBOARDING) {
+                OnboardingRoute(
+                    onFinished = {
+                        // Onboarding is a one-shot root: drop it so Back from the browser exits.
+                        navController.navigate(ROUTE_BROWSER) {
+                            popUpTo(ROUTE_ONBOARDING) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    },
+                )
+            }
             composable(ROUTE_BROWSER) {
                 val vm: BrowserViewModel = hiltViewModel()
                 val context = LocalContext.current
@@ -862,6 +901,7 @@ private val DETAIL_ROUTES =
  * their own top bar (or media surface) is the only navigation chrome.
  */
 private val FULLSCREEN_ROUTES = setOf(
+    ROUTE_ONBOARDING,
     ROUTE_TABS,
     ROUTE_PLAYER,
     ROUTE_CLEAR_DATA,
@@ -958,6 +998,7 @@ private fun overlayExit(): ExitTransition =
 
 // Routes are stable ids shared by the NavHost, the bottom bar, and the motion rules.
 private const val ROUTE_BROWSER = "browser"
+private const val ROUTE_ONBOARDING = "onboarding"
 private const val ROUTE_TABS = "tabs"
 private const val ROUTE_DOWNLOADS = "downloads"
 private const val ROUTE_SETTINGS = "settings"
