@@ -8,7 +8,8 @@
   const MAX_JSON_SCRIPTS = 8;
   const MAX_JSON_LENGTH = 64 * 1024;
   const MAX_JSON_DEPTH = 8;
-  const MUTATION_BUDGET_MS = 30000;
+  const MUTATION_BUDGET_MS = 120000;
+  const MUTATION_REARM_MS = 30000;
   const MUTATION_COALESCE_MS = 150;
   const MAX_MUTATION_NODES = 256;
   const reported = new Set();
@@ -251,6 +252,24 @@
     }, MUTATION_BUDGET_MS);
   }
 
+  // A player that starts or resumes playback may inject its <video> long after the initial
+  // scan (lazy players, SPA navigation). Extend the observation window instead of restarting
+  // it, so a page that never plays still stops observing on schedule.
+  function rearmObserver() {
+    if (!observer) {
+      startObserver();
+      return;
+    }
+    const deadline = Date.now() + MUTATION_REARM_MS;
+    if (deadline <= observerDeadline) return;
+    observerDeadline = deadline;
+    if (observerTimer !== null) clearTimeout(observerTimer);
+    observerTimer = setTimeout(function () {
+      observerTimer = null;
+      if (observer) stopObserver();
+    }, MUTATION_REARM_MS);
+  }
+
   // --- Tab mute --------------------------------------------------------------
   // Matches the native shell's Java String.hashCode() of the tab URL so only a hash
   // crosses the extension bridge, never the page address itself.
@@ -333,4 +352,6 @@
     // Ignore if runtime messaging is unavailable.
   }
   startObserver();
+  document.addEventListener("play", rearmObserver, true);
+  document.addEventListener("playing", rearmObserver, true);
 })();

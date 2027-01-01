@@ -52,6 +52,21 @@ function isManifestUrl(url) {
   return false;
 }
 
+// CDNs also serve plain media files as application/octet-stream (or with no Content-Type at
+// all). The path extension is then the only signal left; it is read from the path only, so a
+// signed query string can never make a non-media URL look like a video.
+const MEDIA_EXTENSIONS = new Set([
+  ".mp4", ".m4v", ".webm", ".mkv", ".mov", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".ts",
+]);
+
+function isMediaUrl(url) {
+  const path = mediaPath(url);
+  for (const ext of MEDIA_EXTENSIONS) {
+    if (path.endsWith(ext)) return true;
+  }
+  return false;
+}
+
 const GENERIC_MANIFEST_TYPES = new Set([
   "text/plain",
   "application/octet-stream",
@@ -126,8 +141,11 @@ function totalFromContentRange(range) {
 function shouldCapture(url, contentType, skipped) {
   if (!globalCaptureEnabled) return false;
   const type = baseType(contentType);
-  const manifestFallback = isManifestUrl(url) && (!type || GENERIC_MANIFEST_TYPES.has(type));
-  if ((!isMedia(contentType) && !manifestFallback) || isStreamSegment(url, contentType) || isSegmentResponse(contentType, url)) return false;
+  const genericType = !type || GENERIC_MANIFEST_TYPES.has(type);
+  const manifestFallback = isManifestUrl(url) && genericType;
+  const mediaFallback = isMediaUrl(url) && genericType;
+  if ((!isMedia(contentType) && !manifestFallback && !mediaFallback) ||
+      isStreamSegment(url, contentType) || isSegmentResponse(contentType, url)) return false;
   const path = mediaPath(url);
   const extension = path.includes(".") ? path.split(".").pop() : "";
   const list = skipped || new Set();
@@ -148,13 +166,19 @@ function mediaLength(statusCode, contentLength, contentRange) {
   return total;
 }
 
+// Last page hash reported per tab, so a closed tab's mute state can be dropped. Bounded by the
+// number of open tabs: an entry is removed when its tab closes.
+const pageKeyByTabId = new Map();
+
 function captureResponse(details, skipped) {
   if (details.type === "main_frame" && details.frameId === 0 &&
       Number.isInteger(details.tabId) && details.tabId >= 0) {
+    const hash = pageHash(details.url);
+    if (hash) pageKeyByTabId.set(String(details.tabId), hash);
     browser.runtime.sendNativeMessage("hyperdm", {
       kind: "tabIdentity",
       tabId: String(details.tabId),
-      pageHash: pageHash(details.url),
+      pageHash: hash,
     });
   }
   if (!globalCaptureEnabled) return false;
@@ -215,6 +239,30 @@ if (browser.runtime && browser.runtime.onConnect && browser.runtime.connectNativ
   const pageMutePorts = new Map();
   const mutedPageKeys = new Map();
 
+  // Mute state is keyed by page hash, so a long session would otherwise grow the map without
+  // bound. Oldest keys are dropped first (Map preserves insertion order).
+  const MAX_MUTED_PAGE_KEYS = 512;
+
+  function rememberMutedPageKey(key, muted) {
+    mutedPageKeys.delete(key);
+    mutedPageKeys.set(key, muted);
+    while (mutedPageKeys.size > MAX_MUTED_PAGE_KEYS) {
+      const oldest = mutedPageKeys.keys().next();
+      if (oldest.done) break;
+      mutedPageKeys.delete(oldest.value);
+    }
+  }
+
+  if (browser.tabs && browser.tabs.onRemoved) {
+    browser.tabs.onRemoved.addListener(function (tabId) {
+      const key = pageKeyByTabId.get(String(tabId));
+      if (key === undefined) return;
+      pageKeyByTabId.delete(String(tabId));
+      mutedPageKeys.delete(key);
+      pageMutePorts.delete(key);
+    });
+  }
+
   browser.runtime.onConnect.addListener(function (port) {
     const prefix = "hyperdm-mute:";
     if (!port || !port.name || port.name.indexOf(prefix) !== 0) return;
@@ -271,7 +319,7 @@ if (browser.runtime && browser.runtime.onConnect && browser.runtime.connectNativ
         if (message.kind !== "setMuted") return;
         const key = String(message.key);
         const muted = !!message.muted;
-        mutedPageKeys.set(key, muted);
+        rememberMutedPageKey(key, muted);
         const ports = pageMutePorts.get(key);
         if (!ports) return;
         ports.forEach(function (port) {

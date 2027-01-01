@@ -135,11 +135,13 @@ class TabManager(
             }
             if (selectedId == null) selectedId = records.keys.firstOrNull()
             publishLocked()
-        }
-        selectedId?.let { id ->
-            val entry = records[id]
-            if (entry != null && entry.url.isNotBlank() && entry.state != TabLoadState.LOADING) {
-                submitLoad(id, priority = Priority.SELECTED)
+            // Read the selection and the entry under the same lock: a concurrent select() or
+            // close() must not make this submit target a stale or already closed tab.
+            val id = selectedId
+            val entry = id?.let { records[it] }
+            if (id != null && entry != null && entry.url.isNotBlank() &&
+                entry.state != TabLoadState.LOADING) {
+                submitLoadLocked(id, priority = Priority.SELECTED)
             }
         }
     }
@@ -237,7 +239,10 @@ class TabManager(
                 // Single-active-video guard: the tab that just lost focus stops competing for
                 // audio/video, unless it is explicitly allowed to keep playing in the background
                 // (Background Play / picture-in-picture).
-                if (!isBackgroundPlayLocked(old)) {
+                // A tab that is still loading keeps its session active: its player may not have
+                // published a media URL yet, and the settle window in [watchEngine] deactivates
+                // it once the load finishes.
+                if (!isBackgroundPlayLocked(old) && records[old]?.state != TabLoadState.LOADING) {
                     engines[old]?.let { engine ->
                         runCatching { engine.setSessionActive(false) }
                         runCatching { engine.pauseMediaPlayback() }
@@ -724,9 +729,11 @@ class TabManager(
             engine.setDesktopMode(entry.desktopMode)
             records[tabId] = entry.copy(live = true)
         }
-        // A freshly leased renderer is only the foreground session when it is the selected tab;
-        // a background tab must not start playing over the tab the user is looking at.
-        runCatching { engine.setSessionActive(tabId == selectedId) }
+        // Settle window: a freshly leased renderer stays the active session even when it is not
+        // the selected tab. JS players commonly create their <video> and only then publish the
+        // media URL, and a session that is inactive from the first frame never gets that far.
+        // The single-active-video guard is applied once the load finishes (see [watchEngine]).
+        runCatching { engine.setSessionActive(true) }
         _rendererGeneration.value = _rendererGeneration.value + 1
         return true
     }
@@ -779,6 +786,9 @@ class TabManager(
                     }
                     if (changed) scheduleSave()
                 }
+                // The load finished: a background tab that is not allowed to keep playing now
+                // yields the active session, so only one tab plays media at a time.
+                if (state.ready) settlePlayback(tabId, engine)
                 if (state.crashed) {
                     _events.tryEmit(TabEvent.TabCrashed(tabId))
                     // Handle outside this collector: releasing the engine cancels the watcher.
@@ -804,6 +814,23 @@ class TabManager(
             // A guard-approved new-window request becomes a real tab next to its parent.
             engine.newTabRequests.collect { url -> openTab(url, afterTabId = tabId) }
         }
+    }
+
+    /**
+     * Applies the single-active-video guard once a load has finished.
+     *
+     * A tab that is selected, or registered for background play (Background Play / PiP), keeps
+     * its session active. Every other tab is deactivated and its media paused, but only after
+     * the page finished loading, so a player that needs an active session to publish its media
+     * URL is not starved during the initial load.
+     */
+    private suspend fun settlePlayback(tabId: String, engine: TabEngine) {
+        val deactivate = mutex.withLock {
+            tabId != selectedId && !isBackgroundPlayLocked(tabId)
+        }
+        if (!deactivate) return
+        runCatching { engine.setSessionActive(false) }
+        runCatching { engine.pauseMediaPlayback() }
     }
 
     // ------------------------------------------------------------------------- bookkeeping
