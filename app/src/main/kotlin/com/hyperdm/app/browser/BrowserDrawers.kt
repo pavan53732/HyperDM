@@ -84,8 +84,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -906,56 +910,102 @@ internal fun BrowserTabsDrawer(
                                 val title = tab.title.ifBlank {
                                     tab.url.ifBlank { stringResource(R.string.browser_new_tab) }
                                 }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(
-                                            if (active) {
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                val dismissState = rememberSwipeToDismissBoxState()
+                                // Close only once the swipe animation has settled, so the row
+                                // slides out smoothly instead of disappearing mid-gesture.
+                                LaunchedEffect(dismissState.currentValue) {
+                                    if (dismissState.currentValue != SwipeToDismissBoxValue.Settled) {
+                                        onCloseTab(tab.tabId)
+                                    }
+                                }
+                                SwipeToDismissBox(
+                                    state = dismissState,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    backgroundContent = {
+                                        val swiping =
+                                            dismissState.dismissDirection != SwipeToDismissBoxValue.Settled
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(
+                                                    if (swiping) {
+                                                        MaterialTheme.colorScheme.errorContainer
+                                                    } else {
+                                                        Color.Transparent
+                                                    },
+                                                )
+                                                .padding(horizontal = 16.dp),
+                                            contentAlignment = if (
+                                                dismissState.dismissDirection ==
+                                                SwipeToDismissBoxValue.StartToEnd
+                                            ) {
+                                                Alignment.CenterStart
                                             } else {
-                                                Color.Transparent
+                                                Alignment.CenterEnd
                                             },
-                                        )
-                                        .clickable {
-                                            onSelectTab(tab.tabId)
-                                            onDismiss()
+                                        ) {
+                                            if (swiping) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Close,
+                                                    contentDescription = stringResource(R.string.close),
+                                                    modifier = Modifier.size(18.dp),
+                                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                )
+                                            }
                                         }
-                                        .padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    },
                                 ) {
-                                    Text(
-                                        text = "${index + 1}.",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.width(24.dp),
-                                    )
-                                    Column(Modifier.weight(1f)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(
+                                                if (active) {
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                                } else {
+                                                    Color.Transparent
+                                                },
+                                            )
+                                            .clickable {
+                                                onSelectTab(tab.tabId)
+                                                onDismiss()
+                                            }
+                                            .padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         Text(
-                                            text = title,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                            text = "${index + 1}.",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.width(24.dp),
                                         )
-                                        if (tab.url.isNotBlank()) {
+                                        Column(Modifier.weight(1f)) {
                                             Text(
-                                                text = tab.url.removePrefix("https://").removePrefix("http://"),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                text = title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
+                                            if (tab.url.isNotBlank()) {
+                                                Text(
+                                                    text = tab.url.removePrefix("https://").removePrefix("http://"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
                                         }
-                                    }
-                                    IconButton(
-                                        onClick = { onCloseTab(tab.tabId) },
-                                        modifier = Modifier.size(32.dp),
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Close,
-                                            contentDescription = stringResource(R.string.close),
-                                            modifier = Modifier.size(16.dp),
-                                        )
+                                        IconButton(
+                                            onClick = { onCloseTab(tab.tabId) },
+                                            modifier = Modifier.size(32.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Close,
+                                                contentDescription = stringResource(R.string.close),
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }

@@ -9,6 +9,7 @@ import com.hyperdm.app.features.search.SearchPreferencesProvider
 import com.hyperdm.app.features.search.SearchProfile
 import com.hyperdm.app.features.settings.ThemeMode
 import com.hyperdm.app.features.settings.ThemeSettingsStore
+import com.hyperdm.app.settings.site.FILTER_MANAGEMENT
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -88,7 +89,12 @@ class OnboardingViewModel @Inject constructor(
         _state.update { it.copy(strictProtection = strict) }
     }
 
-    fun completeOnboarding() = finish()
+    fun completeOnboarding() {
+        if (_state.value.strictProtection) {
+            FILTER_MANAGEMENT.get(context).setAdblockEnabled(true)
+        }
+        finish()
+    }
 
     fun skipOnboarding() = finish()
 

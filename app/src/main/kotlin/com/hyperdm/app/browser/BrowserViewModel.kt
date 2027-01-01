@@ -68,7 +68,6 @@ import com.hyperdm.browser.tabs.TabLimits
 import com.hyperdm.browser.tabs.TabManager
 import com.hyperdm.browser.tabs.tabLinksText
 import com.hyperdm.core.preferences.AiRankingPreferencesProvider
-import com.hyperdm.downloads.DownloadJob
 import com.hyperdm.downloads.DownloadQueue
 import com.hyperdm.downloads.EditorLaunch
 import com.hyperdm.downloads.EditorSkipPolicy
@@ -86,7 +85,6 @@ import com.hyperdm.downloads.sheet.MediaCaptureSettings
 import com.hyperdm.media.MediaCandidate
 import com.hyperdm.media.MediaCatalogRegistry
 import com.hyperdm.media.detection.DetectionPreferencesProvider
-import com.hyperdm.media.detection.SnifferSkipRules
 import com.hyperdm.media.ranking.CandidateSnapshot
 import com.hyperdm.media.ranking.LiveRankingConfig
 import com.hyperdm.media.ranking.LiveRankingCoordinator
@@ -122,17 +120,8 @@ import org.mozilla.geckoview.GeckoView
 import com.hyperdm.browser.security.ClearOnExitCoordinator
 import com.hyperdm.browser.security.clearOnExitFlags
 import com.hyperdm.browser.security.hasClearOnExitSelection
-import java.util.UUID
 import javax.inject.Inject
 import kotlin.coroutines.coroutineContext
-
-/** Bounded "Fix Cloudflare issue" state surfaced to the browser overflow menu (2.1.24). */
-data class CloudflareFixState(
-    val waiting: Boolean = false,
-    val secondsRemaining: Int = 0,
-    val giveUp: Boolean = false,
-    val notDetected: Boolean = false,
-)
 
 @HiltViewModel
 class BrowserViewModel @Inject constructor(
@@ -529,7 +518,7 @@ class BrowserViewModel @Inject constructor(
                 val tabId = observation.tabId ?: selectedId ?: return@collect
                 val tabUrl = tabManager.tabs.value.firstOrNull { it.tabId == tabId }?.url ?: selectedTab?.url.orEmpty()
                 if (isSiteCapturePaused(tabUrl)) return@collect
-                if (snifferShouldSkip(observation.url, observation.contentType)) return@collect
+                if (snifferShouldSkip(detectionPrefs, observation.url, observation.contentType)) return@collect
                 catalogs.observe(observation.copy(tabId = tabId))
                 val documentId = observation.documentId
                 if (documentId != null && lastDocumentByTab[tabId] != documentId) {
@@ -563,7 +552,7 @@ class BrowserViewModel @Inject constructor(
                 val tabId = observation.tabId ?: selectedId ?: return@collect
                 val tabUrl = tabManager.tabs.value.firstOrNull { it.tabId == tabId }?.url ?: selectedTab?.url.orEmpty()
                 if (isSiteCapturePaused(tabUrl)) return@collect
-                if (snifferShouldSkip(observation.url, observation.contentType)) return@collect
+                if (snifferShouldSkip(detectionPrefs, observation.url, observation.contentType)) return@collect
                 catalogs.catalogFor(tabId).observeDeclared(observation.copy(tabId = tabId))
                 if (tabId == selectedId) refreshSheet()
             }
@@ -1248,7 +1237,14 @@ class BrowserViewModel @Inject constructor(
             val contentType = if (launch == EditorLaunch.IMAGE) "image/*" else null
             val group = contextSheetGroupFor(url, contentType)
             val quality = group.qualities.firstOrNull() ?: return
-            val job = buildJob(group, quality, DownloadState.QUEUED)
+            val job = buildDownloadJob(
+                group = group,
+                quality = quality,
+                state = DownloadState.QUEUED,
+                sheetModel = sheetModel,
+                destinationStore = destinationStore,
+                referrer = selectedEngine.value?.session?.state?.value?.url,
+            )
             val app = getApplication<Application>()
             viewModelScope.launch {
                 val queued = runCatching {
@@ -1638,10 +1634,13 @@ class BrowserViewModel @Inject constructor(
     }
 
     private fun submitDownload(group: VideoGroup, quality: QualityOption, saveForLater: Boolean) {
-        val job = buildJob(
-            group,
-            quality,
-            if (saveForLater) DownloadState.HELD else DownloadState.QUEUED,
+        val job = buildDownloadJob(
+            group = group,
+            quality = quality,
+            state = if (saveForLater) DownloadState.HELD else DownloadState.QUEUED,
+            sheetModel = sheetModel,
+            destinationStore = destinationStore,
+            referrer = selectedEngine.value?.session?.state?.value?.url,
         )
         hideSheet()
         viewModelScope.launch {
@@ -1801,9 +1800,6 @@ class BrowserViewModel @Inject constructor(
      * Rebuilds the sheet from the selected tab's own catalog. Tab switches therefore keep
      * each tab's media, and one tab's document change never clears another tab's list.
      */
-    private fun snifferShouldSkip(url: String, contentType: String?): Boolean =
-        SnifferSkipRules(detectionPrefs.current()).shouldSkip(url, contentType)
-
     private fun refreshSheet(scheduleRanking: Boolean = true) {
         val selectedTabId = tabManager.selected.value?.tabId
         val catalogList = selectedTabId
@@ -1917,14 +1913,6 @@ class BrowserViewModel @Inject constructor(
         if (scheduleRanking) scheduleRanking()
     }
 
-    private fun com.hyperdm.media.Availability.toSheetAvailability(): SheetAvailability =
-        when (this) {
-            com.hyperdm.media.Availability.AVAILABLE -> SheetAvailability.AVAILABLE
-            com.hyperdm.media.Availability.LIVE -> SheetAvailability.LIVE
-            com.hyperdm.media.Availability.DRM -> SheetAvailability.DRM
-            com.hyperdm.media.Availability.UNSUPPORTED -> SheetAvailability.UNSUPPORTED
-        }
-
     /**
      * Debounced optional ranking of the selected tab's catalog. Every refresh restarts the
      * quiet period, so a burst of observations produces at most one model request, and a
@@ -1995,46 +1983,6 @@ class BrowserViewModel @Inject constructor(
         _aiRankingStatus.value = result.status
     }
 
-    // ---------------------------------------------------------------------------- job build
-
-    private fun buildJob(group: VideoGroup, quality: QualityOption, state: DownloadState): DownloadJob {
-        val now = System.currentTimeMillis()
-        return DownloadJob(
-            id = UUID.randomUUID().toString(),
-            url = quality.url,
-            hostLabel = group.hostLabel,
-            fileName = sheetModel.fileNameFor(group, quality),
-            state = state,
-            totalBytes = group.contentLength ?: 0L,
-            downloadedBytes = 0L,
-            tempPath = null,
-            publishedUri = null,
-            // Snapshot the chosen destination so a later change never moves an in-flight job.
-            destination = destinationStore.current(),
-            errorReason = null,
-            createdAt = now,
-            updatedAt = now,
-            tabId = group.tabId,
-            documentId = group.documentId,
-            // Cookies and request headers are not readable from GeckoView, so the only
-            // safe request context we can carry is the page URL as Referer. The Room
-            // adapter redacts headers/referrer when persisting, so it never reaches disk.
-            referrer = selectedEngine.value?.session?.state?.value?.url,
-            subtitles = group.tracks.filter { track ->
-                val kind = track.kind.lowercase()
-                kind.contains("subtitle") || kind.contains("caption") ||
-                    track.url.substringAfterLast('.').substringBefore('?').lowercase() in setOf("srt", "vtt", "ass")
-            }.map { track ->
-                com.hyperdm.downloads.SubtitleSource(
-                    url = track.url,
-                    fileName = track.label?.takeIf { it.isNotBlank() }
-                        ?: track.url.substringAfterLast('/').substringBefore('?').ifBlank { "subtitle.vtt" },
-                    language = track.language,
-                )
-            },
-        )
-    }
-
     private fun now(): Long = System.currentTimeMillis()
 
     private companion object {
@@ -2057,11 +2005,3 @@ class BrowserViewModel @Inject constructor(
         const val MAX_ENRICHMENT_ROUNDS = 8
     }
 }
-
-/** One-shot editor request from a browser or capture surface; never logged with its URL. */
-data class BrowserEditorRequest(
-    val url: String,
-    val origin: com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin,
-    val tabId: String? = null,
-    val documentId: String? = null,
-)

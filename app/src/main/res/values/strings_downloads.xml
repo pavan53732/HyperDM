@@ -864,4 +864,10 @@
     <!-- W11-12 F-06: spoken on/off state of a label+Switch row. -->
     <string name="w11_switch_on">On</string>
     <string name="w11_switch_off">Off</string>
+
+    <!-- Custom download intent confirmation -->
+    <string name="w10_intent_confirm_title">External download request</string>
+    <string name="w10_intent_confirm_message">Download %1$d file(s) from %2$s?</string>
+    <string name="w10_intent_confirm_cancel">Cancel</string>
+    <string name="w10_intent_confirm_download">Download</string>
 </resources>
