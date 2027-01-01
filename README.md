@@ -7,7 +7,7 @@ Android download manager and privacy-focused browser built with Jetpack Compose,
 - **`:core`** — Pure Kotlin domain models, preferences contracts, security/crypto abstractions, and network ports (no Android UI dependencies).
 - **`:browser`** — GeckoView session lifecycle, tab management, search/suggest, adblock/filter matching, site controls, reader/translate/userscript ports.
 - **`:media`** — Media catalog discovery, HLS/DASH/MP4 probing, segment planning, and muxing/output assembly.
-- **`:downloads`** — Transfer engine, download queue, pause/resume/retry scheduling, torrent engine adapter, and cloud resolver contracts.
+- **`:downloads`** — Transfer engine, download queue, pause/resume/retry scheduling, torrent engine adapter (jlibtorrent), and **experimental** cloud resolver contracts (no bundled `yt-dlp`, `aria2`, or `ffmpeg` binaries).
 - **`:storage`** — Room database (`HyperDatabase`), DataStore preference adapters, encrypted backup/vault crypto, and SAF/MediaStore output publishing.
 - **`:app`** — Jetpack Compose UI, Hilt DI modules (`NetworkModule`, `DatabaseModule`, `BrowserModule`, `DownloadsModule`, `VaultModule`, `CloudModule`, `UserscriptModule`), foreground services, and navigation.
 - **`:testing`** — Instrumentation test fixtures (excluded from production APKs).
