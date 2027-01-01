@@ -271,6 +271,8 @@ internal fun BrowserToolbar(
     onHideElement: () -> Unit = {},
     expandedState: MutableState<Boolean>,
     incognito: Boolean = false,
+    loading: Boolean = false,
+    onStopLoading: () -> Unit = {},
 ) {
     val haptics = rememberHyperHaptics()
     // The media badge pulses once whenever the captured-media count grows, and the first capture
@@ -360,6 +362,8 @@ internal fun BrowserToolbar(
                                 onSecurityDetails = onSecurityDetails,
                                 reloadEnabled = reloadEnabled,
                                 onSwipeTab = onSwipeTab,
+                                loading = loading,
+                                onStopLoading = onStopLoading,
                                 modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                             )
                         }
@@ -690,6 +694,8 @@ private fun AddressPill(
     reloadEnabled: Boolean,
     onSwipeTab: (TabSwipeDirection) -> Unit,
     modifier: Modifier = Modifier,
+    loading: Boolean = false,
+    onStopLoading: () -> Unit = {},
 ) {
     val haptics = rememberHyperHaptics()
     val addressLabel = stringResource(R.string.browser_address_label)
@@ -890,6 +896,22 @@ private fun AddressPill(
                     Icon(
                         Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = stringResource(R.string.browser_go_to_address),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            } else if (loading) {
+                // While a page is loading the reload action becomes a stop action, so the
+                // user can abort a slow or wrong navigation without leaving the toolbar.
+                IconButton(
+                    onClick = onStopLoading,
+                    modifier = Modifier.size(40.dp),
+                    colors = IconButtonDefaults.iconButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                ) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = stringResource(R.string.browser_stop_loading),
                         modifier = Modifier.size(20.dp),
                     )
                 }

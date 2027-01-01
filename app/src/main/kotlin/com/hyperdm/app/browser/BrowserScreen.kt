@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -168,7 +169,7 @@ private const val CHROME_HIDE_SCROLL_DELTA = 48
 private const val CHROME_SHOW_SCROLL_DELTA = 24
 
 /** Height of the top-edge strip that listens for a pull-to-refresh drag. */
-private val PULL_TO_REFRESH_EDGE_HEIGHT = 24.dp
+private val PULL_TO_REFRESH_EDGE_HEIGHT = 48.dp
 
 /** Downward drag distance, in dp, that commits a pull-to-refresh. */
 private val PULL_TO_REFRESH_THRESHOLD = 72.dp
@@ -572,7 +573,13 @@ fun BrowserScreen(
 
     val toolbarContent: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth()) {
-            if (layout.isBottom && addressFocused) {
+            AnimatedVisibility(
+                visible = layout.isBottom && addressFocused,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+                // Lifts the panel (and its engine selector) clear of the soft keyboard.
+                modifier = Modifier.imePadding(),
+            ) {
                 AddressSuggestionsPanel(
                     suggestions = addressSuggestions,
                     engineId = activeSearchSettings.engineId,
@@ -606,7 +613,8 @@ fun BrowserScreen(
                             viewModel.onAddressQueryChanged(address)
                             viewModel.refreshLocalSuggestions()
                         } else {
-                            address = ""
+                            // Keep the draft: only submitAddress() or the Clear button resets
+                            // the field, so a stray focus loss never discards typed input.
                             viewModel.clearAddressSuggestions()
                         }
                     }
@@ -752,8 +760,16 @@ fun BrowserScreen(
                 onHideElement = { viewModel.startHideElementPicker() },
                 expandedState = browserMenuExpanded,
                 incognito = selected?.privacyMode == PrivacyMode.PRIVATE,
+                loading = selected?.state == TabLoadState.LOADING,
+                onStopLoading = { viewModel.stopLoading() },
             )
-            if (!layout.isBottom && addressFocused) {
+            AnimatedVisibility(
+                visible = !layout.isBottom && addressFocused,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+                // Lifts the panel (and its engine selector) clear of the soft keyboard.
+                modifier = Modifier.imePadding(),
+            ) {
                 AddressSuggestionsPanel(
                     suggestions = addressSuggestions,
                     engineId = activeSearchSettings.engineId,
@@ -1106,7 +1122,12 @@ fun BrowserScreen(
                                         pullDistance = 0f
                                     },
                                     onVerticalDrag = { change, dragAmount ->
-                                        change.consume()
+                                        // Claim the gesture only once the pull is downward (or
+                                        // already under way), so an upward scroll started at the
+                                        // very top of the page still reaches the web content.
+                                        if (dragAmount > 0f || total > 0f) {
+                                            change.consume()
+                                        }
                                         total = (total + dragAmount).coerceAtLeast(0f)
                                         pullDistance = total
                                     },

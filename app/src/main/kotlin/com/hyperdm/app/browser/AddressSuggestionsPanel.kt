@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,6 +12,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -22,6 +25,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -89,6 +93,10 @@ fun AddressSuggestionsPanel(
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
+            SearchEngineQuickChips(
+                engineId = engine.id,
+                onEngineSelected = onEngineSelected,
+            )
             SearchEngineSelector(
                 engine = engine,
                 onEngineSelected = onEngineSelected,
@@ -151,6 +159,50 @@ private fun iconFor(kind: SuggestionKind) = when (kind) {
     SuggestionKind.OPEN_URL -> Icons.Filled.Public
     SuggestionKind.HISTORY -> Icons.Filled.History
     SuggestionKind.BOOKMARK -> Icons.Filled.Bookmark
+}
+
+/**
+ * One-tap engine switcher: a horizontally scrollable strip of chips, one per catalog engine.
+ *
+ * The drop-down below stays as the labelled, accessible fallback (and the only place the
+ * current engine is named in full), while this strip makes the common switch a single tap.
+ */
+@Composable
+private fun SearchEngineQuickChips(
+    engineId: String,
+    onEngineSelected: (String) -> Unit,
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(SearchEngineCatalog.engines, key = { it.id }) { candidate ->
+            val selected = candidate.id == engineId
+            FilterChip(
+                selected = selected,
+                onClick = { onEngineSelected(candidate.id) },
+                label = {
+                    Text(
+                        text = candidate.displayName,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                leadingIcon = if (selected) {
+                    {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                } else {
+                    null
+                },
+            )
+        }
+    }
 }
 
 @Composable

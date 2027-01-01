@@ -3,6 +3,7 @@
     <string name="browser_back">Back</string>
     <string name="browser_forward">Forward</string>
     <string name="browser_reload">Reload</string>
+    <string name="browser_stop_loading">Stop loading</string>
     <string name="browser_site_protection">Site protection</string>
     <string name="browser_download_media">Download media (%1$d)</string>
     <string name="browser_enter_fullscreen">Enter fullscreen</string>
