@@ -27,6 +27,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /** Marker appended to a manifest quality URL carrying the chosen 0-based variant index. */
 const val MANIFEST_VARIANT_MARKER = "#r"
@@ -115,10 +116,17 @@ class DownloadQueue(
     val activeCount: StateFlow<Int> = _activeCount.asStateFlow()
 
     private val controls = Mutex()
-    private val perJobOptions = mutableMapOf<String, JobRunOptions>()
+    private val perJobOptions = ConcurrentHashMap<String, JobRunOptions>()
     private val slots = ConcurrencyGate { effectiveConcurrency().coerceIn(TransferPreferencesModel.MIN_CONCURRENT, TransferPreferencesModel.MAX_CONCURRENT) }
     private val running = mutableMapOf<String, Job>()
     private val retryScheduler = RetryScheduler(retryPolicy)
+
+    /**
+     * Bytes reported by the running transfer, keyed by job id. A byte-range transfer writes each
+     * part at its own offset, so the partial file reaches its full length as soon as the highest
+     * part lands even while earlier parts are still missing; only this counter is accurate.
+     */
+    private val liveProgressBytes = ConcurrentHashMap<String, Long>()
 
     /** Retry attempts consumed during the current active attempt cycle (not persisted). */
     private val attempts = mutableMapOf<String, Int>()
@@ -195,6 +203,7 @@ class DownloadQueue(
             downloadedBytes = 0L,
         )
         repo.upsert(held)
+        clearJobOptionsLocked(held.id)
         held.id
     }
 
@@ -212,6 +221,7 @@ class DownloadQueue(
                     errorReason = "The source expired or its session was lost. Reopen the page.",
                 ),
             )
+            clearJobOptionsLocked(job.id)
             return@withLock true
         }
         startLocked(job)
@@ -230,6 +240,7 @@ class DownloadQueue(
             return@withLock false
         }
         repo.upsert(latest.transition(DownloadState.ACTION_REQUIRED).copy(errorReason = reason))
+        clearJobOptionsLocked(id)
         true
     }
 
@@ -252,6 +263,7 @@ class DownloadQueue(
                         errorReason = null,
                     ),
                 )
+                clearJobOptionsLocked(id)
             }
         }
     }
@@ -265,6 +277,7 @@ class DownloadQueue(
         _activeCount.value = 0
         active.forEach { original ->
             val latest = repo.get(original.id) ?: return@forEach
+            clearJobOptionsLocked(original.id)
             // Publication is non-cancellable; do not delete it or an already committed file.
             if (latest.state == DownloadState.FINALIZING || latest.state == DownloadState.COMPLETED) return@forEach
             if (latest.state in interruptedStates || latest.state == DownloadState.PAUSED) {
@@ -282,6 +295,7 @@ class DownloadQueue(
         if (deleteFile) job.publishedUri?.let { publisher.delete(it) }
         removePartial(id)
         repo.remove(id)
+        clearJobOptionsLocked(id)
     }
 
     suspend fun pause(id: String) = controls.withLock {
@@ -292,6 +306,7 @@ class DownloadQueue(
         if (latest.state in interruptedStates && latest.state != DownloadState.FINALIZING) {
             repo.upsert(latest.transition(DownloadState.PAUSED).copy(downloadedBytes = transferBytes(id)))
         }
+        clearJobOptionsLocked(id)
     }
 
     /**
@@ -313,6 +328,7 @@ class DownloadQueue(
             removePartial(id)
             repo.remove(id)
         }
+        clearJobOptionsLocked(id)
     }
 
     suspend fun retry(id: String): Boolean = controls.withLock {
@@ -371,7 +387,22 @@ class DownloadQueue(
     }
 
     private suspend fun startLocked(job: DownloadJob) {
-        publisher.validate(job, job.totalBytes)
+        try {
+            publisher.validate(job, job.totalBytes)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // One unusable job must not abort startAll()/startWaitingLocked() for the rest.
+            attempts.remove(job.id)
+            clearJobOptionsLocked(job.id)
+            repo.upsert(
+                job.transition(DownloadState.FAILED).copy(
+                    errorReason = e.message ?: "The download could not be started.",
+                ),
+            )
+            diagnostics.record("queue", "job rejected before start")
+            return
+        }
         attempts.remove(job.id)
         val queued = job.transition(DownloadState.QUEUED).copy(
             downloadedBytes = transferBytes(job.id),
@@ -384,6 +415,7 @@ class DownloadQueue(
                 queued.transition(DownloadState.HELD)
                     .copy(downloadedBytes = transferBytes(job.id), errorReason = WAITING_FOR_WIFI),
             )
+            clearJobOptionsLocked(job.id)
             return
         }
         repo.upsert(queued)
@@ -394,14 +426,19 @@ class DownloadQueue(
                 slots.withPermit { execute(queued) }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: OversizeFileException) {
-                repo.get(job.id)?.let { latest ->
-                    repo.upsert(latest.transition(DownloadState.FAILED).copy(errorReason = e.message))
+            } catch (e: Throwable) {
+                // An Error (OOM, StackOverflow, …) must never leave the job stuck in RUNNING.
+                val latest = repo.get(job.id)
+                if (latest != null && latest.state != DownloadState.FINALIZING) {
+                    val reason = if (e is OversizeFileException) e.message
+                    else "Transfer failed. Retry the download."
+                    repo.upsert(latest.transition(DownloadState.FAILED).copy(errorReason = reason))
                 }
-            } catch (_: Exception) {
-                val latest = repo.get(job.id) ?: return@launch
-                if (latest.state != DownloadState.FINALIZING) {
-                    repo.upsert(latest.transition(DownloadState.FAILED).copy(errorReason = "Transfer failed. Retry the download."))
+                // Deferred: stopLocked() holds the controls lock while it joins this coroutine,
+                // so taking it here would deadlock.
+                val self = currentCoroutineContext()[Job]
+                scope.launch {
+                    controls.withLock { if (running[job.id] === self) forgetLocked(job.id) }
                 }
             } finally {
                 attempts.remove(job.id)
@@ -432,14 +469,23 @@ class DownloadQueue(
 
     private fun forgetLocked(id: String) {
         running.remove(id)
-        val cleared = perJobOptions.remove(id)?.maxConcurrent != null
         _activeCount.value = running.size
+        clearJobOptionsLocked(id)
+    }
+
+    /**
+     * Drops the per-run overrides for [id] and re-opens the gate when they capped concurrency.
+     * Safe to call from any thread: [perJobOptions] is concurrent and the gate is signalled
+     * outside the controls lock.
+     */
+    private fun clearJobOptionsLocked(id: String) {
+        val cleared = perJobOptions.remove(id)?.maxConcurrent != null
         if (cleared) slots.signal()
     }
 
     private suspend fun execute(job: DownloadJob) {
         val file = partial(job.id)
-        var current = job.transition(DownloadState.RUNNING).copy(downloadedBytes = file.length())
+        var current = job.transition(DownloadState.RUNNING).copy(downloadedBytes = transferBytes(job.id))
         repo.upsert(current)
         if (manifestTransferHook != null) {
             val originalFileName = current.fileName
@@ -456,6 +502,7 @@ class DownloadQueue(
                     }
                     if (lastProgress == 0L || now - lastProgress >= 250_000_000L || bytes >= total) {
                         lastProgress = now
+                        liveProgressBytes[job.id] = bytes
                         current = current.copy(downloadedBytes = bytes, totalBytes = total, updatedAt = System.currentTimeMillis())
                         repo.upsert(current)
                     }
@@ -512,6 +559,7 @@ class DownloadQueue(
                 val now = System.nanoTime()
                 if (lastProgress == 0L || now - lastProgress >= 250_000_000L) {
                     lastProgress = now
+                    liveProgressBytes[job.id] = bytes
                     current = current.copy(downloadedBytes = bytes, totalBytes = total, updatedAt = System.currentTimeMillis())
                     repo.upsert(current)
                 }
@@ -524,6 +572,7 @@ class DownloadQueue(
                             val now2 = System.nanoTime()
                             if (lastProgress == 0L || now2 - lastProgress >= 250_000_000L) {
                                 lastProgress = now2
+                                liveProgressBytes[job.id] = done
                                 current = current.copy(downloadedBytes = done, totalBytes = total, updatedAt = System.currentTimeMillis())
                                 repo.upsert(current)
                             }
@@ -710,6 +759,7 @@ class DownloadQueue(
         )
         repo.upsert(completed)
         diagnostics.record("queue", "job completed")
+        clearJobOptionsLocked(fin.id)
         removePartial(fin.id)
         if (onCompleted != null) {
             try {
@@ -725,6 +775,7 @@ class DownloadQueue(
     private suspend fun fail(job: DownloadJob, file: File, state: DownloadState, reason: String) {
         diagnostics.record("queue", "job failed (${state.name}): $reason")
         repo.upsert(job.transition(state).copy(downloadedBytes = transferBytes(job.id), errorReason = reason))
+        clearJobOptionsLocked(job.id)
     }
 
     private fun DownloadJob.transition(state: DownloadState) = copy(state = state, updatedAt = System.currentTimeMillis())
@@ -748,12 +799,19 @@ class DownloadQueue(
 
     private fun partial(id: String) = File(tempDir, "$id.part")
 
-    private fun transferBytes(id: String): Long = maxOf(
-        partial(id).length(),
-        File(tempDir, "$id.parts").walkBottomUp().filter { it.isFile }.sumOf { it.length() },
-    )
+    private fun transferBytes(id: String): Long {
+        // A byte-range transfer writes each part at its own offset, so the partial file reaches
+        // its full length as soon as the highest part lands, even while earlier parts are still
+        // missing. The live counter reported by the running transfer is the only accurate value.
+        liveProgressBytes[id]?.let { return it }
+        return maxOf(
+            partial(id).length(),
+            File(tempDir, "$id.parts").walkBottomUp().filter { it.isFile }.sumOf { it.length() },
+        )
+    }
 
     private fun removePartial(id: String) {
+        liveProgressBytes.remove(id)
         removePartialFiles(partial(id))
         File(tempDir, "$id.parts").deleteRecursively()
         File(tempDir, "$id.pub").deleteRecursively()

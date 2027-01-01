@@ -3,11 +3,13 @@ package com.hyperdm.downloads.transfer
 import com.hyperdm.downloads.DownloadJob
 import com.hyperdm.downloads.TransferResult
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.RandomAccessFile
 
@@ -44,7 +46,17 @@ class SegmentedExecutor(
         reconcile(checkpoint, file)
         val estimate = segmented.estimatedTotalBytes ?: -1L
         val progress = ProgressThrottle(onProgress)
-        progress.report(file.length(), estimate, force = true)
+        // A byte-range partial file is sparse: its length reaches the full size as soon as the
+        // highest part lands, so the committed bytes are the only honest starting point.
+        val byteRange = segmented.initSegment == null &&
+            segmented.requests.all { it.byteRangeOffset != null && it.byteRangeLength != null }
+        val initialDownloaded = if (byteRange) {
+            checkpoint.completedSegments()
+                .sumOf { segmented.requests.getOrNull(it)?.byteRangeLength ?: 0L }
+        } else {
+            file.length()
+        }
+        progress.report(initialDownloaded, estimate, force = true)
 
         // Init segment first, at most once.
         segmented.initSegment?.let { init ->
@@ -159,7 +171,7 @@ class SegmentedExecutor(
 
     private interface SegmentCommitter {
         /** Writes the fetched [staging] file for [index] into the partial file and records it. */
-        fun commit(index: Int, request: SegmentRequest, staging: File)
+        suspend fun commit(index: Int, request: SegmentRequest, staging: File)
 
         /** Bytes of the partial file that are known to be transferred. */
         fun downloaded(): Long
@@ -173,11 +185,14 @@ class SegmentedExecutor(
         private val lock = Any()
         private var downloaded = file.length()
 
-        override fun commit(index: Int, request: SegmentRequest, staging: File) {
-            synchronized(lock) {
-                val end = appendStaging(file, staging)
-                checkpoint.markSegment(index, end)
-                downloaded = end
+        override suspend fun commit(index: Int, request: SegmentRequest, staging: File) {
+            // Appending and fsync are blocking; keep them off the caller's dispatcher.
+            withContext(Dispatchers.IO) {
+                synchronized(lock) {
+                    val end = appendStaging(file, staging)
+                    checkpoint.markSegment(index, end)
+                    downloaded = end
+                }
             }
         }
 
@@ -193,25 +208,28 @@ class SegmentedExecutor(
         private val lock = Any()
         private var downloaded = baseline
 
-        override fun commit(index: Int, request: SegmentRequest, staging: File) {
+        override suspend fun commit(index: Int, request: SegmentRequest, staging: File) {
             val offset = request.byteRangeOffset ?: 0L
-            synchronized(lock) {
-                val bytes = staging.length()
-                RandomAccessFile(file, "rw").use { target ->
-                    target.seek(offset)
-                    staging.inputStream().use { input ->
-                        val buffer = ByteArray(COPY_BUFFER_BYTES)
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            target.write(buffer, 0, read)
+            // Seeking, copying and fsync are blocking; keep them off the caller's dispatcher.
+            withContext(Dispatchers.IO) {
+                synchronized(lock) {
+                    val bytes = staging.length()
+                    RandomAccessFile(file, "rw").use { target ->
+                        target.seek(offset)
+                        staging.inputStream().use { input ->
+                            val buffer = ByteArray(COPY_BUFFER_BYTES)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                target.write(buffer, 0, read)
+                            }
                         }
+                        // The bytes must be durable before the checkpoint records them.
+                        target.fd.sync()
                     }
-                    // The bytes must be durable before the checkpoint records them.
-                    target.fd.sync()
+                    checkpoint.markSegment(index, offset + bytes)
+                    downloaded += bytes
                 }
-                checkpoint.markSegment(index, offset + bytes)
-                downloaded += bytes
             }
             staging.delete()
         }

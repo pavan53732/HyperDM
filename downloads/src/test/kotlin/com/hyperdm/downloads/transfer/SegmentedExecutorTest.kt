@@ -56,6 +56,43 @@ class SegmentedExecutorTest {
         estimatedBytes = 100L,
     )
 
+    private fun byteRangePlan(segments: Int = 3, partSize: Long = 4) = SegmentedTransferPlan(
+        initSegment = null,
+        requests = (0 until segments).map { i ->
+            SegmentRequest(
+                "https://cdn.example/seg$i.ts",
+                byteRangeOffset = i * partSize,
+                byteRangeLength = partSize,
+            )
+        },
+        estimatedBytes = segments * partSize,
+    )
+
+    @Test
+    fun `byte range progress counts committed bytes instead of the sparse file length`() = runTest {
+        val file = File(tmp.root, "out.part")
+        // A byte-range partial is sparse: the highest part already landed, so the file is
+        // already at its full length while the earlier parts are still missing.
+        file.writeBytes(ByteArray(8) + "seg2".toByteArray())
+        SegmentCheckpoint(file).markSegment(2, 12)
+        val fetcher = FakeFetcher { request, target ->
+            val bytes = request.uri.substringAfterLast('/').substringBefore('.').toByteArray()
+            target.writeBytes(bytes)
+            SegmentFetchOutcome(true, bytesTransferred = bytes.size.toLong())
+        }
+        val progress = mutableListOf<Pair<Long, Long>>()
+
+        val result = SegmentedExecutor(fetcher, RetryPolicy(jitterFraction = 0.0))
+            .execute(byteRangePlan(), segJob(), file) { d, t -> progress += d to t }
+
+        assertThat(result).isInstanceOf(TransferResult.Completed::class.java)
+        // The first report must not claim the whole file just because its length is complete.
+        assertThat(progress.first().first).isEqualTo(4L)
+        assertThat(progress.map { it.first }).isInOrder()
+        assertThat(progress.last().first).isEqualTo(12L)
+        assertThat(file.readText()).isEqualTo("seg0seg1seg2")
+    }
+
     @Test
     fun `init then segments append in order and checkpoint records completion`() = runTest {
         val file = File(tmp.root, "out.part")

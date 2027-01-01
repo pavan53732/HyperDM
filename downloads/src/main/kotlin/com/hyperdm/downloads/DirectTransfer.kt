@@ -259,12 +259,22 @@ open class DirectTransfer(
     private fun Response.isIdentityEncoded(): Boolean =
         header("Content-Encoding")?.equals("identity", ignoreCase = true) ?: true
 
+    /**
+     * True when the response looks like a downloadable payload rather than an HTML error or
+     * login page. Every non-HTML content type is accepted (video, audio, image, PDF, ZIP, APK,
+     * octet-stream, …); only HTML documents are rejected. A missing Content-Type is allowed
+     * because many CDNs omit it for direct file links.
+     */
     private fun Response.isMedia(): Boolean {
-        val type = header("Content-Type")?.substringBefore(';')?.trim()?.lowercase() ?: return true
-        return type.startsWith("video/") || type.startsWith("audio/") || type == "application/octet-stream"
+        val type = header("Content-Type")?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        if (type.isEmpty()) return true
+        return type !in HTML_CONTENT_TYPES
     }
 
     companion object {
+        /** Content types that indicate an HTML error or login page rather than a file. */
+        private val HTML_CONTENT_TYPES = setOf("text/html", "application/xhtml+xml")
+
         internal fun validatorFile(partial: File) = File(partial.path + ".etag")
 
         /** Stable key of the response's URL, used to pair a checkpoint with its resource. */
