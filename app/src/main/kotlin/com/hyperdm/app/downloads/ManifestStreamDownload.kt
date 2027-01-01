@@ -157,13 +157,12 @@ internal suspend fun assembleManifestStream(
         )
         when (assembled) {
             is AssemblyResult.Completed -> {
-                val fetchFailures = mutableListOf<String>()
                 val companions = job.subtitles.mapIndexedNotNull { index, subtitle ->
                     val destination = File(storeFile(store, "subtitle-$index").path + ".download")
                     val outcome = fetcher.fetch(SegmentRequest(subtitle.url), destination)
                     if (!outcome.success || destination.length() <= 0L) {
+                        // A missing optional sidecar must never discard the finished video.
                         destination.delete()
-                        fetchFailures += "subtitle"
                         null
                     } else {
                         val extension = subtitle.fileName.substringAfterLast('.', "")
@@ -179,24 +178,14 @@ internal suspend fun assembleManifestStream(
                         )
                     }
                 }
-                val warning = when {
-                    missingMediaParts.isNotEmpty() && fetchFailures.isNotEmpty() ->
-                        "Saved with media gaps; one or more subtitles could not be downloaded."
-                    missingMediaParts.isNotEmpty() -> null
-                    fetchFailures.isNotEmpty() -> "The video was saved, but one or more subtitles could not be downloaded."
-                    else -> null
-                }
-                if (warning != null && missingMediaParts.isEmpty()) {
-                    // Keep the transfer retryable instead of silently dropping a requested sidecar.
-                    ManifestTransferOutcome.Failed(warning, retryable = true)
-                } else {
-                    ManifestTransferOutcome.Completed(
-                        assembled.outputFile,
-                        companions,
-                        hasGaps = missingMediaParts.isNotEmpty(),
-                        fileExtension = if (assembled.outputFile.endsWith(".ts")) "ts" else "mp4",
-                    )
-                }
+                // The media is already assembled: report success and keep whatever sidecars
+                // were fetched instead of failing the whole transfer over an optional subtitle.
+                ManifestTransferOutcome.Completed(
+                    assembled.outputFile,
+                    companions,
+                    hasGaps = missingMediaParts.isNotEmpty(),
+                    fileExtension = if (assembled.outputFile.endsWith(".ts")) "ts" else "mp4",
+                )
             }
             is AssemblyResult.Failed -> ManifestTransferOutcome.Failed(assembled.reason)
         }

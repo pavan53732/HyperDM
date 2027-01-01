@@ -36,6 +36,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Resolves an app-local destination identifier (for example a folder id chosen in the UI) to a
@@ -86,6 +87,9 @@ class TorrentEngineAdapter(
 
     private val mutex = Mutex()
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val closing = AtomicBoolean(false)
+    @Volatile private var closed = false
     private var running: RunningSession? = null
     private var unavailable: TorrentError? = null
 
@@ -345,6 +349,8 @@ class TorrentEngineAdapter(
                 previous.status
             }
             publish(record, withStatus(previous, next, previous.error))
+            // A resumed job may be the only reason to poll again.
+            ensureRefreshLoop()
             TorrentOperationResult.Success(jobId)
         }
     }
@@ -396,6 +402,8 @@ class TorrentEngineAdapter(
                     previous.status
                 }
                 publish(record, withStatus(previous, next, null))
+                // A recheck is active work, so make sure the poll loop is running.
+                ensureRefreshLoop()
                 TorrentOperationResult.Success(jobId)
             }
         }
@@ -546,19 +554,35 @@ class TorrentEngineAdapter(
     /**
      * Stops the polling loop and the engine session. Safe to call more than once. Pending
      * [observeJob]/[observeJobs] collectors complete.
+     *
+     * The signature stays non-suspending for existing callers: polling is cancelled first, then
+     * the bookkeeping is cleared and the blocking native `stop()` runs on a background scope
+     * under [mutex], so a caller on the main thread is never blocked and no tick can race the
+     * shutdown.
      */
     fun close() {
-        scope.cancel()
-        val session = running
-        running = null
+        if (!closing.compareAndSet(false, true)) return
+        closed = true
+        refreshJob?.cancel()
         refreshJob = null
-        records.clear()
-        if (states.value.isNotEmpty()) states.value = emptyMap()
-        if (session != null) {
+        scope.cancel()
+        shutdownScope.launch {
             try {
-                session.manager.stop()
-            } catch (_: Throwable) {
-                // Shutdown is best effort; nothing else can be done for a native failure here.
+                mutex.withLock {
+                    val session = running
+                    running = null
+                    records.clear()
+                    if (states.value.isNotEmpty()) states.value = emptyMap()
+                    if (session != null) {
+                        try {
+                            session.manager.stop()
+                        } catch (_: Throwable) {
+                            // Shutdown is best effort; nothing else can be done for a native failure here.
+                        }
+                    }
+                }
+            } finally {
+                shutdownScope.cancel()
             }
         }
     }
@@ -566,35 +590,42 @@ class TorrentEngineAdapter(
     // ---- polling refresh --------------------------------------------------------------------
 
     private fun ensureRefreshLoop() {
+        if (closed) return
         if (refreshJob?.isActive == true) return
         refreshJob = scope.launch {
             while (isActive) {
                 delay(pollIntervalMillis)
-                refreshAll()
+                // Stop polling once nothing is queued, downloading, checking or seeding.
+                if (!refreshAll()) break
             }
         }
     }
 
-    private suspend fun refreshAll() {
+    /** Returns true while at least one torrent still needs polling. */
+    private suspend fun refreshAll(): Boolean {
         try {
             mutex.withLock {
-                val session = running ?: return@withLock
-                if (records.isEmpty()) return@withLock
+                val session = running ?: return false
+                if (records.isEmpty()) return false
                 runCatching { session.handle.postTorrentUpdates() }
+                var active = false
                 for (record in records.values.toList()) {
                     val handle = findHandle(session, record.infoHash) ?: continue
-                    refreshRecord(record, handle)
+                    if (refreshRecord(record, handle)) active = true
                 }
+                return active
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
             // A single failed tick never tears the adapter down; the next tick retries.
+            return true
         }
     }
 
-    private suspend fun refreshRecord(record: JobRecord, handle: TorrentHandle) {
-        val status = runCatching { handle.status() }.getOrNull() ?: return
+    /** Refreshes one job and reports whether the engine still has work for it. */
+    private suspend fun refreshRecord(record: JobRecord, handle: TorrentHandle): Boolean {
+        val status = runCatching { handle.status() }.getOrNull() ?: return false
         val flags = runCatching { status.flags() }.getOrNull()
         val paused = flags != null && TorrentFlags.has(flags, TorrentFlags.PAUSED)
         val errorCode = runCatching { status.errorCode() }.getOrNull()
@@ -648,6 +679,7 @@ class TorrentEngineAdapter(
             updatedAt = now(),
         )
         publish(record, candidate)
+        return engineStatusIsActive(status, paused)
     }
 
     private suspend fun applyMetadata(record: JobRecord, handle: TorrentHandle, info: TorrentInfo) {
@@ -772,6 +804,21 @@ class TorrentEngineAdapter(
         return previous.status to previous.error
     }
 
+    /** True while the engine is still transferring, verifying or seeding this torrent. */
+    private fun engineStatusIsActive(status: TorrentStatus, paused: Boolean): Boolean {
+        if (paused) return false
+        return when (runCatching { status.state() }.getOrNull()) {
+            TorrentStatus.State.CHECKING_FILES,
+            TorrentStatus.State.CHECKING_RESUME_DATA,
+            TorrentStatus.State.DOWNLOADING_METADATA,
+            TorrentStatus.State.DOWNLOADING,
+            TorrentStatus.State.FINISHED,
+            TorrentStatus.State.SEEDING,
+            -> true
+            else -> false
+        }
+    }
+
     private fun engineStatusToJobStatus(status: TorrentStatus, paused: Boolean): TorrentJobStatus {
         val state = runCatching { status.state() }.getOrNull()
         return when (state) {
@@ -790,6 +837,7 @@ class TorrentEngineAdapter(
     // ---- engine session management -----------------------------------------------------------
 
     private fun runningSession(): RunningSession? {
+        if (closed) return null
         running?.let { return it }
         if (unavailable != null) return null
         return try {

@@ -6,8 +6,11 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import com.hyperdm.core.network.HttpClient
 import com.hyperdm.core.network.RequestContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -36,20 +39,25 @@ class MediaMuxerAssembler constructor(
         val target = File(targetFile)
         val scratch = File(target.parentFile, ".fetch-${target.nameWithoutExtension}-${System.nanoTime()}").apply { mkdirs() }
         return try {
-            val streams = plan.streams.mapIndexed { index, stream ->
-                val combined = File(scratch, "stream-$index.bin")
-                FileOutputStream(combined).use { output ->
-                    stream.init?.let { fetchInto(it.uri, it.byteRange, output) }
-                    stream.segments.forEach { fetchInto(it.uri, it.byteRange, output) }
+            // Fetching and concatenating are blocking; keep them off the caller's dispatcher.
+            withContext(Dispatchers.IO) {
+                val streams = plan.streams.mapIndexed { index, stream ->
+                    val combined = File(scratch, "stream-$index.bin")
+                    FileOutputStream(combined).use { output ->
+                        stream.init?.let { fetchInto(it.uri, it.byteRange, output) }
+                        stream.segments.forEach { fetchInto(it.uri, it.byteRange, output) }
+                    }
+                    StagedStream(stream.kind, init = null, segments = listOf(combined))
                 }
-                StagedStream(stream.kind, init = null, segments = listOf(combined))
+                assembleStaged(
+                    streams = streams,
+                    targetFile = targetFile,
+                    onProgress = onProgress,
+                    mpegTsFallback = plan.containerHint == ContainerKind.MPEG_TS,
+                )
             }
-            assembleStaged(
-                streams = streams,
-                targetFile = targetFile,
-                onProgress = onProgress,
-                mpegTsFallback = plan.containerHint == ContainerKind.MPEG_TS,
-            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: IOException) {
             AssemblyResult.Failed("Media segments could not be fetched")
         } finally {
@@ -68,6 +76,16 @@ class MediaMuxerAssembler constructor(
         targetFile: String,
         onProgress: suspend (done: Long, total: Long) -> Unit,
         mpegTsFallback: Boolean = false,
+    ): AssemblyResult = withContext(Dispatchers.IO) {
+        assembleStagedBlocking(streams, targetFile, onProgress, mpegTsFallback)
+    }
+
+    /** Blocking body of [assembleStaged]; always invoked on [Dispatchers.IO]. */
+    private suspend fun assembleStagedBlocking(
+        streams: List<StagedStream>,
+        targetFile: String,
+        onProgress: suspend (done: Long, total: Long) -> Unit,
+        mpegTsFallback: Boolean,
     ): AssemblyResult {
         val target = File(targetFile)
         target.parentFile?.mkdirs()
@@ -130,6 +148,9 @@ class MediaMuxerAssembler constructor(
             Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             part = null
             AssemblyResult.Completed(target.absolutePath, target.length())
+        } catch (cancelled: CancellationException) {
+            // CancellationException is an IllegalStateException; never turn it into a failure.
+            throw cancelled
         } catch (_: IOException) {
             AssemblyResult.Failed("Media assembly could not read or write its staging files")
         } catch (_: IllegalStateException) {
@@ -214,11 +235,13 @@ class MediaMuxerAssembler constructor(
     ): Long {
         val extractor = job.extractor
         val format = extractor.getTrackFormat(job.sourceTrack)
-        val maxInputSize = (if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
-            format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
+        val declaredInputSize = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+            runCatching { format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrDefault(MIN_BUFFER_BYTES)
         } else {
-            1 shl 20
-        }).coerceAtLeast(1 shl 20)
+            MIN_BUFFER_BYTES
+        }
+        // A malformed KEY_MAX_INPUT_SIZE must never be able to exhaust direct memory.
+        val maxInputSize = declaredInputSize.coerceIn(MIN_BUFFER_BYTES, MAX_BUFFER_BYTES)
         val buffer = ByteBuffer.allocateDirect(maxInputSize)
         val info = MediaCodec.BufferInfo()
         var copied = 0L
@@ -278,5 +301,13 @@ class MediaMuxerAssembler constructor(
             lastWrittenPtsUs = pts
             return pts
         }
+    }
+
+    private companion object {
+        /** Lower bound so a tiny declared size still makes progress. */
+        const val MIN_BUFFER_BYTES = 1 shl 20
+
+        /** Upper bound so a malformed declared size cannot exhaust direct memory. */
+        const val MAX_BUFFER_BYTES = 16 shl 20
     }
 }
