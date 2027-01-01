@@ -6,19 +6,12 @@
     </style>
 
     <!--
-        Android 12+ system splash screen (platform SplashScreen API).
-
-        The splash theme inherits the app theme, so the activity keeps every
-        Theme.HyperDM attribute (including the window background behind the
-        edge-to-edge content) once the splash is dismissed. The windowSplashScreen*
-        attributes are ignored before API 31.
-
-        postSplashScreenTheme is an androidx.core:core-splashscreen attribute with
-        no platform equivalent (android.jar has no such attribute), and this project
-        does not depend on that library, so no post-splash theme switch is needed.
+        System splash screen provided by androidx.core:core-splashscreen (minSdk 26+).
+        Extends Theme.SplashScreen and hands back to Theme.HyperDM via postSplashScreenTheme.
     -->
-    <style name="Theme.HyperDM.Splash" parent="Theme.HyperDM">
-        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+    <style name="Theme.HyperDM.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.HyperDM</item>
     </style>
 </resources>
