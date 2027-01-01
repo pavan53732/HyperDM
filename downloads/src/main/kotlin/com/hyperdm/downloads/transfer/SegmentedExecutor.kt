@@ -41,23 +41,29 @@ class SegmentedExecutor(
         job: DownloadJob,
         file: File,
         onProgress: suspend (downloaded: Long, total: Long) -> Unit,
-    ): TransferResult = try {
-        executeInternal(plan, job, file, onProgress)
-    } catch (cancellation: CancellationException) {
-        throw cancellation
-    } catch (failure: Throwable) {
-        // Disk-full, permission and other I/O faults must surface as a result, not escape.
-        TransferResult.Failed(failure.message ?: "transfer I/O error", retryable = false)
+    ): TransferResult {
+        val checkpoint = SegmentCheckpoint(file)
+        return try {
+            executeInternal(plan, job, file, checkpoint, onProgress)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (failure: Throwable) {
+            // Disk-full, permission and other I/O faults must surface as a result, not escape.
+            TransferResult.Failed(failure.message ?: "transfer I/O error", retryable = false)
+        } finally {
+            // Checkpoint writes are batched; make the recorded segments durable before returning.
+            runCatching { checkpoint.flush() }
+        }
     }
 
     private suspend fun executeInternal(
         plan: TransferPlan,
         job: DownloadJob,
         file: File,
+        checkpoint: SegmentCheckpoint,
         onProgress: suspend (downloaded: Long, total: Long) -> Unit,
     ): TransferResult {
         val segmented = plan as? SegmentedTransferPlan ?: return TransferResult.Failed("Unsupported transfer plan")
-        val checkpoint = SegmentCheckpoint(file)
         val signature = planSignature(segmented)
         withContext(Dispatchers.IO) {
             // A checkpoint from a different plan would point its indices at other bytes.
@@ -449,14 +455,29 @@ internal class SegmentCheckpoint(private val partial: File) {
 
     private val file: File get() = File(partial.path + ".segments")
 
+    private val lock = Any()
+
+    /** Parsed lines, read from disk once; [append] and [discard] keep the cache in sync. */
+    private var lines: MutableList<String>? = null
+
+    /** Indices derived from [lines], updated incrementally so no re-parse is needed. */
+    private var completed: MutableSet<Int>? = null
+
+    /** Appends written since the last fsync, and when that fsync happened. */
+    private var unsyncedAppends = 0
+    private var lastSyncAtMs = 0L
+
     fun stagingFile(index: Int): File = File(partial.parentFile ?: File("."), partial.name + ".staging." + index)
 
     fun hasInit(): Boolean = read().any { it == INIT_MARKER || it.startsWith("$INIT_MARKER:") }
 
-    fun completedSegments(): Set<Int> = read()
-        .filterNot { it.startsWith(PLAN_PREFIX) || it == INIT_MARKER || it.startsWith("$INIT_MARKER:") }
-        .mapNotNull { line -> line.substringBefore(':').toIntOrNull() }
-        .toSet()
+    fun completedSegments(): Set<Int> = synchronized(lock) {
+        completed ?: readLocked()
+            .filterNot { it.startsWith(PLAN_PREFIX) || it == INIT_MARKER || it.startsWith("$INIT_MARKER:") }
+            .mapNotNull { line -> line.substringBefore(':').toIntOrNull() }
+            .toMutableSet()
+            .also { completed = it }
+    }
 
     /** True when at least one part of the transfer was appended and recorded. */
     fun hasProgress(): Boolean = hasInit() || completedSegments().isNotEmpty()
@@ -474,7 +495,13 @@ internal class SegmentCheckpoint(private val partial: File) {
 
     /** Drops the checkpoint, e.g. when it no longer matches the partial file. */
     fun discard() {
-        file.delete()
+        synchronized(lock) {
+            file.delete()
+            lines = mutableListOf()
+            completed = mutableSetOf()
+            unsyncedAppends = 0
+            lastSyncAtMs = 0L
+        }
     }
 
     /**
@@ -493,25 +520,72 @@ internal class SegmentCheckpoint(private val partial: File) {
 
     fun markSegment(index: Int, endOffset: Long) = append("$index:$endOffset")
 
-    private fun read(): List<String> {
-        if (!file.exists()) return emptyList()
-        return runCatching {
-            file.readLines().map { it.trim() }.filter { it.isNotEmpty() }
-        }.getOrDefault(emptyList())
+    /**
+     * Forces the pending checkpoint lines to disk. Called when a transfer finishes or fails so
+     * the recorded segments are durable before the caller sees the outcome.
+     */
+    fun flush() {
+        synchronized(lock) {
+            if (unsyncedAppends == 0) return
+            syncLocked()
+        }
+    }
+
+    private fun read(): List<String> = synchronized(lock) { readLocked() }
+
+    private fun readLocked(): MutableList<String> {
+        lines?.let { return it }
+        val loaded = if (!file.exists()) {
+            mutableListOf()
+        } else {
+            runCatching {
+                file.readLines().map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+            }.getOrDefault(mutableListOf())
+        }
+        lines = loaded
+        return loaded
     }
 
     private fun append(line: String) {
-        file.parentFile?.mkdirs()
-        // Synced so a recorded segment is durable before its bytes are considered transferred.
-        java.io.FileOutputStream(file, true).use { output ->
-            output.write((line + "\n").toByteArray(Charsets.UTF_8))
-            output.fd.sync()
+        synchronized(lock) {
+            file.parentFile?.mkdirs()
+            java.io.FileOutputStream(file, true).use { output ->
+                output.write((line + "\n").toByteArray(Charsets.UTF_8))
+                // fsync is batched: a lost tail only costs a re-fetch, because a resumed
+                // transfer truncates the partial file back to the last recorded offset.
+                unsyncedAppends++
+                if (unsyncedAppends >= SYNC_EVERY_APPENDS || nowMs() - lastSyncAtMs >= SYNC_INTERVAL_MS) {
+                    output.fd.sync()
+                    unsyncedAppends = 0
+                    lastSyncAtMs = nowMs()
+                }
+            }
+            readLocked().add(line)
+            // Keep the derived set in sync without re-parsing the whole file.
+            completed?.let { current ->
+                line.substringBefore(':').toIntOrNull()?.let { current.add(it) }
+            }
         }
     }
+
+    /** fsync is per-inode, so a fresh handle flushes everything written so far. */
+    private fun syncLocked() {
+        if (file.exists()) {
+            runCatching { java.io.FileOutputStream(file, true).use { it.fd.sync() } }
+        }
+        unsyncedAppends = 0
+        lastSyncAtMs = nowMs()
+    }
+
+    private fun nowMs(): Long = System.nanoTime() / 1_000_000L
 
     companion object {
         private const val INIT_MARKER = "init"
         private const val PLAN_PREFIX = "plan:"
+
+        /** Checkpoint fsync cadence: every N appends or every N ms, whichever comes first. */
+        private const val SYNC_EVERY_APPENDS = 8
+        private const val SYNC_INTERVAL_MS = 1_000L
 
         /** Staging files written next to [partial] by an interrupted segmented attempt. */
         fun stagingFiles(partial: File): List<File> {
