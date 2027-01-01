@@ -150,12 +150,12 @@ class SegmentedExecutor(
     ): SegmentPhase {
         val byteRange = segmented.initSegment == null &&
             segmented.requests.all { it.byteRangeOffset != null && it.byteRangeLength != null }
-        val committer: SegmentCommitter = if (byteRange) {
+        if (byteRange) {
             val baseline = completed.sumOf { segmented.requests.getOrNull(it)?.byteRangeLength ?: 0L }
-            ByteRangeCommitter(file, checkpoint, baseline)
-        } else {
-            AppendCommitter(file, checkpoint)
+            val committer = ByteRangeCommitter(file, checkpoint, baseline)
+            return transferByteRangeSegments(segmented, pending, committer, checkpoint, estimate, progress)
         }
+        val committer: SegmentCommitter = AppendCommitter(file, checkpoint)
         if (pending.isEmpty()) return SegmentPhase.Done(committer.downloaded())
 
         val first = pending.first()
@@ -206,6 +206,162 @@ class SegmentedExecutor(
         else SegmentPhase.Failed(failure.index, failure.attempt)
     }
 
+    /**
+     * One unit of byte-range work: a whole pending segment ([partCount] == 1) or one of several
+     * sub-ranges of it. [parentIndex] is the index recorded in the checkpoint; it is marked
+     * complete only once every part of it has been written.
+     */
+    private data class ByteRangeWork(
+        val parentIndex: Int,
+        val offset: Long,
+        val length: Long,
+        val partIndex: Int,
+        val partCount: Int,
+    ) {
+        val isSplit: Boolean get() = partCount > 1
+    }
+
+    /**
+     * Fetches byte-range parts, splitting oversized ones so the worker pool stays busy.
+     *
+     * The first work item runs alone, so a source that cannot serve ranges fails before any
+     * worker is spawned. Parts are written straight to their own offsets, so they may complete
+     * in any order; a parent segment is recorded in the checkpoint only once all of its parts
+     * are on disk, which keeps resume behaviour identical to an unsplit run.
+     */
+    private suspend fun transferByteRangeSegments(
+        segmented: SegmentedTransferPlan,
+        pending: List<Int>,
+        committer: ByteRangeCommitter,
+        checkpoint: SegmentCheckpoint,
+        estimate: Long,
+        progress: ProgressThrottle,
+    ): SegmentPhase {
+        if (pending.isEmpty()) return SegmentPhase.Done(committer.downloaded())
+        val work = planByteRangeWork(segmented, pending, maxConcurrency)
+        // Declare the part count per parent before any commit can complete a parent.
+        work.groupBy { it.parentIndex }.forEach { (index, parts) ->
+            committer.expectParts(index, parts.size, segmented.requests[index])
+        }
+
+        val first = work.first()
+        val firstStaging = stagingFor(checkpoint, first)
+        val firstAttempt = fetchWithRetries(requestFor(segmented, first), firstStaging)
+        if (!firstAttempt.success) return SegmentPhase.Failed(first.parentIndex, firstAttempt)
+        try {
+            committer.commitPart(first, firstStaging)
+        } catch (failure: SegmentFailure) {
+            return SegmentPhase.Failed(failure.index, failure.attempt)
+        }
+        progress.report(committer.downloaded(), estimate)
+
+        val rest = work.drop(1)
+        if (rest.isEmpty()) return SegmentPhase.Done(committer.downloaded())
+
+        val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
+        val failure = try {
+            coroutineScope {
+                rest.forEach { item ->
+                    async {
+                        val staging = stagingFor(checkpoint, item)
+                        val attempt = semaphore.withPermit {
+                            fetchWithRetries(requestFor(segmented, item), staging)
+                        }
+                        if (!attempt.success) throw SegmentFailure(item.parentIndex, attempt)
+                        committer.commitPart(item, staging)
+                        progress.report(committer.downloaded(), estimate)
+                    }
+                }
+            }
+            null
+        } catch (failure: SegmentFailure) {
+            failure
+        }
+
+        return if (failure == null) SegmentPhase.Done(committer.downloaded())
+        else SegmentPhase.Failed(failure.index, failure.attempt)
+    }
+
+    /** The request for one work item: the parent's URI with the sub-range's offset and length. */
+    private fun requestFor(plan: SegmentedTransferPlan, work: ByteRangeWork): SegmentRequest {
+        val parent = plan.requests[work.parentIndex]
+        return if (!work.isSplit) parent
+        else SegmentRequest(parent.uri, work.offset, work.length)
+    }
+
+    /** Staging file for [work]; split parts get their own file next to the parent's. */
+    private fun stagingFor(checkpoint: SegmentCheckpoint, work: ByteRangeWork): File {
+        val base = checkpoint.stagingFile(work.parentIndex)
+        if (!work.isSplit) return base
+        return File(base.parentFile ?: File("."), base.name + ".p" + work.partIndex)
+    }
+
+    /**
+     * Splits oversized pending byte-range requests into sub-ranges so a few large parts still
+     * saturate [maxConcurrency] workers.
+     *
+     * Splitting only kicks in when there is spare parallelism ([pending] is smaller than
+     * [maxConcurrency]) or when a part is at least [MIN_TAIL_SPLIT_BYTES] long. Parts never go
+     * below [MIN_TAIL_SPLIT_BYTES], and the total number of work items is capped at
+     * [maxConcurrency] * 2 so the extra tasks stay bounded.
+     */
+    private fun planByteRangeWork(
+        segmented: SegmentedTransferPlan,
+        pending: List<Int>,
+        maxConcurrency: Int,
+    ): List<ByteRangeWork> {
+        val whole = pending.map { index ->
+            val request = segmented.requests[index]
+            ByteRangeWork(
+                parentIndex = index,
+                offset = request.byteRangeOffset ?: 0L,
+                length = request.byteRangeLength ?: 0L,
+                partIndex = 0,
+                partCount = 1,
+            )
+        }
+        val concurrency = maxConcurrency.coerceAtLeast(1)
+        if (concurrency <= 1) return whole
+        val oversized = whole.any { it.length >= MIN_TAIL_SPLIT_BYTES }
+        if (pending.size >= concurrency && !oversized) return whole
+
+        val budget = (concurrency * 2).coerceAtLeast(pending.size)
+        var spare = budget - pending.size
+        val parts = pending.associateWith { 1 }.toMutableMap()
+        // Give the extra parts to the largest requests first: they are the ones that would
+        // otherwise leave a worker idle for the longest.
+        val candidates = whole
+            .filter { it.length >= MIN_TAIL_SPLIT_BYTES }
+            .sortedByDescending { it.length }
+        for (candidate in candidates) {
+            if (spare <= 0) break
+            val maxParts = (candidate.length / MIN_TAIL_SPLIT_BYTES).toInt().coerceAtLeast(1)
+            val extra = minOf(maxParts - 1, spare)
+            if (extra <= 0) continue
+            parts[candidate.parentIndex] = 1 + extra
+            spare -= extra
+        }
+        if (parts.values.all { it == 1 }) return whole
+
+        return whole.flatMap { item ->
+            val count = parts.getValue(item.parentIndex)
+            if (count <= 1) listOf(item) else splitWork(item, count)
+        }
+    }
+
+    /** Splits [work] into [count] near-equal sub-ranges, each at least [MIN_TAIL_SPLIT_BYTES]. */
+    private fun splitWork(work: ByteRangeWork, count: Int): List<ByteRangeWork> {
+        val base = work.length / count
+        val result = ArrayList<ByteRangeWork>(count)
+        var offset = work.offset
+        for (part in 0 until count) {
+            val length = if (part == count - 1) work.offset + work.length - offset else base
+            result += work.copy(offset = offset, length = length, partIndex = part, partCount = count)
+            offset += length
+        }
+        return result
+    }
+
     private interface SegmentCommitter {
         /** Writes the fetched [staging] file for [index] into the partial file and records it. */
         suspend fun commit(index: Int, request: SegmentRequest, staging: File)
@@ -245,6 +401,20 @@ class SegmentedExecutor(
         private val lock = Any()
         private var downloaded = baseline
 
+        /** Parts still outstanding per parent segment; the parent is recorded when it hits 0. */
+        private val remainingParts = HashMap<Int, Int>()
+
+        /** End offset of each split parent, recorded once all of its parts are on disk. */
+        private val parentEnd = HashMap<Int, Long>()
+
+        /** Declares how many parts [index] was split into, so it is recorded only when all land. */
+        fun expectParts(index: Int, count: Int, request: SegmentRequest) {
+            synchronized(lock) {
+                remainingParts[index] = count
+                parentEnd[index] = (request.byteRangeOffset ?: 0L) + (request.byteRangeLength ?: 0L)
+            }
+        }
+
         override suspend fun commit(index: Int, request: SegmentRequest, staging: File) {
             val offset = request.byteRangeOffset ?: 0L
             // A part shorter than its range would leave a hole in the sparse file that the
@@ -262,6 +432,27 @@ class SegmentedExecutor(
                     ),
                 )
             }
+            write(index, offset, bytes, staging)
+        }
+
+        /** Writes one sub-range of [work]'s parent; the parent is recorded after its last part. */
+        suspend fun commitPart(work: ByteRangeWork, staging: File) {
+            val bytes = staging.length()
+            if (bytes != work.length) {
+                staging.delete()
+                throw SegmentFailure(
+                    work.parentIndex,
+                    SegmentAttempt(
+                        success = false,
+                        failureClass = FailureClass.TRANSIENT,
+                        message = "short segment read: $bytes of ${work.length} bytes",
+                    ),
+                )
+            }
+            write(work.parentIndex, work.offset, bytes, staging)
+        }
+
+        private suspend fun write(index: Int, offset: Long, bytes: Long, staging: File) {
             // Seeking, copying and fsync are blocking; keep them off the caller's dispatcher.
             withContext(Dispatchers.IO) {
                 synchronized(lock) {
@@ -278,8 +469,16 @@ class SegmentedExecutor(
                         // The bytes must be durable before the checkpoint records them.
                         target.fd.sync()
                     }
-                    checkpoint.markSegment(index, offset + bytes)
                     downloaded += bytes
+                    // A split parent is recorded only once its last part is on disk, so a
+                    // resumed transfer re-fetches the whole segment rather than a partial one.
+                    val left = (remainingParts[index] ?: 1) - 1
+                    if (left <= 0) {
+                        remainingParts.remove(index)
+                        checkpoint.markSegment(index, parentEnd.remove(index) ?: (offset + bytes))
+                    } else {
+                        remainingParts[index] = left
+                    }
                 }
             }
             staging.delete()
@@ -432,6 +631,9 @@ class SegmentedExecutor(
         const val DEFAULT_MAX_CONCURRENCY = 4
         const val MAX_CONCURRENCY_CAP = 8
         private const val COPY_BUFFER_BYTES = 64 * 1024
+
+        /** Smallest sub-range a byte-range part is split into when work is split dynamically. */
+        const val MIN_TAIL_SPLIT_BYTES = 2L * 1024L * 1024L
         private const val PROGRESS_MIN_INTERVAL_MS = 150L
         private const val PROGRESS_MIN_BYTES = 256L * 1024L
 
