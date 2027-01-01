@@ -2,8 +2,14 @@ package com.hyperdm.downloads.transfer
 
 import com.hyperdm.downloads.DownloadJob
 import com.hyperdm.downloads.TransferResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.io.File
+import java.io.RandomAccessFile
 
 /**
  * Executes a [SegmentedTransferPlan] in order: HLS/DASH playlists and byte-range parts of a
@@ -15,11 +21,16 @@ import java.io.File
  * failures retry with bounded backoff; action-required failures abort the whole transfer. A
  * failure that proves the server cannot serve ranges (HTTP 200 to a ranged request, or 416) is
  * reported on the result so the caller can fall back to a single stream.
+ *
+ * Segments are fetched concurrently, at most [maxConcurrency] at a time. Appends stay in index
+ * order, so the partial file and its checkpoint are laid out exactly as a sequential run would
+ * leave them; byte-range plans write each part at its own offset instead.
  */
 class SegmentedExecutor(
     private val fetcher: SegmentFetcher,
     private val retryPolicy: RetryPolicy = RetryPolicy(),
     private val scheduler: RetryScheduler = RetryScheduler(retryPolicy),
+    private val maxConcurrency: Int = DEFAULT_MAX_CONCURRENCY,
 ) : TransferExecutor {
 
     override suspend fun execute(
@@ -32,8 +43,8 @@ class SegmentedExecutor(
         val checkpoint = SegmentCheckpoint(file)
         reconcile(checkpoint, file)
         val estimate = segmented.estimatedTotalBytes ?: -1L
-        var downloaded = file.length()
-        onProgress(downloaded, estimate)
+        val progress = ProgressThrottle(onProgress)
+        progress.report(file.length(), estimate, force = true)
 
         // Init segment first, at most once.
         segmented.initSegment?.let { init ->
@@ -48,24 +59,189 @@ class SegmentedExecutor(
                 if (!attempt.success) return attempt.toResult("the init segment")
                 val end = appendStaging(file, checkpoint.stagingFile(INIT_INDEX))
                 checkpoint.markInit(end)
-                downloaded = file.length()
-                onProgress(downloaded, estimate)
+                progress.report(end, estimate, force = true)
             }
         }
 
         val completed = checkpoint.completedSegments()
-        segmented.requests.forEachIndexed { index, request ->
-            if (index in completed) return@forEachIndexed
-            val attempt = fetchWithRetries(request, checkpoint.stagingFile(index))
-            if (!attempt.success) return attempt.toResult("segment ${index + 1} of ${segmented.requests.size}")
-            val end = appendStaging(file, checkpoint.stagingFile(index))
-            checkpoint.markSegment(index, end)
-            downloaded = file.length()
-            onProgress(downloaded, estimate)
+        val pending = segmented.requests.indices.filter { it !in completed }
+        return when (val phase = transferSegments(segmented, pending, completed, checkpoint, file, estimate, progress)) {
+            is SegmentPhase.Failed -> phase.attempt.toResult(
+                "segment ${phase.index + 1} of ${segmented.requests.size}",
+            )
+
+            is SegmentPhase.Done -> {
+                progress.report(phase.downloaded, estimate, force = true)
+                if (phase.downloaded > 0) TransferResult.Completed(phase.downloaded)
+                else TransferResult.Failed("The server delivered an empty file")
+            }
+        }
+    }
+
+    private sealed interface SegmentPhase {
+        data class Done(val downloaded: Long) : SegmentPhase
+        data class Failed(val index: Int, val attempt: SegmentAttempt) : SegmentPhase
+    }
+
+    /** Thrown by a worker so the scope cancels its siblings; never escapes [execute]. */
+    private class SegmentFailure(val index: Int, val attempt: SegmentAttempt) : Exception()
+
+    /**
+     * Fetches [pending] segments, at most [maxConcurrency] at a time.
+     *
+     * The first pending segment runs alone: a source that cannot serve anything fails before any
+     * worker is spawned, and a resumed transfer validates the plan before fanning out. The rest
+     * are fetched concurrently into their own staging files. Appends stay in index order (each
+     * worker waits for its predecessor's commit) so the partial file and its checkpoint keep the
+     * layout a sequential run would produce; byte-range plans have no ordering requirement, so
+     * their parts are written straight to their offsets instead.
+     */
+    private suspend fun transferSegments(
+        segmented: SegmentedTransferPlan,
+        pending: List<Int>,
+        completed: Set<Int>,
+        checkpoint: SegmentCheckpoint,
+        file: File,
+        estimate: Long,
+        progress: ProgressThrottle,
+    ): SegmentPhase {
+        val byteRange = segmented.initSegment == null &&
+            segmented.requests.all { it.byteRangeOffset != null && it.byteRangeLength != null }
+        val committer: SegmentCommitter = if (byteRange) {
+            val baseline = completed.sumOf { segmented.requests.getOrNull(it)?.byteRangeLength ?: 0L }
+            ByteRangeCommitter(file, checkpoint, baseline)
+        } else {
+            AppendCommitter(file, checkpoint)
+        }
+        if (pending.isEmpty()) return SegmentPhase.Done(committer.downloaded())
+
+        val first = pending.first()
+        val firstAttempt = fetchWithRetries(segmented.requests[first], checkpoint.stagingFile(first))
+        if (!firstAttempt.success) return SegmentPhase.Failed(first, firstAttempt)
+        committer.commit(first, segmented.requests[first], checkpoint.stagingFile(first))
+        progress.report(committer.downloaded(), estimate)
+
+        val rest = pending.drop(1)
+        if (rest.isEmpty()) return SegmentPhase.Done(committer.downloaded())
+
+        // Each worker commits only after its predecessor, so the file stays in index order.
+        val gates = pending.associateWith { CompletableDeferred<Unit>() }
+        gates.getValue(first).complete(Unit)
+        val predecessor = pending.zipWithNext().toMap()
+        val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
+
+        val failure = try {
+            coroutineScope {
+                rest.forEach { index ->
+                    async {
+                        semaphore.withPermit {
+                            val attempt = fetchWithRetries(
+                                segmented.requests[index],
+                                checkpoint.stagingFile(index),
+                            )
+                            if (!attempt.success) throw SegmentFailure(index, attempt)
+                            if (!byteRange) gates.getValue(predecessor.getValue(index)).await()
+                            committer.commit(index, segmented.requests[index], checkpoint.stagingFile(index))
+                            gates.getValue(index).complete(Unit)
+                            progress.report(committer.downloaded(), estimate)
+                        }
+                    }
+                }
+            }
+            null
+        } catch (failure: SegmentFailure) {
+            failure
         }
 
-        return if (downloaded > 0) TransferResult.Completed(downloaded)
-        else TransferResult.Failed("The server delivered an empty file")
+        return if (failure == null) SegmentPhase.Done(committer.downloaded())
+        else SegmentPhase.Failed(failure.index, failure.attempt)
+    }
+
+    private interface SegmentCommitter {
+        /** Writes the fetched [staging] file for [index] into the partial file and records it. */
+        fun commit(index: Int, request: SegmentRequest, staging: File)
+
+        /** Bytes of the partial file that are known to be transferred. */
+        fun downloaded(): Long
+    }
+
+    /** Appends segments in index order; the partial file is the concatenation of the parts. */
+    private inner class AppendCommitter(
+        private val file: File,
+        private val checkpoint: SegmentCheckpoint,
+    ) : SegmentCommitter {
+        private val lock = Any()
+        private var downloaded = file.length()
+
+        override fun commit(index: Int, request: SegmentRequest, staging: File) {
+            synchronized(lock) {
+                val end = appendStaging(file, staging)
+                checkpoint.markSegment(index, end)
+                downloaded = end
+            }
+        }
+
+        override fun downloaded(): Long = synchronized(lock) { downloaded }
+    }
+
+    /** Writes each part at its own byte range, so parts may complete in any order. */
+    private inner class ByteRangeCommitter(
+        private val file: File,
+        private val checkpoint: SegmentCheckpoint,
+        baseline: Long,
+    ) : SegmentCommitter {
+        private val lock = Any()
+        private var downloaded = baseline
+
+        override fun commit(index: Int, request: SegmentRequest, staging: File) {
+            val offset = request.byteRangeOffset ?: 0L
+            synchronized(lock) {
+                val bytes = staging.length()
+                RandomAccessFile(file, "rw").use { target ->
+                    target.seek(offset)
+                    staging.inputStream().use { input ->
+                        val buffer = ByteArray(COPY_BUFFER_BYTES)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            target.write(buffer, 0, read)
+                        }
+                    }
+                    // The bytes must be durable before the checkpoint records them.
+                    target.fd.sync()
+                }
+                checkpoint.markSegment(index, offset + bytes)
+                downloaded += bytes
+            }
+            staging.delete()
+        }
+
+        override fun downloaded(): Long = synchronized(lock) { downloaded }
+    }
+
+    /**
+     * Rate-limits progress callbacks to one per [minIntervalMs] or [minBytes], whichever comes
+     * first. Forced reports (start, completion) always go through.
+     */
+    private class ProgressThrottle(
+        private val onProgress: suspend (downloaded: Long, total: Long) -> Unit,
+        private val minIntervalMs: Long = PROGRESS_MIN_INTERVAL_MS,
+        private val minBytes: Long = PROGRESS_MIN_BYTES,
+    ) {
+        private var lastReportedAt = 0L
+        private var lastReportedBytes = -1L
+
+        suspend fun report(downloaded: Long, total: Long, force: Boolean = false) {
+            val now = System.nanoTime() / 1_000_000L
+            val due = force ||
+                lastReportedBytes < 0 ||
+                downloaded - lastReportedBytes >= minBytes ||
+                now - lastReportedAt >= minIntervalMs
+            if (!due) return
+            lastReportedAt = now
+            lastReportedBytes = downloaded
+            onProgress(downloaded, total)
+        }
     }
 
     private fun InitSegmentRequest.toRequest() = SegmentRequest(uri, byteRangeOffset, byteRangeLength)
@@ -166,6 +342,10 @@ class SegmentedExecutor(
 
     private companion object {
         const val INIT_INDEX = -1
+        const val DEFAULT_MAX_CONCURRENCY = 4
+        const val COPY_BUFFER_BYTES = 64 * 1024
+        const val PROGRESS_MIN_INTERVAL_MS = 150L
+        const val PROGRESS_MIN_BYTES = 256L * 1024L
     }
 }
 
@@ -196,15 +376,15 @@ internal class SegmentCheckpoint(private val partial: File) {
     fun hasProgress(): Boolean = hasInit() || completedSegments().isNotEmpty()
 
     /**
-     * Partial-file length after the last recorded part, or null when the final entry has no
-     * offset (an old checkpoint). Earlier legacy lines are harmless: offsets are absolute file
-     * lengths, so the last recorded one still bounds everything appended before it.
+     * Highest partial-file offset any recorded part reached, or null when no entry carries an
+     * offset (an old checkpoint). Offsets are absolute file lengths, so the highest one bounds
+     * everything recorded before it. Taking the maximum rather than the last line matters for
+     * byte-range plans, whose parts may be recorded out of order.
      */
     fun recordedEnd(): Long? = read()
         .filterNot { it.startsWith(PLAN_PREFIX) }
-        .lastOrNull()
-        ?.substringAfter(':', "")
-        ?.toLongOrNull()
+        .mapNotNull { it.substringAfter(':', "").toLongOrNull() }
+        .maxOrNull()
 
     /** Drops the checkpoint, e.g. when it no longer matches the partial file. */
     fun discard() {

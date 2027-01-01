@@ -19,6 +19,20 @@ class HlsSegmentDownloader(private val http: HttpClient) {
         output.parentFile?.mkdirs()
         val tmp = File(output.parentFile, "${output.name}.part")
         var total = 0L
+        var lastReportedAt = 0L
+        var lastReportedBytes = 0L
+
+        fun report(force: Boolean) {
+            val now = System.nanoTime() / 1_000_000L
+            val due = force ||
+                total - lastReportedBytes >= PROGRESS_MIN_BYTES ||
+                now - lastReportedAt >= PROGRESS_MIN_INTERVAL_MS
+            if (!due) return
+            lastReportedAt = now
+            lastReportedBytes = total
+            onProgress(total)
+        }
+
         FileOutputStream(tmp, false).use { out ->
             for (seg in segments) {
                 val ctx = RequestContext(seg.uri, seg.headers, referrer = seg.referrer)
@@ -26,13 +40,13 @@ class HlsSegmentDownloader(private val http: HttpClient) {
                     if (response.code !in 200..299) return@withTransferResponse false
                     val body = response.body ?: return@withTransferResponse false
                     body.byteStream().use { input ->
-                        val buf = ByteArray(8192)
+                        val buf = ByteArray(COPY_BUFFER_BYTES)
                         while (true) {
                             val n = input.read(buf)
                             if (n <= 0) break
                             out.write(buf, 0, n)
                             total += n
-                            onProgress(total)
+                            report(force = false)
                         }
                     }
                     true
@@ -40,6 +54,13 @@ class HlsSegmentDownloader(private val http: HttpClient) {
                 if (!ok) return false
             }
         }
+        report(force = true)
         return tmp.renameTo(output)
+    }
+
+    private companion object {
+        const val COPY_BUFFER_BYTES = 64 * 1024
+        const val PROGRESS_MIN_INTERVAL_MS = 150L
+        const val PROGRESS_MIN_BYTES = 256L * 1024L
     }
 }

@@ -61,13 +61,24 @@
   // Privileged extension/realm globals that must never be reachable from a userscript body. Each
   // name is appended to the compiled function's parameter list with an `undefined` value, so the
   // body sees a shadowing binding rather than the content-script realm's own global.
+  //
+  // `window` and `self` are shadowed because they alias the same realm global as `globalThis`, so
+  // `window.browser` / `self.browser` would otherwise reach the extension APIs. `fetch` and
+  // `XMLHttpRequest` are shadowed so a script cannot issue network requests from the content-script
+  // realm (bypassing the host's own GM request bridge and its policy checks), and
+  // `__hyperdmUserscriptHost` is shadowed so a script cannot reach the host bridge object.
   var SHADOWED_GLOBALS = [
     'browser',
     'chrome',
     'globalThis',
+    'window',
+    'self',
     'Function',
+    'fetch',
+    'XMLHttpRequest',
     '__hyperdmUserscriptExecutor',
-    '__hyperdmUserscriptExecutorLoaded'
+    '__hyperdmUserscriptExecutorLoaded',
+    '__hyperdmUserscriptHost'
   ];
 
   // Names that must never be used as an injected api parameter: JS reserved words plus global

@@ -49,10 +49,12 @@ class MediaMuxerAssembler constructor(
                 targetFile = targetFile,
                 onProgress = onProgress,
                 mpegTsFallback = plan.containerHint == ContainerKind.MPEG_TS,
-            ).also { scratch.deleteRecursively() }
+            )
         } catch (e: IOException) {
-            scratch.deleteRecursively()
             AssemblyResult.Failed("Media segments could not be fetched")
+        } finally {
+            // Always release fetched scratch data, including on cancellation or unexpected failure.
+            scratch.deleteRecursively()
         }
     }
 
@@ -123,6 +125,8 @@ class MediaMuxerAssembler constructor(
             started = false
             muxer.release()
             muxer = null
+            // The muxer has consumed the staged copies; free them before the final move.
+            stagingFiles.forEach { it.delete() }
             Files.move(part.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             part = null
             AssemblyResult.Completed(target.absolutePath, target.length())
@@ -130,13 +134,17 @@ class MediaMuxerAssembler constructor(
             AssemblyResult.Failed("Media assembly could not read or write its staging files")
         } catch (_: IllegalStateException) {
             if (mpegTsFallback && streams.size == 1 && streams.single().kind == TrackKind.VIDEO) {
+                val fallback = File(target.parentFile, target.nameWithoutExtension + ".ts")
                 runCatching {
-                    val fallback = File(target.parentFile, target.nameWithoutExtension + ".ts")
                     stagingFiles.single().inputStream().use { input ->
                         fallback.outputStream().use { output -> input.copyTo(output) }
                     }
                     AssemblyResult.Completed(fallback.absolutePath, fallback.length())
-                }.getOrElse { AssemblyResult.Failed("Media conversion failed and MPEG-TS fallback could not be saved") }
+                }.getOrElse {
+                    // Never leave a truncated fallback behind.
+                    fallback.delete()
+                    AssemblyResult.Failed("Media conversion failed and MPEG-TS fallback could not be saved")
+                }
             } else {
                 AssemblyResult.Failed("Media conversion failed")
             }
@@ -226,7 +234,7 @@ class MediaMuxerAssembler constructor(
             info.size = size
             val pts = extractor.sampleTime
             if (pts >= 0) {
-                info.presentationTimeUs = pts
+                info.presentationTimeUs = job.pts.normalize(pts)
                 info.flags = extractor.sampleFlags
                 muxer.writeSampleData(job.muxerTrack, buffer, info)
             }
@@ -245,5 +253,30 @@ class MediaMuxerAssembler constructor(
         mime.equals("text/mp4v", true) || mime.equals("application/ttml+xml", true) ||
             mime.equals("application/x-subrip", true)
 
-    private data class TrackJob(val muxerTrack: Int, val extractor: MediaExtractor, val sourceTrack: Int)
+    private data class TrackJob(
+        val muxerTrack: Int,
+        val extractor: MediaExtractor,
+        val sourceTrack: Int,
+        val pts: PtsNormalizer = PtsNormalizer(),
+    )
+
+    /**
+     * Keeps presentation timestamps strictly increasing per output track. HLS/DASH segments and
+     * ad splices can restart their timeline; when a sample would land on or before the last written
+     * PTS, the offset is pushed forward so the muxer never sees a non-monotonic timestamp.
+     */
+    private class PtsNormalizer {
+        private var lastWrittenPtsUs = Long.MIN_VALUE
+        private var ptsOffsetUs = 0L
+
+        fun normalize(sampleTimeUs: Long): Long {
+            var pts = sampleTimeUs + ptsOffsetUs
+            if (pts <= lastWrittenPtsUs) {
+                ptsOffsetUs += lastWrittenPtsUs + 1_000L - pts
+                pts = sampleTimeUs + ptsOffsetUs
+            }
+            lastWrittenPtsUs = pts
+            return pts
+        }
+    }
 }

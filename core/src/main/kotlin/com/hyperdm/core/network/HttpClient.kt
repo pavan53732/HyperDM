@@ -6,6 +6,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -15,6 +16,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -28,12 +32,29 @@ class HttpClient(
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
         .build(),
+    /**
+     * When true, DNS resolution refuses any host that resolves to a loopback, private,
+     * link-local, any-local, multicast or IPv6 unique-local address, so a redirect or a
+     * user-supplied URL cannot reach the local network. Defaults to false so existing callers
+     * (and loopback fixtures) keep their current behaviour.
+     */
+    blockPrivateAddresses: Boolean = false,
 ) {
 
     private data class HeaderScope(val origin: HttpUrl, val names: Set<String>)
 
-    private val proxyClient = client.newBuilder().credentialScope().build()
-    private val directClient = client.newBuilder().proxy(java.net.Proxy.NO_PROXY).credentialScope().build()
+    private val proxyClient = client.newBuilder()
+        .applyAddressPolicy(blockPrivateAddresses)
+        .credentialScope()
+        .build()
+    private val directClient = client.newBuilder()
+        .proxy(java.net.Proxy.NO_PROXY)
+        .applyAddressPolicy(blockPrivateAddresses)
+        .credentialScope()
+        .build()
+
+    private fun OkHttpClient.Builder.applyAddressPolicy(blockPrivate: Boolean): OkHttpClient.Builder =
+        if (blockPrivate) dns(PublicOnlyDns) else this
 
     private fun OkHttpClient.Builder.credentialScope(): OkHttpClient.Builder = addNetworkInterceptor { chain ->
         val request = chain.request()
@@ -173,5 +194,37 @@ class HttpClient(
 
     companion object {
         const val DEFAULT_PROBE_BYTES = 64_000L
+    }
+}
+
+/**
+ * [Dns] implementation that refuses to resolve a host to any non-public address, so a redirect, a
+ * user-supplied URL or a DNS-rebinding host cannot reach loopback, the local network or a
+ * link-local metadata endpoint. Installed only when [HttpClient] is built with
+ * `blockPrivateAddresses = true`.
+ */
+internal object PublicOnlyDns : Dns {
+
+    override fun lookup(hostname: String): List<InetAddress> {
+        val addresses = Dns.SYSTEM.lookup(hostname)
+        if (addresses.any { !it.isPublicAddress() }) {
+            throw UnknownHostException("$hostname resolves to a non-public address")
+        }
+        return addresses
+    }
+
+    private fun InetAddress.isPublicAddress(): Boolean {
+        if (isLoopbackAddress || isSiteLocalAddress || isLinkLocalAddress ||
+            isAnyLocalAddress || isMulticastAddress
+        ) {
+            return false
+        }
+        // IPv6 unique-local fc00::/7 is not covered by isSiteLocalAddress (which only matches the
+        // deprecated fec0::/10 site-local range).
+        if (this is Inet6Address) {
+            val first = address[0].toInt() and 0xFF
+            if (first and 0xFE == 0xFC) return false
+        }
+        return true
     }
 }
