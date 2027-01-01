@@ -622,14 +622,32 @@ fun BrowserScreen(
                                 kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.INFO,
                             ),
                         )
-                        protection?.recentBlocks?.take(20)?.forEach { event ->
-                            add(
-                                com.hyperdm.app.features.pageresources.PageResourceRow(
-                                    label = event.reason.name,
-                                    value = event.destinationHost,
-                                    kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.BLOCKED,
-                                ),
-                            )
+                        val resources = protection?.recentResources.orEmpty()
+                        if (resources.isNotEmpty()) {
+                            resources.forEach { res ->
+                                val status = if (res.allowed) "ALLOWED" else "BLOCKED (${res.reason?.name ?: "FILTER"})"
+                                add(
+                                    com.hyperdm.app.features.pageresources.PageResourceRow(
+                                        label = "${res.resourceType.uppercase()} • $status",
+                                        value = res.host,
+                                        kind = if (res.allowed) {
+                                            com.hyperdm.app.features.pageresources.PageResourceRow.Kind.ALLOWED
+                                        } else {
+                                            com.hyperdm.app.features.pageresources.PageResourceRow.Kind.BLOCKED
+                                        },
+                                    ),
+                                )
+                            }
+                        } else {
+                            protection?.recentBlocks?.take(20)?.forEach { event ->
+                                add(
+                                    com.hyperdm.app.features.pageresources.PageResourceRow(
+                                        label = event.reason.name,
+                                        value = event.destinationHost,
+                                        kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.BLOCKED,
+                                    ),
+                                )
+                            }
                         }
                     }
                     PendingPageResources.set(rows)
@@ -1239,14 +1257,32 @@ fun BrowserScreen(
                         kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.INFO,
                     ),
                 )
-                protection?.recentBlocks?.take(20)?.forEach { event ->
-                    add(
-                        com.hyperdm.app.features.pageresources.PageResourceRow(
-                            label = event.reason.name,
-                            value = event.destinationHost,
-                            kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.BLOCKED,
-                        ),
-                    )
+                val resources = protection?.recentResources.orEmpty()
+                if (resources.isNotEmpty()) {
+                    resources.forEach { res ->
+                        val status = if (res.allowed) "ALLOWED" else "BLOCKED (${res.reason?.name ?: "FILTER"})"
+                        add(
+                            com.hyperdm.app.features.pageresources.PageResourceRow(
+                                label = "${res.resourceType.uppercase()} • $status",
+                                value = res.host,
+                                kind = if (res.allowed) {
+                                    com.hyperdm.app.features.pageresources.PageResourceRow.Kind.ALLOWED
+                                } else {
+                                    com.hyperdm.app.features.pageresources.PageResourceRow.Kind.BLOCKED
+                                },
+                            ),
+                        )
+                    }
+                } else {
+                    protection?.recentBlocks?.take(20)?.forEach { event ->
+                        add(
+                            com.hyperdm.app.features.pageresources.PageResourceRow(
+                                label = event.reason.name,
+                                value = event.destinationHost,
+                                kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.BLOCKED,
+                            ),
+                        )
+                    }
                 }
             }
             PendingPageResources.set(rows)

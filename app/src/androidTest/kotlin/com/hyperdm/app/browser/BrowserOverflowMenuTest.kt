@@ -9,14 +9,18 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
 import com.hyperdm.app.MainActivity
 import com.hyperdm.app.R
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -25,22 +29,16 @@ import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 
 /**
- * Instrumentation gate for the browser toolbar overflow.
+ * Instrumentation gate for the 1DM+-aligned browser overflow panel.
  *
- * The order is read from the semantics tree in traversal order, anchored at the menu's first
- * entry, not from item indices, so it keeps working if the menu is restyled or scrolled. The gate checks
- * that the seven core entries appear exactly once each and in the specified relative order;
- * entries the browser adds around them are tolerated, and below 420 dp the toolbar moves its
- * tab-count chip into the overflow, so that responsive entry is allowed only between
- * "Site protection" and "Fullscreen".
+ * Scrolls `browser_overflow_list` from top to bottom and verifies that all 51 1DM+ entries
+ * (including the 7 toggles and dynamic host-templated items) appear in their exact 1..51 order.
  */
 @RunWith(AndroidJUnit4::class)
 class BrowserOverflowMenuTest {
 
     private val composeRule = createAndroidComposeRule<MainActivity>()
 
-    // MainActivity asks for POST_NOTIFICATIONS on API 33+; grant it so the system dialog
-    // cannot sit in front of the Compose UI.
     private val notificationPermissionRule: TestRule =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             GrantPermissionRule.grant(Manifest.permission.POST_NOTIFICATIONS)
@@ -52,44 +50,65 @@ class BrowserOverflowMenuTest {
     val rules: RuleChain = RuleChain.outerRule(notificationPermissionRule).around(composeRule)
 
     @Test
-    fun overflowMenu_showsSecondaryActions_inTheSpecifiedOrder() {
+    fun overflowMenu_showsAll51Entries_inExact1dmOrder() {
+        skipOnboardingIfShown()
         clickByContentDescription(string(R.string.browser_more_options))
+
         composeRule.waitUntil(NODE_TIMEOUT_MS) {
-            overflowMenuLabels().size >= requiredLabels().size
+            composeRule.onAllNodes(hasTestTag("browser_overflow_list")).fetchSemanticsNodes().isNotEmpty()
         }
 
-        val labels = overflowMenuLabels()
-        val required = requiredLabels()
-        // Each required entry exists once, and their relative order is exactly the spec's.
-        // Other entries the browser adds around them are tolerated; the responsive tab-count
-        // entry is checked separately below.
-        required.forEach { label ->
-            assertEquals("$label appears once", 1, labels.count { it == label })
-        }
-        val positions = required.map { label ->
-            labels.indexOf(label).also { index ->
-                assertTrue("$label is missing from the overflow", index >= 0)
-            }
-        }
-        positions.zipWithNext().forEachIndexed { index, (earlier, later) ->
+        val collected = collectAllMenuLabelsByScrolling()
+        val expectedMatchers = expected51EntryMatchers()
+
+        var cursor = -1
+        expectedMatchers.forEachIndexed { idx, (name, matcher) ->
+            val foundAt = (cursor + 1 until collected.size).firstOrNull { matcher(collected[it]) }
             assertTrue(
-                "${required[index]} must come before ${required[index + 1]}",
-                earlier < later,
+                "Missing or out-of-order item #${idx + 1} ($name) after index $cursor; collected=${collected.size}",
+                foundAt != null,
             )
-        }
-        val tabsEntries = labels.filter { it.startsWith(TABS_PREFIX) }
-        if (tabsEntries.isNotEmpty()) {
-            assertEquals("one tab-count entry at most", 1, tabsEntries.size)
-            val index = labels.indexOf(tabsEntries.single())
-            assertEquals(string(R.string.browser_site_protection), labels.getOrNull(index - 1))
-            assertEquals(string(R.string.browser_fullscreen), labels.getOrNull(index + 1))
+            cursor = foundAt!!
         }
     }
 
-    /**
-     * Clicks the toolbar control carrying [label]. The description can sit on the clickable
-     * node itself or on a child icon, so both shapes are accepted.
-     */
+    private fun skipOnboardingIfShown() {
+        val skipMatcher = hasText(string(R.string.onboarding_skip))
+        val overflowMatcher = hasContentDescription(string(R.string.browser_more_options))
+        composeRule.waitUntil(NODE_TIMEOUT_MS) {
+            composeRule.onAllNodes(skipMatcher).fetchSemanticsNodes().isNotEmpty() ||
+                composeRule.onAllNodes(overflowMatcher).fetchSemanticsNodes().isNotEmpty()
+        }
+        val skipNodes = composeRule.onAllNodes(skipMatcher).fetchSemanticsNodes()
+        if (skipNodes.isNotEmpty()) {
+            composeRule.onAllNodes(skipMatcher).onFirst().performClick()
+        }
+    }
+
+    private fun collectAllMenuLabelsByScrolling(): List<String> {
+        val seen = mutableListOf<String>()
+        fun recordVisible() {
+            overflowMenuLabels().forEach { label ->
+                if (label !in seen) seen.add(label)
+            }
+        }
+
+        recordVisible()
+        repeat(MAX_SCROLL_SWIPES) {
+            val before = seen.size
+            val lastBefore = seen.lastOrNull()
+            composeRule.onNodeWithTag("browser_overflow_list").performTouchInput { swipeUp() }
+            composeRule.waitForIdle()
+            recordVisible()
+            if (seen.size == before && seen.lastOrNull() == lastBefore &&
+                seen.any { it == string(R.string.about_title) || it == string(R.string.browser_fullscreen) }
+            ) {
+                return seen
+            }
+        }
+        return seen
+    }
+
     private fun clickByContentDescription(label: String) {
         val description = hasContentDescription(label)
         val target = hasClickAction() and (description or hasAnyDescendant(description))
@@ -99,18 +118,11 @@ class BrowserOverflowMenuTest {
         composeRule.onAllNodes(target).onFirst().performClick()
     }
 
-    /**
-     * Text of the overflow menu's entries in semantics traversal order. The menu is anchored at
-     * its first entry ("New tab"), which the browser screen behind it never shows as text; the
-     * suffix from there is the menu alone, so the browser's own "Downloads" bottom-bar item is
-     * not mixed in.
-     */
     private fun overflowMenuLabels(): List<String> {
         val texts = allTexts()
         val start = texts.indexOf(string(R.string.browser_new_tab))
         if (start < 0) return emptyList()
-        return texts.drop(start).fold(mutableListOf<String>()) { acc, label ->
-            // A merged parent and its child can repeat the same text; keep one.
+        return texts.drop(start).fold(mutableListOf()) { acc, label ->
             if (acc.lastOrNull() != label) acc.add(label)
             acc
         }
@@ -121,15 +133,69 @@ class BrowserOverflowMenuTest {
             .fetchSemanticsNodes()
             .flatMap { it.textValues() }
 
-    private fun requiredLabels(): List<String> = listOf(
-        string(R.string.browser_new_tab),
-        string(R.string.browser_new_incognito_tab),
-        string(R.string.browser_open_downloads),
-        string(R.string.browser_reload),
-        string(R.string.browser_share_page),
-        string(R.string.browser_site_protection),
-        string(R.string.browser_fullscreen),
-    )
+    private fun expected51EntryMatchers(): List<Pair<String, (String) -> Boolean>> {
+        fun exact(resId: Int): Pair<String, (String) -> Boolean> {
+            val expected = string(resId)
+            return expected to { it == expected }
+        }
+        val desktopLabel = string(R.string.browser_desktop_site)
+        val mobileLabel = string(R.string.browser_mobile_site)
+        val forceContextPrefix = string(R.string.browser_force_context_menu, "").trimEnd()
+
+        return listOf(
+            exact(R.string.browser_new_tab),
+            exact(R.string.browser_new_incognito_tab),
+            exact(R.string.browser_open_downloads),
+            exact(R.string.vault_title),
+            exact(R.string.privacy_secured_dns),
+            exact(R.string.browser_remember_exit),
+            exact(R.string.browser_exit_browser),
+            exact(R.string.browser_block_ads),
+            exact(R.string.browser_disable_adblocker_site),
+            exact(R.string.browser_hide_element),
+            exact(R.string.browser_capture_audio_video),
+            exact(R.string.browser_page_resources),
+            exact(R.string.browser_translate_page),
+            exact(R.string.browser_open_in_app),
+            exact(R.string.browser_scan_qr),
+            exact(R.string.browser_import_cookies),
+            exact(R.string.browser_login_external_browser),
+            exact(R.string.browser_clone_tab),
+            exact(R.string.wave9_grabber_title),
+            exact(R.string.browser_history),
+            exact(R.string.browser_clipboard_links),
+            exact(R.string.browser_clear_browsing_data),
+            exact(R.string.browser_read_aloud),
+            exact(R.string.browser_force_video_fullscreen),
+            exact(R.string.browser_enter_pip),
+            exact(R.string.browser_background_play),
+            exact(R.string.browser_view_page_source),
+            exact(R.string.browser_view_page_source_with),
+            exact(R.string.browser_print_page),
+            exact(R.string.browser_save_page),
+            exact(R.string.wave8_sp_title),
+            exact(R.string.browser_find_in_page),
+            exact(R.string.browser_copy_link),
+            exact(R.string.browser_copy_all_links),
+            exact(R.string.browser_add_to_homescreen),
+            exact(R.string.browser_bookmarks),
+            exact(R.string.browser_share_page),
+            exact(R.string.browser_share_to_browser),
+            exact(R.string.browser_dark_mode),
+            "Desktop/Mobile site" to { it == desktopLabel || it == mobileLabel },
+            exact(R.string.browser_enable_javascript),
+            exact(R.string.browser_add_bookmark),
+            exact(R.string.browser_add_to_shortcuts),
+            exact(R.string.browser_bookmark_all_tabs),
+            exact(R.string.w14_reader_open),
+            "Force context menu" to { it.startsWith(forceContextPrefix) },
+            exact(R.string.browser_manage_adblock_filters),
+            exact(R.string.site_settings_action),
+            exact(R.string.usr_title),
+            exact(R.string.settings_title),
+            exact(R.string.about_title),
+        )
+    }
 
     private fun SemanticsNode.textValues(): List<String> =
         config.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty()
@@ -143,8 +209,6 @@ class BrowserOverflowMenuTest {
 
     private companion object {
         const val NODE_TIMEOUT_MS = 60_000L
-
-        /** The first characters of "Tabs (%1$d)", the chip's label when it moves into the menu. */
-        const val TABS_PREFIX = "Tabs ("
+        const val MAX_SCROLL_SWIPES = 18
     }
 }

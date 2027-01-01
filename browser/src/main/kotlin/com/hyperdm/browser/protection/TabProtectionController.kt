@@ -138,6 +138,29 @@ class TabProtectionController(
         return snapshot(now)
     }
 
+    /** Records an observed subresource request (allowed or blocked) for the Page Resources inspector. */
+    fun recordResource(
+        host: String,
+        resourceType: String,
+        allowed: Boolean,
+        reason: BlockReason? = null,
+        now: Long = clock(),
+    ) {
+        if (host.isBlank()) return
+        val entry = PageResourceEvent(
+            host = host.take(253),
+            resourceType = resourceType.ifBlank { "resource" }.take(32),
+            allowed = allowed,
+            reason = reason,
+            timestamp = now,
+        )
+        update { st ->
+            st.copy(
+                recentResources = (listOf(entry) + st.recentResources).take(100),
+            )
+        }
+    }
+
     // ---------------------------------------------------------------- approval
 
     /**

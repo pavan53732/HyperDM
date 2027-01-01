@@ -344,19 +344,33 @@ object FilterRequestRecorder {
         val host = browserPolicyLabel(rawUrl) ?: return false
         val enabled = BrowserExtensionPort.filterPolicyFor(controller, site, stores).enabled
         val reqType = message.optString("type").takeIf { it.isNotBlank() }
+        val typeLabel = reqType ?: "resource"
         val rule = registry.snapshot.networkDecision(
             url = rawUrl,
             siteEnabled = enabled,
             requestType = reqType,
             sourceHost = site.value,
-        ) ?: return false
-        if (!rule.allow) {
+        )
+        if (rule != null && !rule.allow) {
+            val safeHost = host.take(253)
+            controller.recordResource(
+                host = safeHost,
+                resourceType = typeLabel,
+                allowed = false,
+                reason = BlockReason.NETWORK_REQUEST,
+            )
             controller.recordBlock(
-                BlockReason.NETWORK_REQUEST, host.take(253),
+                BlockReason.NETWORK_REQUEST, safeHost,
                 matchedRule = MatchedFilterRule(rule.sourceName, rule.original),
             )
             return true
         }
+        controller.recordResource(
+            host = host.take(253),
+            resourceType = typeLabel,
+            allowed = true,
+            reason = null,
+        )
         return false
     }
 }
