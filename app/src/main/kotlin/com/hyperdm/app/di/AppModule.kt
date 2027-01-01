@@ -176,6 +176,7 @@ object AppModule {
     @Provides
     @Singleton
     fun hyperDMBrowser(
+        @ApplicationContext context: Context,
         runtime: GeckoRuntime,
         siteControls: SiteControlStore,
         filterEngine: FilterEngineAdapter,
@@ -185,20 +186,30 @@ object AppModule {
         translationPreferences: SiteTranslationPreferences,
         userscriptEngine: UserscriptEngine,
         passwordVaultRepository: PasswordVaultRepository,
-    ): HyperDMBrowser = HyperDMBrowser(
-        runtime = runtime,
-        adRules = filterEngine,
-        navigationAdRules = filterEngine,
-        popupExceptionAllowed = { sourceSite, destinationOrigin ->
-            siteControls.isPopupExceptionAllowed(SiteKey(sourceSite), destinationOrigin)
-        },
-        protectionLevel = protectionLevel,
-        desktopModeForUrl = { url -> resolveDesktopMode(url, browserPreferences.current()) },
-        translationRegistry = translationRegistry,
-        translationPreferences = translationPreferences,
-        userscriptEngine = userscriptEngine,
-        passwordVaultRepository = passwordVaultRepository,
-    ).also { it.start() }
+    ): HyperDMBrowser {
+        val filterController = com.hyperdm.app.settings.site.FILTER_MANAGEMENT.get(context)
+        val privacyStore = com.hyperdm.browser.security.BrowserPrivacyPreferencesStore(context)
+        return HyperDMBrowser(
+            runtime = runtime,
+            adRules = com.hyperdm.browser.navigation.popup.AdRuleMatcher { request ->
+                privacyStore.state.value.adBlocking &&
+                    (filterEngine.matches(request) || filterController.liveAdapter.matches(request))
+            },
+            navigationAdRules = com.hyperdm.browser.navigation.redirect.NavigationAdRuleMatcher { url ->
+                privacyStore.state.value.adBlocking &&
+                    (filterEngine.matchesNavigationAdRule(url) || filterController.liveAdapter.matchesNavigationAdRule(url))
+            },
+            popupExceptionAllowed = { sourceSite, destinationOrigin ->
+                siteControls.isPopupExceptionAllowed(SiteKey(sourceSite), destinationOrigin)
+            },
+            protectionLevel = protectionLevel,
+            desktopModeForUrl = { url -> resolveDesktopMode(url, browserPreferences.current()) },
+            translationRegistry = translationRegistry,
+            translationPreferences = translationPreferences,
+            userscriptEngine = userscriptEngine,
+            passwordVaultRepository = passwordVaultRepository,
+        ).also { it.start() }
+    }
 
     @Provides
     @Singleton

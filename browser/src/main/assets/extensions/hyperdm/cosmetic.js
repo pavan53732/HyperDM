@@ -50,6 +50,112 @@
     });
   }
 
+  let pickerHost = null;
+  let selectedEl = null;
+  let previewHidden = false;
+  let savedOutline = '';
+
+  function clearHighlight() {
+    if (selectedEl) {
+      selectedEl.style.outline = savedOutline;
+      if (previewHidden) selectedEl.style.display = '';
+    }
+    previewHidden = false;
+  }
+
+  function selectElement(el) {
+    if (!el || el === document.documentElement || el === document.body) return;
+    if (pickerHost && pickerHost.contains(el)) return;
+    clearHighlight();
+    selectedEl = el;
+    savedOutline = el.style.outline || '';
+    el.style.outline = '2px solid #7E57C2';
+  }
+
+  function stopPicker() {
+    clearHighlight();
+    selectedEl = null;
+    pickerActive = false;
+    document.documentElement.style.cursor = '';
+    document.removeEventListener('click', onPickerClick, true);
+    if (pickerHost) {
+      pickerHost.remove();
+      pickerHost = null;
+    }
+  }
+
+  function onPickerClick(evt) {
+    if (!evt.isTrusted) return;
+    if (pickerHost && pickerHost.contains(evt.target)) return;
+    evt.preventDefault();
+    evt.stopPropagation();
+    selectElement(evt.target);
+  }
+
+  function startInteractivePicker() {
+    if (pickerActive) return;
+    pickerActive = true;
+    document.documentElement.style.cursor = 'crosshair';
+    document.addEventListener('click', onPickerClick, true);
+
+    const bar = document.createElement('div');
+    bar.id = 'hyperdm-element-picker-bar';
+    bar.style.cssText = 'position:fixed;left:12px;right:12px;bottom:16px;z-index:2147483647;background:#212121;color:#fff;padding:10px 12px;border-radius:12px;display:flex;flex-wrap:wrap;align-items:center;gap:6px;font:13px/1.3 sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.45);';
+    const info = document.createElement('span');
+    info.textContent = 'Tap an element to select it';
+    info.style.cssText = 'flex:1 1 100%;margin-bottom:4px;color:#E0E0E0;';
+    bar.appendChild(info);
+
+    const mkBtn = (label, bg, onClick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.style.cssText = `background:${bg};color:#fff;border:none;border-radius:8px;padding:6px 10px;font:600 12px sans-serif;`;
+      b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); onClick(); });
+      bar.appendChild(b);
+      return b;
+    };
+
+    mkBtn('↑ Parent', '#424242', () => {
+      if (selectedEl && selectedEl.parentElement) selectElement(selectedEl.parentElement);
+    });
+    mkBtn('↓ Child', '#424242', () => {
+      if (selectedEl && selectedEl.firstElementChild) selectElement(selectedEl.firstElementChild);
+    });
+    mkBtn('▶ Preview', '#424242', () => {
+      if (!selectedEl) return;
+      previewHidden = !previewHidden;
+      selectedEl.style.display = previewHidden ? 'none' : '';
+    });
+    mkBtn('✓ Hide', '#5E35B1', () => {
+      if (!selectedEl) return;
+      const selector = selectorFor(selectedEl);
+      const target = selectedEl;
+      stopPicker();
+      if (selector) {
+        target.style.setProperty('display', 'none', 'important');
+        if (documentQueue && !documentQueue.disconnected) {
+          void documentQueue.request('cosmetic-create', {
+            host: location.hostname,
+            selector,
+          });
+        }
+      }
+    });
+    mkBtn('✕', '#616161', () => stopPicker());
+
+    pickerHost = bar;
+    (document.body || document.documentElement).appendChild(bar);
+  }
+
+  try {
+    if (documentQueue && documentQueue.port && documentQueue.port.onMessage) {
+      documentQueue.port.onMessage.addListener(msg => {
+        if (msg && msg.type === 'start-cosmetic-picker') startInteractivePicker();
+      });
+    }
+  } catch (_) {}
+
   browser.runtime.onMessage.addListener(message => {
     if (!message) return;
     if (message.type === 'hyperdm-hide-style') applyRules(message);
@@ -63,26 +169,7 @@
         () => ({ cancel: false }),
       );
     }
-    if (message.type !== 'start-cosmetic-picker' || pickerActive) return;
-    pickerActive = true;
-    const strict = evt => {
-      if (!evt.isTrusted) return;
-      evt.preventDefault();
-      evt.stopPropagation();
-      document.removeEventListener('click', strict, true);
-      document.documentElement.style.cursor = '';
-      pickerActive = false;
-      const selector = selectorFor(evt.target);
-      const queue = documentQueue;
-      if (selector && queue && !queue.disconnected) {
-        void queue.request('cosmetic-create', {
-          host: location.hostname,
-          selector,
-        });
-      }
-    };
-    document.addEventListener('click', strict, true);
-    document.documentElement.style.cursor = 'crosshair';
+    if (message.type === 'start-cosmetic-picker') startInteractivePicker();
   });
 
   if (document.readyState === 'loading') {

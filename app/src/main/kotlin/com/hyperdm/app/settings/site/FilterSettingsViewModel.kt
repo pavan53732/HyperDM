@@ -26,14 +26,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.security.MessageDigest
 
 /** Shared, application-owned filter state; ViewModel recreation never starts a competing worker. */
-class FilterManagementController(application: Application) {
+class FilterManagementController(private val application: Application) {
     private val preferences = application.applicationContext.getSharedPreferences("hyperdm_filter_sources", Context.MODE_PRIVATE)
-    val store = FilterSubscriptionStore(object : FilterPreferenceStorage {
-        override fun read(key: String): String? = preferences.getString(key, null)
-        override fun write(key: String, value: String) { preferences.edit().putString(key, value).apply() }
-        override fun remove(key: String) { preferences.edit().remove(key).apply() }
-    })
+    val store = FilterSubscriptionStore(
+        storage = object : FilterPreferenceStorage {
+            override fun read(key: String): String? = preferences.getString(key, null)
+            override fun write(key: String, value: String) { preferences.edit().putString(key, value).apply() }
+            override fun remove(key: String) { preferences.edit().remove(key).apply() }
+        },
+        cacheStorage = FileFilterCacheStorage(java.io.File(application.filesDir, "filters")),
+    )
     val registry = BrowserFilterRegistry()
+    private val liveAdapterRef = java.util.concurrent.atomic.AtomicReference(
+        com.hyperdm.media.filter.FilterEngineAdapter(emptyList()),
+    )
+    val liveAdapter: com.hyperdm.media.filter.FilterEngineAdapter get() = liveAdapterRef.get()
     val rebuilt = SingleQueuedFilterRebuilder(
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default),
         FilterSnapshotBuilder(store, HttpSubscriptionReceiver())::invoke,
@@ -45,13 +52,30 @@ class FilterManagementController(application: Application) {
     init {
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launchProgress()
         requestRebuild()
+        FilterUpdateScheduler.sync(application, store.settings.value)
     }
     private fun kotlinx.coroutines.CoroutineScope.launchProgress() = launch {
         rebuilt.snapshot.collect { snapshot ->
+            liveAdapterRef.set(com.hyperdm.media.filter.FilterEngineAdapter(snapshot.rules))
             registry.publish(snapshot.toBrowserFilterSnapshot())
         }
     }
     fun requestRebuild() { rebuilt.requestRebuild() }
+    fun checkAutoUpdateIfDue(nowMs: Long = System.currentTimeMillis()) {
+        if (store.isAutoUpdateDue(nowMs)) requestRebuild()
+    }
+    fun saveFilterSettings(settings: com.hyperdm.media.filter.FilterSettings) {
+        val prevUseHosts = store.settings.value.useHostsToBlockWebsite
+        store.saveSettings(settings)
+        FilterUpdateScheduler.sync(application, store.settings.value)
+        message.value = FilterManagementMessage.SAVED
+        if (prevUseHosts != settings.useHostsToBlockWebsite || store.isAutoUpdateDue(System.currentTimeMillis())) {
+            requestRebuild()
+        }
+    }
+    fun addPreset(preset: com.hyperdm.media.filter.FilterPreset) {
+        add(preset.name, preset.uri)
+    }
     fun updateSource(id: String, enabled: Boolean) { store.setSourceEnabled(id, enabled); requestRebuild() }
     fun enableAll(enabled: Boolean) {
         store.sources.value.forEach { store.setSourceEnabled(it.id, enabled) }
@@ -105,6 +129,9 @@ fun com.hyperdm.media.filter.FilterSnapshot.toBrowserFilterSnapshot() = BrowserF
         sourceName = it.sourceName,
         source = it.hostPattern,
         original = it.source ?: it.hostPattern,
+        thirdPartyOnly = it.thirdPartyOnly,
+        requestType = it.requestType.name,
+        domains = it.domains,
     ) },
     cosmetic = cosmeticRules.flatMap { rule ->
         rule.domains.map { BrowserCosmeticRule(it, rule.selector, rule.source) }
@@ -116,6 +143,9 @@ enum class FilterManagementMessage { SAVED, INVALID_URL, TOO_LARGE, INVALID_RULE
 class FilterSettingsViewModel(application: Application) : AndroidViewModel(application) {
     val controller = FILTER_MANAGEMENT.get(application)
     val sources = controller.store.sources
+    val settings = controller.store.settings
+    val sourceStatuses = controller.store.sourceStatuses
+    val cachedRuleCount = controller.store.cachedRuleCount
     val manualText = controller.store.manualRules
     val cosmeticText = controller.store.cosmeticRules
     val progress = controller.rebuildProgress

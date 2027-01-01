@@ -79,4 +79,11 @@ class FilterRuleParserTest {
         assertEquals(FilterRuleCategory.SUBRESOURCE, rule?.category)
         assertEquals("cdn.media.test", rule?.hostPattern)
     }
+
+    @Test
+    fun `parses multi-host lines and strips comments while ignoring localhost`() {
+        val rules = FilterRuleParser.parseHostsEntries("0.0.0.0 localhost ad1.example.com ad2.example.com # tracker", "Hosts")
+        assertEquals(listOf("ad1.example.com", "ad2.example.com"), rules.map { it.hostPattern })
+        assertEquals(listOf(true, true), rules.map { it.isHostsEntry })
+    }
 }

@@ -124,6 +124,7 @@ function totalFromContentRange(range) {
 
 // User sniffer skips: entries are extensions ("mkv") or MIME types ("video/x-matroska").
 function shouldCapture(url, contentType, skipped) {
+  if (!globalCaptureEnabled) return false;
   const type = baseType(contentType);
   const manifestFallback = isManifestUrl(url) && (!type || GENERIC_MANIFEST_TYPES.has(type));
   if ((!isMedia(contentType) && !manifestFallback) || isStreamSegment(url, contentType) || isSegmentResponse(contentType, url)) return false;
@@ -131,8 +132,9 @@ function shouldCapture(url, contentType, skipped) {
   const extension = path.includes(".") ? path.split(".").pop() : "";
   const list = skipped || new Set();
   for (const item of list) {
-    const value = String(item).trim().toLowerCase().replace(/^\./, "");
-    if (value === extension || value === type) return false;
+    const value = String(item).trim().toLowerCase().replace(/^\./, "").replace(/\/\*$/, "");
+    if (!value) continue;
+    if (value === extension || value === type || (type && type.startsWith(value + "/"))) return false;
   }
   return true;
 }
@@ -155,6 +157,7 @@ function captureResponse(details, skipped) {
       pageHash: pageHash(details.url),
     });
   }
+  if (!globalCaptureEnabled) return false;
   const contentType = header(details.responseHeaders, "content-type");
   if (!shouldCapture(details.url, contentType, skipped)) return false;
   const range = header(details.responseHeaders, "content-range");
@@ -176,14 +179,17 @@ function captureResponse(details, skipped) {
   return true;
 }
 
+let globalCaptureEnabled = true;
+let globalSnifferSkips = new Set();
+
 browser.webRequest.onHeadersReceived.addListener(
   function (details) { return captureResponse(details, globalSnifferSkips); },
   { urls: ["<all_urls>"] },
   ["responseHeaders"]
 );
-let globalSnifferSkips = new Set();
 
 function reportPageMedia(message, sender) {
+  if (!globalCaptureEnabled) return false;
   if (!message || typeof message.url !== "string") return false;
   const url = message.url;
   if (url.length > 2048 || !/^https?:\/\//i.test(url) || isStreamSegment(url, message.contentType)) return false;
@@ -238,7 +244,31 @@ if (browser.runtime && browser.runtime.onConnect && browser.runtime.connectNativ
     try {
       nativeMutePort = browser.runtime.connectNative("hyperdm");
       nativeMutePort.onMessage.addListener(function (message) {
-        if (!message || message.kind !== "setMuted") return;
+        if (!message) return;
+        if (message.kind === "captureConfig") {
+          globalCaptureEnabled = message.enabled !== false;
+          const nextSkips = new Set();
+          if (Array.isArray(message.skipped)) {
+            for (const s of message.skipped) {
+              if (typeof s === "string" && s.trim()) nextSkips.add(s.trim().toLowerCase());
+            }
+          }
+          globalSnifferSkips = nextSkips;
+          return;
+        }
+        if (message.kind === "rescanMedia") {
+          if (browser.tabs && browser.tabs.query) {
+            browser.tabs.query({}, function (tabs) {
+              (tabs || []).forEach(function (tab) {
+                if (tab && Number.isInteger(tab.id)) {
+                  browser.tabs.sendMessage(tab.id, { kind: "rescanMedia" }).catch(function () {});
+                }
+              });
+            });
+          }
+          return;
+        }
+        if (message.kind !== "setMuted") return;
         const key = String(message.key);
         const muted = !!message.muted;
         mutedPageKeys.set(key, muted);

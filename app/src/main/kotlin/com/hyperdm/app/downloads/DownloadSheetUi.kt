@@ -153,6 +153,8 @@ fun DownloadSheetContent(
     onClearBatch: () -> Unit = {},
     onResetSelection: () -> Unit = {},
     captureControls: (@Composable () -> Unit)? = null,
+    captureEnabled: Boolean = true,
+    onEnableCapture: () -> Unit = {},
     onOpenInEditor: (videoId: String, qualityId: String) -> Unit = { _, _ -> },
 ) {
     val model = remember { DownloadSheetModel() }
@@ -262,6 +264,28 @@ fun DownloadSheetContent(
                     },
                     onClose = { closePreview(); onDismiss() },
                 )
+                if (!captureEnabled) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(com.hyperdm.app.R.string.browser_capture_paused_banner),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            )
+                            TextButton(onClick = onEnableCapture) {
+                                Text(stringResource(com.hyperdm.app.R.string.browser_capture_enable_action))
+                            }
+                        }
+                    }
+                }
                 captureControls?.invoke()
                 if (hasAnyFiles) {
                     // Convert ts -> mp4/aac toggle row (1DM Plus reference layout)

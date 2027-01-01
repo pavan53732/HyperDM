@@ -47,4 +47,39 @@ class BrowserFilterRegistryTest {
         assertNull(handler.onFilterRequest(null, "javascript:alert(1)", "https://publisher.example/"))
         assertNull(handler.onFilterRequest(null, null, null))
     }
+
+    @Test fun `abp thirdPartyOnly requestType and domains options are enforced`() {
+        val snapshot = BrowserFilterSnapshot(
+            network = listOf(
+                BrowserFilterRule(
+                    hostPattern = "tracker.example",
+                    pathPattern = null,
+                    allow = false,
+                    sourceName = "Fixture",
+                    source = "tracker.example",
+                    original = "||tracker.example^\$script,third-party,domain=news.example|~trusted.news.example",
+                    thirdPartyOnly = true,
+                    requestType = "SCRIPT",
+                    domains = listOf("news.example", "~trusted.news.example"),
+                ),
+            ),
+        )
+        // Matching third-party script on news.example -> blocked
+        assertEquals(
+            "Fixture",
+            snapshot.networkDecision("https://sub.tracker.example/a.js", true, "script", "news.example")?.sourceName,
+        )
+        // First-party request -> not blocked
+        assertNull(
+            snapshot.networkDecision("https://sub.tracker.example/a.js", true, "script", "tracker.example"),
+        )
+        // Wrong resource type -> not blocked
+        assertNull(
+            snapshot.networkDecision("https://sub.tracker.example/a.png", true, "image", "news.example"),
+        )
+        // Excluded domain -> not blocked
+        assertNull(
+            snapshot.networkDecision("https://sub.tracker.example/a.js", true, "script", "trusted.news.example"),
+        )
+    }
 }

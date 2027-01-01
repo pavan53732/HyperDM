@@ -453,7 +453,11 @@ class BrowserViewModel @Inject constructor(
                 _selectedEngine.value?.session?.permissions?.configure(preferences.permissions, siteControls)
             }
         }
-        browser.setSnifferSkip(_captureSettings.value.skippedExtensions)
+        browser.setCaptureEnabled(_captureSettings.value.captureEnabled)
+        browser.setSnifferSkip(
+            _captureSettings.value.skippedExtensions,
+            _captureSettings.value.skippedContentTypes,
+        )
         catalogs.configureSkip(_captureSettings.value.snifferSkip())
         // Memory-pressure callbacks reach the manager only once the browser exists.
         TabMemoryPressure.attach(tabManager)
@@ -517,10 +521,14 @@ class BrowserViewModel @Inject constructor(
         viewModelScope.launch {
             // Every tab keeps its own catalog: switching tabs never discards media.
             browser.observations.collect { observation ->
+                if (!_captureSettings.value.captureEnabled) return@collect
                 // Background-script messages can arrive without a sender session; attribute
                 // those to the tab the user is looking at rather than dropping the media.
-                val selectedId = tabManager.selected.value?.tabId
+                val selectedTab = tabManager.selected.value
+                val selectedId = selectedTab?.tabId
                 val tabId = observation.tabId ?: selectedId ?: return@collect
+                val tabUrl = tabManager.tabs.value.firstOrNull { it.tabId == tabId }?.url ?: selectedTab?.url.orEmpty()
+                if (isSiteCapturePaused(tabUrl)) return@collect
                 if (snifferShouldSkip(observation.url, observation.contentType)) return@collect
                 catalogs.observe(observation.copy(tabId = tabId))
                 val documentId = observation.documentId
@@ -549,8 +557,12 @@ class BrowserViewModel @Inject constructor(
             // Page-declared media (cached or inline) has no network response of its own; it is
             // catalogued as unconfirmed for the same tab.
             browser.declaredMedia.collect { observation ->
-                val selectedId = tabManager.selected.value?.tabId
+                if (!_captureSettings.value.captureEnabled) return@collect
+                val selectedTab = tabManager.selected.value
+                val selectedId = selectedTab?.tabId
                 val tabId = observation.tabId ?: selectedId ?: return@collect
+                val tabUrl = tabManager.tabs.value.firstOrNull { it.tabId == tabId }?.url ?: selectedTab?.url.orEmpty()
+                if (isSiteCapturePaused(tabUrl)) return@collect
                 if (snifferShouldSkip(observation.url, observation.contentType)) return@collect
                 catalogs.catalogFor(tabId).observeDeclared(observation.copy(tabId = tabId))
                 if (tabId == selectedId) refreshSheet()
@@ -990,9 +1002,49 @@ class BrowserViewModel @Inject constructor(
             skippedContentTypes = settings.skippedContentTypes.map { it.trim().lowercase().removeSuffix("*").removeSuffix("/") }.filter { it.isNotEmpty() }.toSet(),
         )
         capturePreferences.write(_captureSettings.value)
-        browser.setSnifferSkip(_captureSettings.value.skippedExtensions)
+        browser.setCaptureEnabled(_captureSettings.value.captureEnabled)
+        browser.setSnifferSkip(
+            _captureSettings.value.skippedExtensions,
+            _captureSettings.value.skippedContentTypes,
+        )
         catalogs.configureSkip(_captureSettings.value.snifferSkip())
         refreshSheet(scheduleRanking = false)
+    }
+
+    /** Toggles global audio/video sniffing from the browser 3-dot menu and persists the choice. */
+    fun toggleCaptureAudioVideo(): Boolean {
+        val next = !_captureSettings.value.captureEnabled
+        _captureSettings.value = _captureSettings.value.copy(captureEnabled = next)
+        capturePreferences.write(_captureSettings.value)
+        browser.setCaptureEnabled(next)
+        if (next) {
+            browser.rescanActiveMedia()
+            refreshSheet(scheduleRanking = false)
+        }
+        return next
+    }
+
+    fun isSiteCapturePaused(url: String): Boolean {
+        if (url.isBlank()) return false
+        val host = DefaultSiteKeyProvider.siteKey(url).lowercase().removeSuffix(".")
+        return host.isNotEmpty() && host in _captureSettings.value.pausedCaptureHosts
+    }
+
+    fun toggleSiteCapturePaused(): Boolean {
+        val url = _selectedEngine.value?.session?.state?.value?.url.orEmpty()
+        if (url.isBlank()) return false
+        val host = DefaultSiteKeyProvider.siteKey(url).lowercase().removeSuffix(".")
+        if (host.isEmpty()) return false
+        val current = _captureSettings.value.pausedCaptureHosts
+        val paused = host !in current
+        val nextHosts = if (paused) current + host else current - host
+        _captureSettings.value = _captureSettings.value.copy(pausedCaptureHosts = nextHosts)
+        capturePreferences.write(_captureSettings.value)
+        if (!paused && _captureSettings.value.captureEnabled) {
+            browser.rescanActiveMedia()
+            refreshSheet(scheduleRanking = false)
+        }
+        return paused
     }
 
     fun searchCaptures(query: String) {
@@ -1286,6 +1338,55 @@ class BrowserViewModel @Inject constructor(
     /** Re-evaluates expiry so an elapsed relaxation restores the previous level. */
     fun refreshProtection() {
         _selectedEngine.value?.session?.protection?.snapshot()
+    }
+
+    val blockAdsEnabled: StateFlow<Boolean> = privacy.state
+        .map { it.adBlocking }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, privacy.state.value.adBlocking)
+
+    val activeFilterSourceCount: StateFlow<Int> = filters.store.sources
+        .map { list -> list.count { it.enabled } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, filters.store.sources.value.count { it.enabled })
+
+    fun isAdblockerDisabledOnSite(url: String): Boolean {
+        if (url.isBlank()) return false
+        val site = SiteKey(DefaultSiteKeyProvider.siteKey(url))
+        val level = siteControls.stateFor(site)?.protectionLevel
+        return level == com.hyperdm.browser.protection.ProtectionLevel.RELAXED
+    }
+
+    fun toggleBlockAds(): Boolean {
+        var nextValue = true
+        privacy.update { prefs ->
+            nextValue = !prefs.adBlocking
+            prefs.copy(adBlocking = nextValue)
+        }
+        com.hyperdm.browser.protection.BrowserExtensionPort.globalFilteringEnabled = nextValue
+        com.hyperdm.browser.protection.BrowserExtensionPort.publishPrivacy()
+        return nextValue
+    }
+
+    fun toggleDisableAdblockerOnSite(): Boolean {
+        val url = _selectedEngine.value?.session?.state?.value?.url.orEmpty()
+        if (url.isBlank()) return false
+        val site = SiteKey(DefaultSiteKeyProvider.siteKey(url))
+        val currentlyDisabled = isAdblockerDisabledOnSite(url)
+        val nextLevel = if (currentlyDisabled) {
+            com.hyperdm.browser.protection.ProtectionLevel.STANDARD
+        } else {
+            com.hyperdm.browser.protection.ProtectionLevel.RELAXED
+        }
+        siteControls.setProtectionLevel(site, nextLevel)
+        _selectedEngine.value?.session?.protection?.snapshot()
+        return !currentlyDisabled
+    }
+
+    fun startHideElementPicker() {
+        val url = _selectedEngine.value?.session?.state?.value?.url.orEmpty()
+        if (url.isBlank()) return
+        com.hyperdm.browser.protection.BrowserExtensionPort.startCosmeticPicker(
+            SiteKey(DefaultSiteKeyProvider.siteKey(url)),
+        )
     }
 
     /** Launches the confirmed external destination exactly once. */

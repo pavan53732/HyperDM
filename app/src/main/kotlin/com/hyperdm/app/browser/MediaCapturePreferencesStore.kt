@@ -11,6 +11,9 @@ class MediaCapturePreferencesStore(context: Context) {
     private val preferences = context.getSharedPreferences("media_capture", Context.MODE_PRIVATE)
 
     fun read() = MediaCaptureSettings(
+        captureEnabled = preferences.getBoolean("capture_enabled", true),
+        pausedCaptureHosts = preferences.getStringSet("paused_capture_hosts", emptySet()).orEmpty()
+            .mapNotNull(::normalizeHost).toSortedSet(),
         skippedExtensions = preferences.getStringSet("extensions", emptySet()).orEmpty().toSortedSet(),
         skippedContentTypes = preferences.getStringSet("types", emptySet()).orEmpty().toSortedSet(),
         showPageTitle = preferences.getBoolean("title", true),
@@ -26,6 +29,8 @@ class MediaCapturePreferencesStore(context: Context) {
 
     fun write(settings: MediaCaptureSettings) {
         preferences.edit()
+            .putBoolean("capture_enabled", settings.captureEnabled)
+            .putStringSet("paused_capture_hosts", settings.pausedCaptureHosts.mapNotNull(::normalizeHost).toSet())
             .putStringSet("extensions", settings.skippedExtensions)
             .putStringSet("types", settings.skippedContentTypes)
             .putInt("media", settings.filter.mediaType.ordinal)
@@ -37,6 +42,9 @@ class MediaCapturePreferencesStore(context: Context) {
             .putBoolean("title", settings.showPageTitle)
             .apply()
     }
+
+    private fun normalizeHost(host: String): String? =
+        host.trim().lowercase().removeSuffix(".").takeIf { it.isNotEmpty() && it.length <= 253 }
 
     private fun Int.limit() = takeIf { it in 0..86400 }
     private fun Float.positiveLimit() = if (isFinite() && this >= 0f) toDouble() else null

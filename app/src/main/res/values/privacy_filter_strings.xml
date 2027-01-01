@@ -86,4 +86,14 @@
     <string name="privacy_clear_on_exit_unavailable">Clear-on-exit is not yet implemented. No automatic wipe is enabled.</string>
     <string name="protection_blocked_count">%1$d blocked events on this page</string>
     <string name="webrtc_unavailable">WebRTC blocking is not supported by the inspected GeckoView public API. No block is currently applied.</string>
+    <string name="filter_settings_title">Filter settings</string>
+    <string name="filter_use_hosts_block">Use hosts entry to block entire website</string>
+    <string name="filter_enable_auto_update">Enable filter auto update</string>
+    <string name="filter_auto_update_interval">Auto update interval (days)</string>
+    <string name="filter_download_parts">Number of parts</string>
+    <string name="filter_total_rules">Active compiled rules: %1$d</string>
+    <string name="filter_source_rules">%1$d rules</string>
+    <string name="filter_source_cached_fallback">%1$d rules (cached fallback)</string>
+    <string name="filter_presets_title">Recommended hosts &amp; filter lists</string>
+    <string name="filter_preset_added">Added</string>
 </resources>

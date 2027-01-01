@@ -105,4 +105,14 @@
     <string name="search_engine_label">Search engine</string>
     <string name="search_open_link">Open link</string>
     <string name="search_suggestions_label">Address suggestions</string>
+    <string name="browser_capture_audio_video">Capture audio/video</string>
+    <string name="browser_capture_enabled_toast">Audio/video capture enabled</string>
+    <string name="browser_capture_paused_toast">Audio/video capture paused</string>
+    <string name="browser_download_media_paused">Audio/video capture is paused</string>
+    <string name="browser_capture_paused_banner">Audio/video capture is paused. New media on pages will not be detected.</string>
+    <string name="browser_capture_enable_action">Enable</string>
+    <string name="browser_block_ads">Block Ads</string>
+    <string name="browser_disable_adblocker_site">Disable Adblocker on this website</string>
+    <string name="browser_hide_element">Hide element</string>
+    <string name="browser_manage_adblock_filters">Manage adblock hosts &amp; filters</string>
 </resources>

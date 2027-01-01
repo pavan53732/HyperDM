@@ -17,6 +17,7 @@ data class FilterRule(
     val requestType: ResourceType = ResourceType.OTHER,
     val thirdPartyOnly: Boolean = false,
     val domains: List<String> = emptyList(),
+    val isHostsEntry: Boolean = false,
 ) {
     val action: FilterAction get() = if (exception) FilterAction.ALLOW else FilterAction.BLOCK
 }

@@ -1,0 +1,116 @@
+# Windows Workstation Verification & Build Handoff
+
+Use this runbook on the Windows workstation after syncing changes made in the cloud environment.  
+All rules in [`AGENTS.md`](../AGENTS.md) apply: **physical phone `ZA223MZ5LX` only** (never an emulator), **clean reinstall per build**, **no `pm clear`**, and **commit only when the user explicitly asks**.
+
+---
+
+## 1. Environment Setup (PowerShell)
+
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Microsoft\jdk-21.0.9.10-hotspot"
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$adb = "$env:ANDROID_HOME\platform-tools\adb.exe"
+```
+
+Verify the toolchain and connected device before running any build or test:
+
+```powershell
+.\gradlew.bat --version
+& $adb devices -l
+```
+
+Expected:
+- Gradle `9.9.4` on JDK `21`
+- Only `ZA223MZ5LX` listed as `device` (not `offline` or `unauthorized`). If unavailable, stop and report the blocker.
+
+---
+
+## 2. Run Full JVM Unit Test Suites
+
+Run all six modules before building the APK:
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :browser:testDebugUnitTest :media:testDebugUnitTest :downloads:testDebugUnitTest :storage:testDebugUnitTest :core:testDebugUnitTest --offline --max-workers=1
+```
+
+If dependencies are not yet cached offline, omit `--offline` on the first run.  
+All six suites must exit `0`. Record per-module test counts and pay special attention to:
+- `com.hyperdm.media.filter.FilterRuleParserTest` (including multi-host hosts-file parsing)
+- `com.hyperdm.media.filter.FilterSubscriptionStoreTest` (including `FilterSettings` persistence, clamping, auto-update due logic, and per-source `setSourceEnabled`)
+
+---
+
+## 3. Build Debug APK
+
+```powershell
+.\gradlew.bat :app:assembleDebug
+```
+
+Confirm the ABI-split APK exists:
+- `app\build\outputs\apk\debug\app-arm64-v8a-debug.apk`
+
+---
+
+## 4. Clean Reinstall & Launch on `ZA223MZ5LX`
+
+Serialize phone access (one agent at a time). Uninstall the previous install, install the fresh `arm64-v8a` APK with `-g`, and launch `MainActivity`:
+
+```powershell
+& $adb -s ZA223MZ5LX uninstall com.hyperdm.app
+& $adb -s ZA223MZ5LX install -g app\build\outputs\apk\debug\app-arm64-v8a-debug.apk
+& $adb -s ZA223MZ5LX shell am start -W -n com.hyperdm.app/.MainActivity
+```
+
+Confirm `am start -W` prints `Status: ok`.
+
+---
+
+## 5. Run Instrumentation Tests (if test APK changed or full regression requested)
+
+```powershell
+.\gradlew.bat :app:assembleDebugAndroidTest
+& $adb -s ZA223MZ5LX install -g app\build\outputs\apk\androidTest\debug\app-debug-androidTest.apk
+& $adb -s ZA223MZ5LX shell am instrument -w -r -e class com.hyperdm.app.downloads.DirectMp4FlowTest com.hyperdm.app/androidx.test.runner.AndroidJUnitRunner
+```
+
+---
+
+## 6. End-to-End Feature Verification on `ZA223MZ5LX`
+
+Verify the latest cloud changes on the freshly installed build:
+
+### A. Capture audio/video toggle (3-dot menu + downloader icon + Download Sheet → sniffer gate)
+1. Open the built-in browser and open the `⋮` overflow menu.
+2. Confirm **Capture audio/video** appears as a checkbox toggle row and is **checked** by default.
+3. Uncheck **Capture audio/video** (confirm toast: *Audio/video capture paused*).
+   - Confirm the toolbar **downloader icon** dims (`0.45f` alpha) and hides its count badge.
+   - Navigate to a page with video/audio and verify new media is **not** captured/sniffed into the download sheet.
+4. Tap the **downloader icon** to open the Download Sheet:
+   - Confirm the **Audio/video capture is paused** banner appears with a 1-tap **Enable** button.
+   - Also expand **Filters** and confirm the **Capture audio/video** switch reflects the paused state (`MediaCapturePreferencesStore`).
+   - Tap **Enable** (or re-check it in the `⋮` menu), confirm the downloader icon returns to full brightness, and confirm `rescanMedia` + media capture resume without needing a manual page reload.
+5. Also verify `skippedContentTypes` and `skippedExtensions` in **CaptureFilterControls** filter out both network and DOM-declared (`pageMedia`) observations.
+
+### B. Manage adblock hosts & filters + Block Ads + Hide element
+1. In the browser `⋮` menu, verify **Block Ads** (with active source count badge), **Disable Adblocker on this website**, **Hide element**, and **Manage adblock hosts & filters** all appear and work.
+2. Toggle **Block Ads** off/on and **Disable Adblocker on this website** on/off, confirming state persists and updates site protection.
+3. Tap **Hide element** on a loaded page, select an element, test **↑ Parent / ↓ Child / ▶ Preview / ✓ Hide**, and confirm the hidden rule is saved and persists on reload.
+4. Open **Manage adblock hosts & filters**:
+   - Confirm **Active compiled rules** count and **Filter settings** action (gear icon + button) are visible.
+   - Open **Filter settings** and verify `Use hosts entry to block entire website`, `Enable filter auto update`, `Auto update interval (days)` (default `7`), and `Number of parts` (default `4`) persist across Save & reopen.
+   - Add a recommended preset (e.g., *StevenBlack Unified Hosts* or *AdGuard DNS Filter*), tap **Rebuild filters**, and verify per-source rule counts appear without crashing (and caches are stored under `filesDir/filters/`, not `SharedPreferences`).
+   - Verify toggling one source's switch does **not** flip other sources.
+   - With `Use hosts entry to block entire website` enabled, add a test host rule (`0.0.0.0 ads.example.test` in Manual rules), rebuild, and verify both subresource requests and top-level navigation to `ads.example.test` are blocked via `HyperDMBrowser`.
+
+---
+
+## 7. Required Evidence to Report
+
+Before marking any task done, record:
+- Gradle version & JVM version (`.\gradlew.bat --version`)
+- Unit test exit codes and per-module counts
+- `:app:assembleDebug` exit status and APK path (`app-arm64-v8a-debug.apk`)
+- `adb` uninstall, `install -g`, and `am start -W` (`Status: ok`) output on `ZA223MZ5LX`
+- Instrumentation and manual feature verification results
+- Redacted logcat only (never include raw media URLs, signed parameters, credentials, cookies, or page contents)

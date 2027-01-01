@@ -44,6 +44,37 @@ class FilterSubscriptionStoreTest {
         assertEquals("||ads.example^\n", store.manualRules.value)
         assertEquals(null, store.cachedText("builtin"))
     }
+
+    @Test fun `filter settings persist clamp and compute auto update due`() {
+        val storage = MemoryFilterPreferenceStorage()
+        val store = FilterSubscriptionStore(storage)
+        store.saveSettings(
+            FilterSettings(
+                useHostsToBlockWebsite = false,
+                autoUpdateEnabled = true,
+                autoUpdateIntervalDays = 999,
+                downloadParts = 32,
+                lastAutoUpdateEpochMs = 1_000_000L,
+            ),
+        )
+        val restored = FilterSubscriptionStore(storage)
+        assertEquals(false, restored.settings.value.useHostsToBlockWebsite)
+        assertEquals(true, restored.settings.value.autoUpdateEnabled)
+        assertEquals(365, restored.settings.value.autoUpdateIntervalDays)
+        assertEquals(16, restored.settings.value.downloadParts)
+        assertTrue(!restored.isAutoUpdateDue(1_000_000L + 86_400_000L))
+        assertTrue(restored.isAutoUpdateDue(1_000_000L + 365L * 86_400_000L))
+        restored.resetDefaults()
+        assertEquals(FilterSettings(), restored.settings.value)
+    }
+
+    @Test fun `setSourceEnabled only updates matching subscription id`() {
+        val store = FilterSubscriptionStore(MemoryFilterPreferenceStorage())
+        val added = store.addSubscription("Hosts", "https://filters.example/hosts.txt") as FilterEditResult.Added
+        store.setSourceEnabled(added.id, false)
+        assertTrue(store.sources.value.first { it.id == "builtin" }.enabled)
+        assertTrue(!store.sources.value.first { it.id == added.id }.enabled)
+    }
 }
 
 class MemoryFilterPreferenceStorage : FilterPreferenceStorage {

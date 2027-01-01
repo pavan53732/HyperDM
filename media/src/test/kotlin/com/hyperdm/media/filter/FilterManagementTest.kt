@@ -72,4 +72,28 @@ class FilterManagementTest {
         assertEquals("subscription unavailable", rebuilder.progress.value.error)
         assertFalse(rebuilder.progress.value.running)
     }
+
+    @Test fun `hosts entries promote to document rules when useHostsToBlockWebsite is enabled`() = runTest {
+        val store = FilterSubscriptionStore(MemoryFilterPreferenceStorage())
+        val added = store.addSubscription("Hosts", "https://filters.example/hosts.txt") as FilterEditResult.Added
+        store.saveSettings(FilterSettings(useHostsToBlockWebsite = true, downloadParts = 6))
+        var receivedParts = 0
+        val receiver = object : SubscriptionReceiver {
+            override suspend fun receive(source: FilterSubscription): String = ""
+            override suspend fun receive(source: FilterSubscription, parts: Int): String {
+                receivedParts = parts
+                return "0.0.0.0 ads.example.test tracker.example.test"
+            }
+        }
+        val builder = FilterSnapshotBuilder(store, receiver)
+        val snapshot = builder {}
+        assertEquals(6, receivedParts)
+        assertTrue(snapshot.rules.any { it.hostPattern == "ads.example.test" && it.category == FilterRuleCategory.DOCUMENT })
+        assertTrue(snapshot.rules.any { it.hostPattern == "tracker.example.test" && it.category == FilterRuleCategory.SUBRESOURCE })
+        assertEquals(2, store.sourceStatuses.value[added.id]?.ruleCount)
+
+        store.saveSettings(FilterSettings(useHostsToBlockWebsite = false, downloadParts = 6))
+        val subresourceOnly = builder {}
+        assertFalse(subresourceOnly.rules.any { it.category == FilterRuleCategory.DOCUMENT })
+    }
 }

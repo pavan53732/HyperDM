@@ -86,6 +86,10 @@ fun CaptureFilterControls(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.browser_capture_audio_video), Modifier.weight(1f))
+            Switch(checked = settings.captureEnabled, onCheckedChange = { onSettings(settings.copy(captureEnabled = it)) })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.capture_page_titles), Modifier.weight(1f))
             Switch(checked = settings.showPageTitle, onCheckedChange = { onSettings(settings.copy(showPageTitle = it)) })
         }

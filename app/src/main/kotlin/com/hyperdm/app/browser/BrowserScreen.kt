@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -201,6 +202,8 @@ fun BrowserScreen(
     val page by viewModel.selectedPage.collectAsStateWithLifecycle()
     val sheetState by viewModel.sheetState.collectAsStateWithLifecycle()
     val captureSettings by viewModel.captureSettings.collectAsStateWithLifecycle()
+    val blockAdsEnabled by viewModel.blockAdsEnabled.collectAsStateWithLifecycle()
+    val activeFilterSourceCount by viewModel.activeFilterSourceCount.collectAsStateWithLifecycle()
     val captureSearch by viewModel.captureSearch.collectAsStateWithLifecycle()
     val videoReady by viewModel.videoReady.collectAsStateWithLifecycle()
     val revealed by viewModel.revealed.collectAsStateWithLifecycle()
@@ -625,6 +628,23 @@ fun BrowserScreen(
                 },
                 currentTitle = selected?.title.orEmpty(),
                 capturedLinks = sheetState.videos.flatMap { g -> g.qualities.map { it.url } },
+                captureAudioVideo = captureSettings.captureEnabled &&
+                    !viewModel.isSiteCapturePaused(selected?.url.orEmpty()),
+                onToggleCaptureAudioVideo = {
+                    val enabled = viewModel.toggleCaptureAudioVideo()
+                    android.widget.Toast.makeText(
+                        context,
+                        if (enabled) R.string.browser_capture_enabled_toast else R.string.browser_capture_paused_toast,
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                },
+                blockAdsEnabled = blockAdsEnabled,
+                activeFilterSourceCount = activeFilterSourceCount,
+                adblockerDisabledOnSite = viewModel.isAdblockerDisabledOnSite(selected?.url.orEmpty()) ||
+                    protection?.relaxed == true,
+                onToggleBlockAds = { viewModel.toggleBlockAds() },
+                onToggleDisableAdblockerOnSite = { viewModel.toggleDisableAdblockerOnSite() },
+                onHideElement = { viewModel.startHideElementPicker() },
                 expandedState = browserMenuExpanded,
             )
             if (!layout.isBottom && addressFocused) {
@@ -1015,6 +1035,21 @@ fun BrowserScreen(
             captureControls = {
                 CaptureFilterControls(captureSettings, captureSearch, viewModel::searchCaptures, viewModel::setCaptureSettings)
             },
+            captureEnabled = captureSettings.captureEnabled &&
+                !viewModel.isSiteCapturePaused(selected?.url.orEmpty()),
+            onEnableCapture = {
+                val url = selected?.url.orEmpty()
+                if (!captureSettings.captureEnabled) {
+                    viewModel.toggleCaptureAudioVideo()
+                } else if (viewModel.isSiteCapturePaused(url)) {
+                    viewModel.toggleSiteCapturePaused()
+                }
+                android.widget.Toast.makeText(
+                    context,
+                    R.string.browser_capture_enabled_toast,
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            },
             batchSelectedIds = batchSelected,
             onToggleBatch = { viewModel.toggleBatchLink(it) },
             onConfirmBatch = { viewModel.confirmBatchLinks() },
@@ -1148,6 +1183,14 @@ private fun BrowserToolbar(
     capturedLinks: List<String> = emptyList(),
     onOpenLinkGrabber: () -> Unit = {},
     onOpenSavedPages: () -> Unit = {},
+    captureAudioVideo: Boolean = true,
+    onToggleCaptureAudioVideo: () -> Unit = {},
+    blockAdsEnabled: Boolean = true,
+    activeFilterSourceCount: Int = 0,
+    adblockerDisabledOnSite: Boolean = false,
+    onToggleBlockAds: () -> Unit = {},
+    onToggleDisableAdblockerOnSite: () -> Unit = {},
+    onHideElement: () -> Unit = {},
     expandedState: MutableState<Boolean>,
 ) {
     Surface(
@@ -1223,11 +1266,13 @@ private fun BrowserToolbar(
                             ToolbarIconButton(
                                 onClick = onDownload,
                                 icon = Icons.Filled.Download,
-                                contentDescription = stringResource(
-                                    R.string.browser_download_media,
-                                    downloadCount,
-                                ),
-                                badgeCount = downloadCount,
+                                contentDescription = if (captureAudioVideo) {
+                                    stringResource(R.string.browser_download_media, downloadCount)
+                                } else {
+                                    stringResource(R.string.browser_download_media_paused)
+                                },
+                                badgeCount = if (captureAudioVideo) downloadCount else 0,
+                                dimmed = !captureAudioVideo,
                             )
                             BrowserOverflowMenu(
                                 reloadEnabled = reloadEnabled,
@@ -1271,6 +1316,14 @@ private fun BrowserToolbar(
                                 capturedLinks = capturedLinks,
                                 onOpenLinkGrabber = onOpenLinkGrabber,
                                 onOpenSavedPages = onOpenSavedPages,
+                                captureAudioVideo = captureAudioVideo,
+                                onToggleCaptureAudioVideo = onToggleCaptureAudioVideo,
+                                blockAdsEnabled = blockAdsEnabled,
+                                activeFilterSourceCount = activeFilterSourceCount,
+                                adblockerDisabledOnSite = adblockerDisabledOnSite,
+                                onToggleBlockAds = onToggleBlockAds,
+                                onToggleDisableAdblockerOnSite = onToggleDisableAdblockerOnSite,
+                                onHideElement = onHideElement,
                                 expandedState = expandedState,
                             )
                         }
@@ -1374,13 +1427,18 @@ private fun ToolbarIconButton(
     contentDescription: String,
     enabled: Boolean = true,
     badgeCount: Int = 0,
+    dimmed: Boolean = false,
 ) {
     IconButton(
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.size(48.dp),
         colors = IconButtonDefaults.iconButtonColors(
-            contentColor = HyperDMSemanticColors.onToolbar,
+            contentColor = if (dimmed) {
+                HyperDMSemanticColors.onToolbar.copy(alpha = 0.45f)
+            } else {
+                HyperDMSemanticColors.onToolbar
+            },
             disabledContentColor = HyperDMSemanticColors.onToolbar.copy(alpha = 0.38f),
         ),
     ) {
@@ -1657,6 +1715,14 @@ private fun BrowserOverflowMenu(
     capturedLinks: List<String> = emptyList(),
     onOpenLinkGrabber: () -> Unit = {},
     onOpenSavedPages: () -> Unit = {},
+    captureAudioVideo: Boolean = true,
+    onToggleCaptureAudioVideo: () -> Unit = {},
+    blockAdsEnabled: Boolean = true,
+    activeFilterSourceCount: Int = 0,
+    adblockerDisabledOnSite: Boolean = false,
+    onToggleBlockAds: () -> Unit = {},
+    onToggleDisableAdblockerOnSite: () -> Unit = {},
+    onHideElement: () -> Unit = {},
     expandedState: MutableState<Boolean>,
 ) {
     var expanded by expandedState
@@ -1728,6 +1794,36 @@ private fun BrowserOverflowMenu(
             OverflowItem(stringResource(R.string.browser_clipboard_links)) {
                 expanded = false
                 onOpenClipboardLinks()
+            }
+            OverflowToggleItem(
+                label = stringResource(R.string.browser_block_ads),
+                checked = blockAdsEnabled,
+                badgeCount = activeFilterSourceCount,
+            ) {
+                expanded = false
+                onToggleBlockAds()
+            }
+            OverflowToggleItem(
+                label = stringResource(R.string.browser_disable_adblocker_site),
+                checked = adblockerDisabledOnSite,
+                enabled = currentUrl.isNotBlank(),
+            ) {
+                expanded = false
+                onToggleDisableAdblockerOnSite()
+            }
+            OverflowItem(
+                stringResource(R.string.browser_hide_element),
+                enabled = currentUrl.isNotBlank(),
+            ) {
+                expanded = false
+                onHideElement()
+            }
+            OverflowToggleItem(
+                label = stringResource(R.string.browser_capture_audio_video),
+                checked = captureAudioVideo,
+            ) {
+                expanded = false
+                onToggleCaptureAudioVideo()
             }
             OverflowItem(stringResource(R.string.browser_page_resources)) {
                 expanded = false
@@ -1891,7 +1987,7 @@ private fun BrowserOverflowMenu(
                 expanded = false
                 onOpenPrivacy()
             }
-            OverflowItem(stringResource(R.string.filter_manage)) {
+            OverflowItem(stringResource(R.string.browser_manage_adblock_filters)) {
                 expanded = false
                 onManageFilters()
             }
@@ -1912,6 +2008,35 @@ private fun OverflowItem(label: String, enabled: Boolean = true, onClick: () -> 
     DropdownMenuItem(
         text = { Text(label, style = MaterialTheme.typography.bodyMedium) },
         onClick = onClick,
+        enabled = enabled,
+    )
+}
+
+@Composable
+private fun OverflowToggleItem(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    badgeCount: Int = 0,
+    onToggle: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f, fill = false))
+                if (badgeCount > 0) {
+                    Spacer(Modifier.width(6.dp))
+                    Badge { Text(badgeCount.toString()) }
+                }
+            }
+        },
+        trailingIcon = {
+            Checkbox(
+                checked = checked,
+                onCheckedChange = null,
+            )
+        },
+        onClick = onToggle,
         enabled = enabled,
     )
 }

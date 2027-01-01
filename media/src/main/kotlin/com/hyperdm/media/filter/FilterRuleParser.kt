@@ -41,15 +41,45 @@ object FilterRuleParser {
         )
     }
 
-    private fun parseHostsLine(line: String, sourceName: String): FilterRule? {
-        val line = line.trim().substringBefore('#')
-        val tokens = line.split(Regex("\\s+"))
-        val host = when {
-            tokens.size == 1 && tokens[0].contains('.') -> tokens[0]
-            tokens.size == 2 && tokens[0] in setOf("0.0.0.0", "127.0.0.1", "::", "::1") -> tokens[1]
-            else -> return null
+    private fun parseHostsLine(line: String, sourceName: String): FilterRule? =
+        parseHostsEntries(line, sourceName).firstOrNull()
+
+    /** Parses one or more hostnames from a hosts-file line (e.g. `0.0.0.0 ad1.com ad2.com # comment`). */
+    fun parseHostsEntries(rawLine: String, sourceName: String = "Synthetic"): List<FilterRule> {
+        val cleaned = rawLine.trim().substringBefore('#').trim()
+        if (cleaned.isEmpty()) return emptyList()
+        val tokens = cleaned.split(Regex("\\s+"))
+        val hostTokens = when {
+            tokens.size == 1 && tokens[0].contains('.') -> listOf(tokens[0])
+            tokens.size >= 2 && tokens[0] in HOSTS_IP_PREFIXES -> tokens.drop(1)
+            else -> return emptyList()
         }
-        if (host.equals("localhost", true) || host.isEmpty() || host.any { !it.isLetterOrDigit() && it !in ".-" }) return null
-        return FilterRule(FilterRuleCategory.SUBRESOURCE, host, source = line, sourceName = sourceName)
+        return hostTokens.mapNotNull { rawHost ->
+            val host = rawHost.lowercase().removeSuffix(".")
+            if (host in IGNORED_HOSTS || host.isEmpty() || '.' !in host ||
+                host.any { !it.isLetterOrDigit() && it !in ".-" }
+            ) {
+                null
+            } else {
+                FilterRule(
+                    category = FilterRuleCategory.SUBRESOURCE,
+                    hostPattern = host,
+                    source = cleaned,
+                    sourceName = sourceName,
+                    isHostsEntry = true,
+                )
+            }
+        }
     }
+
+    private val HOSTS_IP_PREFIXES = setOf("0.0.0.0", "127.0.0.1", "::", "::1")
+    private val IGNORED_HOSTS = setOf(
+        "localhost",
+        "localhost.localdomain",
+        "local",
+        "broadcasthost",
+        "ip6-localhost",
+        "ip6-loopback",
+        "0.0.0.0",
+    )
 }

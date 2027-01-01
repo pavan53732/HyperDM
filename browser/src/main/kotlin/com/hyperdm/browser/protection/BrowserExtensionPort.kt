@@ -103,6 +103,17 @@ object BrowserExtensionPort {
         }
     }
 
+    /** Triggers the interactive cosmetic element picker on connected ports for [site]. */
+    @Synchronized fun startCosmeticPicker(site: SiteKey) {
+        val msg = JSONObject().put("type", "start-cosmetic-picker")
+        ports.toList().forEach { candidate ->
+            val conn = connections[candidate]?.invoke() ?: return@forEach
+            if (conn.site() == site) {
+                runCatching { candidate.postMessage(msg) }.onFailure { disconnect(candidate) }
+            }
+        }
+    }
+
     private fun onHideRule(message: JSONObject, port: WebExtension.Port) {
         val connection = connectionFor(port)?.takeIf { port.sender.session != null } ?: return
         val host = message.optString("host").trim().lowercase().removeSuffix(".")
@@ -226,7 +237,13 @@ object FilterRequestRecorder {
         if (rawUrl.isBlank() || rawUrl.length > 8192) return false
         val host = browserPolicyLabel(rawUrl) ?: return false
         val enabled = BrowserExtensionPort.filterPolicyFor(controller, site, stores).enabled
-        val rule = registry.snapshot.networkDecision(rawUrl, enabled) ?: return false
+        val reqType = message.optString("type").takeIf { it.isNotBlank() }
+        val rule = registry.snapshot.networkDecision(
+            url = rawUrl,
+            siteEnabled = enabled,
+            requestType = reqType,
+            sourceHost = site.value,
+        ) ?: return false
         if (!rule.allow) {
             controller.recordBlock(
                 BlockReason.NETWORK_REQUEST, host.take(253),

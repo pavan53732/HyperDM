@@ -13,6 +13,9 @@ data class BrowserFilterRule(
     val sourceName: String,
     val source: String?,
     val original: String,
+    val thirdPartyOnly: Boolean = false,
+    val requestType: String? = null,
+    val domains: List<String> = emptyList(),
 )
 
 data class BrowserCosmeticRule(val host: String, val selector: String, val sourceName: String)
@@ -21,18 +24,126 @@ data class BrowserFilterSnapshot(
     val network: List<BrowserFilterRule> = emptyList(),
     val cosmetic: List<BrowserCosmeticRule> = emptyList(),
 ) {
-    fun networkDecision(url: String, siteEnabled: Boolean): BrowserFilterRule? {
+    private val exactHostBlocks: Map<String, List<BrowserFilterRule>>
+    private val exactHostAllows: Map<String, List<BrowserFilterRule>>
+    private val wildcardRules: List<BrowserFilterRule>
+
+    init {
+        val blocks = HashMap<String, MutableList<BrowserFilterRule>>()
+        val allows = HashMap<String, MutableList<BrowserFilterRule>>()
+        val wildcards = ArrayList<BrowserFilterRule>()
+        for (rule in network) {
+            if (rule.hostPattern.contains('*')) {
+                wildcards.add(rule)
+            } else {
+                val bare = rule.hostPattern.removePrefix("||").removeSuffix("^").lowercase().removeSuffix(".")
+                val target = if (rule.allow) allows else blocks
+                target.getOrPut(bare) { ArrayList(1) }.add(rule)
+            }
+        }
+        exactHostBlocks = blocks
+        exactHostAllows = allows
+        wildcardRules = wildcards
+    }
+
+    fun networkDecision(url: String, siteEnabled: Boolean): BrowserFilterRule? =
+        networkDecision(url, siteEnabled, requestType = null, sourceHost = null)
+
+    fun networkDecision(
+        url: String,
+        siteEnabled: Boolean,
+        requestType: String? = null,
+        sourceHost: String? = null,
+    ): BrowserFilterRule? {
         if (!siteEnabled) return null
         val uri = try { URI(url) } catch (_: java.net.URISyntaxException) { return null }
         if (uri.scheme?.lowercase() !in setOf("http", "https") || uri.host == null) return null
-        val rules = network.filter { hostMatches(uri.host, it.hostPattern) && pathMatches(uri.rawPath.orEmpty(), it.pathPattern) }
-        return rules.lastOrNull { it.allow } ?: rules.lastOrNull { !it.allow }
+        val host = uri.host.lowercase().removeSuffix(".")
+        val path = uri.rawPath.orEmpty()
+
+        // O(label count) lookup for exact/suffix host rules, checking allow rules before block rules.
+        var allowMatch: BrowserFilterRule? = null
+        var blockMatch: BrowserFilterRule? = null
+        var cursor: String? = host
+        while (cursor != null && cursor.isNotEmpty()) {
+            exactHostAllows[cursor]?.forEach { rule ->
+                if (pathMatches(path, rule.pathPattern) && abpOptionsMatch(rule, host, requestType, sourceHost)) {
+                    allowMatch = rule
+                }
+            }
+            if (allowMatch == null) {
+                exactHostBlocks[cursor]?.forEach { rule ->
+                    if (pathMatches(path, rule.pathPattern) && abpOptionsMatch(rule, host, requestType, sourceHost)) {
+                        blockMatch = rule
+                    }
+                }
+            }
+            val dot = cursor.indexOf('.')
+            cursor = if (dot >= 0 && dot + 1 < cursor.length) cursor.substring(dot + 1) else null
+        }
+
+        if (wildcardRules.isNotEmpty()) {
+            for (rule in wildcardRules) {
+                if (hostMatches(host, rule.hostPattern) &&
+                    pathMatches(path, rule.pathPattern) &&
+                    abpOptionsMatch(rule, host, requestType, sourceHost)
+                ) {
+                    if (rule.allow) allowMatch = rule else blockMatch = rule
+                }
+            }
+        }
+
+        return allowMatch ?: blockMatch
     }
 
     fun cssFor(host: String): String = cosmetic
         .filter { host == it.host || host.endsWith(".${it.host}") }
         .joinToString(",") { it.selector }
         .let { if (it.isEmpty()) "" else "$it { display: none !important; visibility: hidden !important; }" }
+
+    private fun abpOptionsMatch(
+        rule: BrowserFilterRule,
+        destHost: String,
+        reqType: String?,
+        sourceHost: String?,
+    ): Boolean {
+        val src = sourceHost?.lowercase()?.removeSuffix(".")
+        if (rule.thirdPartyOnly && src != null && src.isNotEmpty()) {
+            val sameSite = destHost == src || destHost.endsWith(".$src") || src.endsWith(".$destHost")
+            if (sameSite) return false
+        }
+        val expectedType = rule.requestType?.uppercase()
+        if (expectedType != null && expectedType != "OTHER" && reqType != null) {
+            val mapped = mapRequestType(reqType)
+            if (mapped != null && mapped != expectedType) return false
+        }
+        if (rule.domains.isNotEmpty() && src != null && src.isNotEmpty()) {
+            var hasPositive = false
+            var matchedPositive = false
+            for (entry in rule.domains) {
+                val neg = entry.startsWith("~")
+                val dom = (if (neg) entry.drop(1) else entry).lowercase().removeSuffix(".")
+                if (dom.isEmpty()) continue
+                val hit = src == dom || src.endsWith(".$dom")
+                if (neg) {
+                    if (hit) return false
+                } else {
+                    hasPositive = true
+                    if (hit) matchedPositive = true
+                }
+            }
+            if (hasPositive && !matchedPositive) return false
+        }
+        return true
+    }
+
+    private fun mapRequestType(raw: String): String? = when (raw.lowercase()) {
+        "main_document", "main_frame", "sub_frame" -> "DOCUMENT"
+        "script" -> "SCRIPT"
+        "image", "imageset" -> "IMAGE"
+        "media" -> "VIDEO"
+        else -> null
+    }
 
     private fun hostMatches(host: String, pattern: String): Boolean {
         val normalized = host.lowercase().removeSuffix(".")

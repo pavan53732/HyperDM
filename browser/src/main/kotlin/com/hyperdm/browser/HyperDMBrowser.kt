@@ -110,6 +110,9 @@ class HyperDMBrowser(
     private var builtInExtension: WebExtension? = null
     private val observerReady = CompletableDeferred<Unit>()
     private var skippedExtensions = emptySet<String>()
+    private var skippedContentTypes = emptySet<String>()
+    @Volatile
+    private var captureEnabled: Boolean = true
 
     /** Native endpoint for the translate.js port, owned by [translationEngine]. */
     private val translateBridge = TranslatePortBridge()
@@ -126,9 +129,35 @@ class HyperDMBrowser(
             .also { translateBridge.engine = it }
     }
 
-    /** Applies user-selected extension skips before any native candidate is emitted. */
-    fun setSnifferSkip(extensions: Set<String>) {
+    /** Applies user-selected extension and content-type skips before any native candidate is emitted. */
+    fun setSnifferSkip(extensions: Set<String>, contentTypes: Set<String> = emptySet()) {
         skippedExtensions = extensions.map { it.lowercase().trim().removePrefix(".") }.filter { it.length in 1..40 }.toSet()
+        skippedContentTypes = contentTypes.map { it.lowercase().trim().removeSuffix("*").removeSuffix("/") }.filter { it.length in 1..80 }.toSet()
+        postCaptureConfig()
+    }
+
+    /** Enables or pauses audio/video sniffing across browser tabs. */
+    fun setCaptureEnabled(enabled: Boolean) {
+        captureEnabled = enabled
+        postCaptureConfig()
+    }
+
+    /** Asks content scripts on active tabs to re-scan DOM media elements after capture is resumed. */
+    fun rescanActiveMedia() {
+        val port = synchronized(extensionLock) { extensionPort } ?: return
+        val message = JSONObject().put("kind", "rescanMedia")
+        runCatching { port.postMessage(message) }
+    }
+
+    private fun postCaptureConfig() {
+        val port = synchronized(extensionLock) { extensionPort } ?: return
+        val combinedSkips = org.json.JSONArray()
+        (skippedExtensions + skippedContentTypes).forEach { combinedSkips.put(it) }
+        val message = JSONObject()
+            .put("kind", "captureConfig")
+            .put("enabled", captureEnabled)
+            .put("skipped", combinedSkips)
+        runCatching { port.postMessage(message) }
     }
 
     private var installationStarted = false
@@ -188,6 +217,7 @@ class HyperDMBrowser(
                             return
                         }
                         BrowserExtensionPort.onConnect(port, browserScope, ::connectionFor)
+                        postCaptureConfig()
                         // Re-assert active mute state after an extension background restart.
                         mutedUrls.forEach { (url, muted) ->
                             if (muted) postMute(url, muted = true)
@@ -459,11 +489,17 @@ class HyperDMBrowser(
         message: JSONObject,
         tabId: String?,
     ): com.hyperdm.core.media.MediaObservation? {
+        if (!captureEnabled) return null
         if (message.opt("kind") != "media") return null
         val url = message.opt("url") as? String ?: return null
         if (android.net.Uri.parse(url).scheme !in listOf("http", "https")) return null
+        val contentType = message.opt("contentType") as? String
+        val normalizedType = contentType?.substringBefore(';')?.trim()?.lowercase()
+        if (normalizedType != null && skippedContentTypes.any { normalizedType == it || normalizedType.startsWith("$it/") }) {
+            return null
+        }
         if (!com.hyperdm.browser.observation.ResponseMetadata.isDownloadableVideo(
-                url, message.opt("contentType") as? String, skippedExtensions,
+                url, contentType, skippedExtensions,
             )
         ) return null
         return com.hyperdm.browser.observation.MediaObservationMapper.map(
@@ -491,13 +527,25 @@ class HyperDMBrowser(
     private fun toDeclaredObservation(
         message: JSONObject,
         tabId: String?,
-    ): com.hyperdm.core.media.MediaObservation? = PageMediaMapper.map(
-        url = message.opt("url") as? String,
-        contentType = message.opt("contentType") as? String,
-        element = message.opt("element") as? String,
-        documentId = message.opt("documentId") as? String,
-        tabId = tabId,
-    )
+    ): com.hyperdm.core.media.MediaObservation? {
+        if (!captureEnabled) return null
+        val url = message.opt("url") as? String ?: return null
+        val contentType = message.opt("contentType") as? String
+        val normalizedType = contentType?.substringBefore(';')?.trim()?.lowercase()
+        if (normalizedType != null && skippedContentTypes.any { normalizedType == it || normalizedType.startsWith("$it/") }) {
+            return null
+        }
+        val path = runCatching { android.net.Uri.parse(url).path.orEmpty().lowercase() }.getOrDefault("")
+        val ext = path.substringAfterLast('.', "").takeIf { '.' in path }
+        if (ext != null && ext in skippedExtensions) return null
+        return PageMediaMapper.map(
+            url = url,
+            contentType = contentType,
+            element = message.opt("element") as? String,
+            documentId = message.opt("documentId") as? String,
+            tabId = tabId,
+        )
+    }
 
     companion object {
         private const val TAG = "HyperDMBrowser"

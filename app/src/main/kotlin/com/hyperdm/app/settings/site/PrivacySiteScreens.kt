@@ -169,6 +169,9 @@ class PrivacySettingsViewModel(application: Application) : AndroidViewModel(appl
     val vm = remember { FilterSettingsViewModel(application) }
     val c = vm.controller
     val sources by c.store.sources.collectAsState()
+    val settings by vm.settings.collectAsState()
+    val sourceStatuses by vm.sourceStatuses.collectAsState()
+    val cachedRuleCount by vm.cachedRuleCount.collectAsState()
     val progress by c.rebuildProgress.collectAsState()
     val message by c.message.collectAsState()
     var tab by remember { mutableIntStateOf(0) }
@@ -177,6 +180,7 @@ class PrivacySettingsViewModel(application: Application) : AndroidViewModel(appl
     var name by remember { mutableStateOf("") }; var url by remember { mutableStateOf("") }
     var host by remember { mutableStateOf("") }; var selector by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf<Boolean?>(null) }
+    var showFilterSettings by remember { mutableStateOf(false) }
     val import = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { vm.importDocument(it, subscription = tab != 2) }
     }
@@ -184,26 +188,77 @@ class PrivacySettingsViewModel(application: Application) : AndroidViewModel(appl
         uri?.let { vm.exportDocument(it, subscription = tab != 2) }
     }
     val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(Unit) { c.checkAutoUpdateIfDue() }
     message?.let {
         val text = stringResource(when (it) { FilterManagementMessage.SAVED -> R.string.filter_saved; FilterManagementMessage.INVALID_URL -> R.string.filter_invalid_url; FilterManagementMessage.TOO_LARGE -> R.string.filter_too_large; FilterManagementMessage.INVALID_RULE -> R.string.filter_invalid_rule; FilterManagementMessage.CLEARED -> R.string.cache_clear_done; FilterManagementMessage.RESET -> R.string.done })
         LaunchedEffect(it) { snackbar.showSnackbar(text); c.consumeMessage() }
     }
-    Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.filter_manage)) }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.Close, stringResource(R.string.close)) } }) }, snackbarHost = { SnackbarHost(snackbar) }) { padding ->
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.filter_manage)) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.Close, stringResource(R.string.close)) } },
+                actions = {
+                    IconButton(onClick = { showFilterSettings = true }) {
+                        Icon(Icons.Default.Settings, stringResource(R.string.filter_settings_title))
+                    }
+                },
+            )
+        },
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { padding ->
         Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            listOf(R.string.filters_title, R.string.manual_filter_title, R.string.filter_hide_elements_title).forEachIndexed { i, res ->
-                FilterChip(selected = tab == i, onClick = { tab = i }, label = { Text(stringResource(res)) }, modifier = Modifier.padding(end = 8.dp))
+            Row {
+                listOf(R.string.filters_title, R.string.manual_filter_title, R.string.filter_hide_elements_title).forEachIndexed { i, res ->
+                    FilterChip(selected = tab == i, onClick = { tab = i }, label = { Text(stringResource(res)) }, modifier = Modifier.padding(end = 8.dp))
+                }
             }
             if (progress.running) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             Text(stringResource(R.string.filter_rebuild_progress, progress.completedSources, progress.totalSources))
+            Text(stringResource(R.string.filter_total_rules, cachedRuleCount), style = MaterialTheme.typography.bodySmall)
             progress.error?.let { Text(stringResource(R.string.filter_build_failed), color = MaterialTheme.colorScheme.error) }
-            Button(onClick = c::requestRebuild) { Text(stringResource(R.string.filter_rebuild)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = c::requestRebuild) { Text(stringResource(R.string.filter_rebuild)) }
+                OutlinedButton(onClick = { showFilterSettings = true }) { Text(stringResource(R.string.filter_settings_title)) }
+            }
             if (tab == 0) {
                 Row { Button({ confirm = false }) { Text(stringResource(R.string.cache_clear)) }; TextButton({ confirm = true }) { Text(stringResource(R.string.restore_defaults)) } }
-                sources.forEach { source -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(source.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis); Switch(source.enabled, { c.updateSource(source.id, it) }); if (source.id != "builtin") IconButton({ c.remove(source.id) }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) } } }
+                sources.forEach { source ->
+                    val status = sourceStatuses[source.id]
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(source.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (status != null) {
+                                Text(
+                                    stringResource(
+                                        if (status.lastError != null) R.string.filter_source_cached_fallback else R.string.filter_source_rules,
+                                        status.ruleCount,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (status.lastError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Switch(source.enabled, { c.updateSource(source.id, it) })
+                        if (source.id != "builtin") IconButton({ c.remove(source.id) }) { Icon(Icons.Default.Delete, stringResource(R.string.delete)) }
+                    }
+                }
                 Row { TextButton({ c.enableAll(true) }) { Text(stringResource(R.string.filter_enable_all)) }; TextButton({ c.enableAll(false) }) { Text(stringResource(R.string.filter_disable_all)) } }
+                HorizontalDivider()
+                Text(stringResource(R.string.filter_presets_title), style = MaterialTheme.typography.titleSmall)
+                com.hyperdm.media.filter.FilterSubscriptionStore.presets().forEach { preset ->
+                    val alreadyAdded = sources.any { it.uri.equals(preset.uri, ignoreCase = true) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(preset.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        TextButton(onClick = { c.addPreset(preset) }, enabled = !alreadyAdded) {
+                            Text(stringResource(if (alreadyAdded) R.string.filter_preset_added else R.string.filter_add))
+                        }
+                    }
+                }
+                HorizontalDivider()
                 OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.filter_source_name)) }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(url, { url = it }, label = { Text(stringResource(R.string.filter_subscription_url)) }, modifier = Modifier.fillMaxWidth())
-                Button({ c.add(name, url) }) { Text(stringResource(R.string.filter_add)) }
+                Button({ c.add(name, url); name = ""; url = "" }) { Text(stringResource(R.string.filter_add)) }
                 TextButton({ tab = 2 }) { Text(stringResource(R.string.filter_hide_elements_tip)) }
             } else if (tab == 1) {
                 OutlinedTextField(manual, { manual = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 260.dp), label = { Text(stringResource(R.string.manual_filter_default_hint)) })
@@ -218,6 +273,16 @@ class PrivacySettingsViewModel(application: Application) : AndroidViewModel(appl
                 Row { Button({ c.saveCosmetic(text = cosmetics) }) { Text(stringResource(R.string.filter_save)) }; TextButton({ export.launch("hyperdm-hide-elements.txt") }) { Text(stringResource(R.string.filter_export)) }; TextButton({ import.launch(arrayOf("text/plain")) }) { Text(stringResource(R.string.import_filters)) } }
             }
         }
+    }
+    if (showFilterSettings) {
+        FilterSettingsDialog(
+            initial = settings,
+            onDismiss = { showFilterSettings = false },
+            onSave = { next ->
+                c.saveFilterSettings(next)
+                showFilterSettings = false
+            },
+        )
     }
     if (confirm == null) return
     val reset = confirm ?: return
@@ -236,6 +301,78 @@ class PrivacySettingsViewModel(application: Application) : AndroidViewModel(appl
             Text(stringResource(
                 if (reset) R.string.restore_defaults_confirmation else R.string.cache_clear_confirmation,
             ))
+        },
+    )
+}
+
+@Composable
+private fun FilterSettingsDialog(
+    initial: com.hyperdm.media.filter.FilterSettings,
+    onDismiss: () -> Unit,
+    onSave: (com.hyperdm.media.filter.FilterSettings) -> Unit,
+) {
+    var useHosts by remember(initial) { mutableStateOf(initial.useHostsToBlockWebsite) }
+    var autoUpdate by remember(initial) { mutableStateOf(initial.autoUpdateEnabled) }
+    var intervalText by remember(initial) { mutableStateOf(initial.autoUpdateIntervalDays.toString()) }
+    var partsText by remember(initial) { mutableStateOf(initial.downloadParts.toString()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.filter_settings_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.filter_use_hosts_block), Modifier.weight(1f).padding(end = 8.dp))
+                    Checkbox(checked = useHosts, onCheckedChange = { useHosts = it })
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.filter_enable_auto_update), Modifier.weight(1f).padding(end = 8.dp))
+                    Checkbox(checked = autoUpdate, onCheckedChange = { autoUpdate = it })
+                }
+                OutlinedTextField(
+                    value = intervalText,
+                    onValueChange = { value -> intervalText = value.filter { it.isDigit() }.take(3) },
+                    label = { Text(stringResource(R.string.filter_auto_update_interval)) },
+                    enabled = autoUpdate,
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = partsText,
+                    onValueChange = { value -> partsText = value.filter { it.isDigit() }.take(2) },
+                    label = { Text(stringResource(R.string.filter_download_parts)) },
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(
+                    initial.copy(
+                        useHostsToBlockWebsite = useHosts,
+                        autoUpdateEnabled = autoUpdate,
+                        autoUpdateIntervalDays = intervalText.toIntOrNull() ?: initial.autoUpdateIntervalDays,
+                        downloadParts = partsText.toIntOrNull() ?: initial.downloadParts,
+                    ).clamped(),
+                )
+            }) { Text(stringResource(R.string.filter_save)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         },
     )
 }

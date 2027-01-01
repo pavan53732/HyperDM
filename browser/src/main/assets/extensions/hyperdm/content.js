@@ -320,5 +320,17 @@
   }
   window.addEventListener("pageshow", scan);
   window.addEventListener("load", scan, { once: true });
+  try {
+    if (browser.runtime && browser.runtime.onMessage) {
+      browser.runtime.onMessage.addListener(function (message) {
+        if (message && message.kind === "rescanMedia") {
+          reported.clear();
+          scan();
+        }
+      });
+    }
+  } catch (e) {
+    // Ignore if runtime messaging is unavailable.
+  }
   startObserver();
 })();
