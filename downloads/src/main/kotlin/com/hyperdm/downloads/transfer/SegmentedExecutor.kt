@@ -134,17 +134,17 @@ class SegmentedExecutor(
             coroutineScope {
                 rest.forEach { index ->
                     async {
-                        semaphore.withPermit {
-                            val attempt = fetchWithRetries(
+                        val attempt = semaphore.withPermit {
+                            fetchWithRetries(
                                 segmented.requests[index],
                                 checkpoint.stagingFile(index),
                             )
-                            if (!attempt.success) throw SegmentFailure(index, attempt)
-                            if (!byteRange) gates.getValue(predecessor.getValue(index)).await()
-                            committer.commit(index, segmented.requests[index], checkpoint.stagingFile(index))
-                            gates.getValue(index).complete(Unit)
-                            progress.report(committer.downloaded(), estimate)
                         }
+                        if (!attempt.success) throw SegmentFailure(index, attempt)
+                        if (!byteRange) gates.getValue(predecessor.getValue(index)).await()
+                        committer.commit(index, segmented.requests[index], checkpoint.stagingFile(index))
+                        gates.getValue(index).complete(Unit)
+                        progress.report(committer.downloaded(), estimate)
                     }
                 }
             }
@@ -228,19 +228,24 @@ class SegmentedExecutor(
         private val minIntervalMs: Long = PROGRESS_MIN_INTERVAL_MS,
         private val minBytes: Long = PROGRESS_MIN_BYTES,
     ) {
+        private val lock = Any()
         private var lastReportedAt = 0L
         private var lastReportedBytes = -1L
 
         suspend fun report(downloaded: Long, total: Long, force: Boolean = false) {
-            val now = System.nanoTime() / 1_000_000L
-            val due = force ||
-                lastReportedBytes < 0 ||
-                downloaded - lastReportedBytes >= minBytes ||
-                now - lastReportedAt >= minIntervalMs
-            if (!due) return
-            lastReportedAt = now
-            lastReportedBytes = downloaded
-            onProgress(downloaded, total)
+            val shouldEmit = synchronized(lock) {
+                val now = System.nanoTime() / 1_000_000L
+                val due = force ||
+                    lastReportedBytes < 0 ||
+                    downloaded - lastReportedBytes >= minBytes ||
+                    now - lastReportedAt >= minIntervalMs
+                if (due) {
+                    lastReportedAt = now
+                    lastReportedBytes = downloaded
+                }
+                due
+            }
+            if (shouldEmit) onProgress(downloaded, total)
         }
     }
 
