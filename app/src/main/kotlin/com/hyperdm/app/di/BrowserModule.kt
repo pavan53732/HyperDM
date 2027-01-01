@@ -44,6 +44,7 @@ import com.hyperdm.storage.preferences.DataStoreBrowserPreferences
 import com.hyperdm.storage.preferences.DataStoreDetectionPreferences
 import com.hyperdm.storage.preferences.DataStoreSearchPreferences
 import com.hyperdm.storage.savedpages.RoomSavedPageStore
+import com.hyperdm.storage.tabs.RoomTabStore
 import com.hyperdm.storage.tabs.FileTabStore
 import dagger.EntryPoint
 import dagger.Module
@@ -76,6 +77,9 @@ object BrowserModule {
     // synthetic ruleset is used deliberately and no network call is made until a verified
     // list URL is configured here.
     private const val FILTER_RULES_URL = ""
+
+    /** Fallback physical RAM when the platform cannot report it (mid-range device assumption). */
+    private const val FALLBACK_TOTAL_RAM_MB = 6144L
 
     @Provides
     @Singleton
@@ -195,30 +199,72 @@ object BrowserModule {
     fun protectionLevelSource(siteControls: SiteControlStore): SiteProtectionLevelSource =
         ProtectionLevelHook(tabProtection = { null }, siteControls = siteControls)
 
+    /**
+     * Wave 2 media catalog registry. The cap bounds how many per-tab catalogs stay resident so
+     * a long browsing session cannot grow the catalog map without limit.
+     */
     @Provides
     @Singleton
-    fun mediaCatalogRegistry(): MediaCatalogRegistry = MediaCatalogRegistry()
+    fun mediaCatalogRegistry(): MediaCatalogRegistry = MediaCatalogRegistry(maxCatalogs = 64)
 
+    /**
+     * Wave 2 durable tab store.
+     *
+     * The legacy `open_tabs.txt` file is imported once, off the main thread, when the durable
+     * table is still empty. The import is best effort: a failure leaves the legacy file
+     * untouched so a later launch can retry, and the durable store simply starts empty.
+     */
     @Provides
     @Singleton
-    fun tabStore(@ApplicationContext context: Context): TabStore =
-        FileTabStore(File(context.filesDir, "open_tabs.txt"))
+    fun tabStore(
+        @ApplicationContext context: Context,
+        roomTabStore: RoomTabStore,
+    ): TabStore {
+        val legacyFile = File(context.filesDir, "open_tabs.txt")
+        if (legacyFile.exists()) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                try {
+                    val legacy = FileTabStore(legacyFile)
+                    roomTabStore.importLegacyIfEmpty(legacy.loadOrdinaryTabs())
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Migration is best effort. The legacy file is deliberately not deleted:
+                    // a failed import must never destroy the user's tab list.
+                }
+            }
+        }
+        return roomTabStore
+    }
 
     /**
      * App-wide tab manager. Its scope uses the main dispatcher (not `Main.immediate`) because
      * the scheduler starts loads synchronously from inside the manager's lock; launching on
      * immediate would re-enter the manager before that lock is released.
+     *
+     * Renderer and load bounds are derived from the device's physical RAM so a low-memory
+     * phone keeps only the selected tab resident while a large device keeps a full strip warm.
      */
     @Provides
     @Singleton
     fun tabManager(
+        @ApplicationContext context: Context,
         browser: HyperDMBrowser,
         tabStore: TabStore,
         registry: TabRegistry,
     ): TabManager {
+        val am = context.getSystemService(android.app.ActivityManager::class.java)
+        val memInfo = android.app.ActivityManager.MemoryInfo()
+        val totalRamMb = if (am != null) {
+            am.getMemoryInfo(memInfo)
+            memInfo.totalMem / (1024L * 1024L)
+        } else {
+            FALLBACK_TOTAL_RAM_MB
+        }
+        val isLowRam = am?.isLowRamDevice == true
         // One budget for both the manager's leases and the factory's pooled sessions, so the
         // real Gecko session count can never exceed maxLiveSessions.
-        val limits = TabLimits()
+        val limits = TabLimits.forDeviceRamMb(totalRamMb, isLowRam)
         return TabManager(
             engineFactory = GeckoTabEngineFactory(browser, poolSize = limits.maxLiveSessions),
             tabStore = tabStore,

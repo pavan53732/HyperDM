@@ -93,4 +93,19 @@ object DatabaseModule {
     @Singleton
     fun userscriptStore(db: HyperDatabase): UserscriptStore =
         RoomUserscriptStore(db.userscriptDao())
+
+    /**
+     * Wave 2 durable tab metadata store. Private tabs are filtered out inside the store, so
+     * nothing private can reach the table through this binding.
+     */
+    @Provides
+    @Singleton
+    fun roomTabStore(db: HyperDatabase): com.hyperdm.storage.tabs.RoomTabStore =
+        com.hyperdm.storage.tabs.RoomTabStore(db.tabPersistenceDao())
+
+    /** Wave 2 per-tab media cache, sharing the tab persistence DAO with [roomTabStore]. */
+    @Provides
+    @Singleton
+    fun roomTabMediaCache(db: HyperDatabase): com.hyperdm.storage.tabs.RoomTabMediaCache =
+        com.hyperdm.storage.tabs.RoomTabMediaCache(db.tabPersistenceDao())
 }

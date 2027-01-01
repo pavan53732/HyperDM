@@ -148,6 +148,7 @@ class BrowserViewModel @Inject constructor(
     private val autofillPromptVaultPort: com.hyperdm.app.features.vault.AutofillPromptVaultPort,
     private val autofillNeverPromptStore: com.hyperdm.app.features.vault.AutofillNeverPromptStore,
     private val filters: com.hyperdm.app.settings.site.FilterManagementController,
+    private val tabMediaCache: com.hyperdm.storage.tabs.RoomTabMediaCache,
 ) : AndroidViewModel(application) {
 
     private val discovery = com.hyperdm.media.discovery.DiscoveryStore()
@@ -247,6 +248,14 @@ class BrowserViewModel @Inject constructor(
 
     private val lastDocumentByTab = HashMap<String, String?>()
     private val probeJobs = mutableMapOf<String, Job>()
+
+    /** Cached media count per tab, filled only when a tab's live catalog was evicted. */
+    private val hydratedMediaCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    private val _cachedMediaCount = MutableStateFlow(0)
+
+    /** Media rows restored from Room for the selected tab when its live catalog is empty. */
+    val cachedMediaCount: StateFlow<Int> = _cachedMediaCount.asStateFlow()
 
     /** Every tab record (virtualized by the UI; at most [TabLimits.maxTabs]). */
     val tabs: StateFlow<List<TabEntry>> = tabManager.entries
@@ -520,6 +529,8 @@ class BrowserViewModel @Inject constructor(
                 if (isSiteCapturePaused(tabUrl)) return@collect
                 if (snifferShouldSkip(detectionPrefs, observation.url, observation.contentType)) return@collect
                 catalogs.observe(observation.copy(tabId = tabId))
+                // Wave 2 (part B): every tab, foreground or background, is cached in Room.
+                persistTabMedia(tabId, observation)
                 val documentId = observation.documentId
                 if (documentId != null && lastDocumentByTab[tabId] != documentId) {
                     // A new document: discard probe and manifest state for the old one.
@@ -554,6 +565,8 @@ class BrowserViewModel @Inject constructor(
                 if (isSiteCapturePaused(tabUrl)) return@collect
                 if (snifferShouldSkip(detectionPrefs, observation.url, observation.contentType)) return@collect
                 catalogs.catalogFor(tabId).observeDeclared(observation.copy(tabId = tabId))
+                // Wave 2 (part B): declared media is cached for any tab, not just the selected one.
+                persistTabMedia(tabId, observation)
                 if (tabId == selectedId) refreshSheet()
             }
         }
@@ -561,9 +574,12 @@ class BrowserViewModel @Inject constructor(
             tabManager.selected
                 .map { it?.tabId }
                 .distinctUntilChanged()
-                .collect {
+                .collect { tabId ->
                     // A preview belongs to the tab that opened it.
                     _contextPreview.value = null
+                    _cachedMediaCount.value = 0
+                    // Wave 2 (part B): a recycled renderer leaves an empty catalog behind.
+                    if (tabId != null) hydrateTabMediaIfEvicted(tabId)
                     refreshSheet()
                 }
         }
@@ -592,6 +608,95 @@ class BrowserViewModel @Inject constructor(
                     previous = ids
                     catalogs.prune(ids)
                 }
+        }
+    }
+
+    // ------------------------------------------------------------------ tab media cache
+
+    /**
+     * Wave 2 (part B): mirrors one captured media item into the Room-backed per-tab cache so a
+     * tab's media survives a restart or a renderer recycle.
+     *
+     * Best effort: a failed write never interrupts capture, and nothing here logs the URL,
+     * cookies or tokens. [com.hyperdm.storage.tabs.CachedTabMedia] redacts its own toString().
+     */
+    private fun persistTabMedia(tabId: String, observation: com.hyperdm.media.MediaObservation) {
+        val url = observation.url
+        if (url.isBlank()) return
+        val title = tabManager.entries.value.firstOrNull { it.tabId == tabId }?.title
+            ?.takeIf { it.isNotBlank() }
+            ?: com.hyperdm.core.network.UrlRedaction.hostLabel(url).ifBlank { "Media" }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                tabMediaCache.put(
+                    com.hyperdm.storage.tabs.CachedTabMedia(
+                        id = "$tabId:${url.hashCode()}",
+                        tabId = tabId,
+                        url = url,
+                        title = title,
+                        mimeType = observation.contentType,
+                        qualityLabel = null,
+                        referrer = null,
+                    ),
+                )
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // Cache writes are best effort; the failure payload is never logged.
+            }
+        }
+    }
+
+    /**
+     * Wave 2 (part B): restores the per-tab media count from Room when the tab's live catalog
+     * was evicted or its renderer was recycled.
+     *
+     * Only the count is hydrated: the sheet keeps rendering live candidates, so no
+     * [com.hyperdm.downloads.sheet.SheetCandidate] is synthesized here and no URL is logged.
+     */
+    private fun hydrateTabMediaIfEvicted(tabId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val live = catalogs.active(tabId)?.candidates?.value
+                if (!live.isNullOrEmpty()) {
+                    hydratedMediaCache.remove(tabId)
+                    publishCachedMediaCount(tabId, 0)
+                    return@launch
+                }
+                val known = hydratedMediaCache[tabId]
+                if (known != null) {
+                    publishCachedMediaCount(tabId, known)
+                    return@launch
+                }
+                val cached = tabMediaCache.getForTab(tabId)
+                hydratedMediaCache[tabId] = cached.size
+                publishCachedMediaCount(tabId, cached.size)
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // Hydration is best effort; never surface or log cached media URLs.
+            }
+        }
+    }
+
+    private fun publishCachedMediaCount(tabId: String, count: Int) {
+        if (tabManager.selected.value?.tabId == tabId) _cachedMediaCount.value = count
+    }
+
+    /** Drops the Room-backed media rows of tabs that no longer exist. */
+    private suspend fun deleteCachedMedia(tabIds: Collection<String>) {
+        if (tabIds.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            tabIds.forEach { id ->
+                try {
+                    tabMediaCache.deleteForTab(id)
+                } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    // Best effort: a failed delete must not block closing the tab.
+                }
+                hydratedMediaCache.remove(id)
+            }
         }
     }
 
@@ -769,16 +874,28 @@ class BrowserViewModel @Inject constructor(
     }
 
     fun closeTab(tabId: String) {
-        viewModelScope.launch { tabManager.closeTabs(listOf(tabId)) }
+        viewModelScope.launch {
+            tabManager.closeTabs(listOf(tabId))
+            deleteCachedMedia(listOf(tabId))
+        }
     }
 
     fun closeTabs(tabIds: Collection<String>) {
         if (tabIds.isEmpty()) return
-        viewModelScope.launch { tabManager.closeTabs(tabIds) }
+        val ids = tabIds.toList()
+        viewModelScope.launch {
+            tabManager.closeTabs(ids)
+            deleteCachedMedia(ids)
+        }
     }
 
     fun closeAllTabs() {
-        viewModelScope.launch { tabManager.closeAll() }
+        viewModelScope.launch {
+            // Capture the ids before closing: the entries flow is empty afterwards.
+            val ids = tabManager.entries.value.map { it.tabId }
+            tabManager.closeAll()
+            deleteCachedMedia(ids)
+        }
     }
 
     /** Restores the last closed tab batch (Undo snackbar action). */
@@ -1105,7 +1222,11 @@ class BrowserViewModel @Inject constructor(
 
     // ---------------------------------------------------------------------------- downloads
 
-    fun openSheet() { _sheetOpen.value = true }
+    fun openSheet() {
+        _sheetOpen.value = true
+        // Wave 2 (part B): the sheet may open on a tab whose catalog was evicted.
+        tabManager.selected.value?.tabId?.let { hydrateTabMediaIfEvicted(it) }
+    }
 
     fun closeSheet() = hideSheet()
 

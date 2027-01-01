@@ -112,6 +112,12 @@ class HyperDMApp : Application() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) TabMemoryPressure.trimMemory()
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            // RUNNING_CRITICAL is the last warning before the process is killed: it also drains
+            // pooled Gecko sessions, not just the inactive tabs' renderers.
+            TabMemoryPressure.trimMemory(
+                critical = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+            )
+        }
     }
 }
