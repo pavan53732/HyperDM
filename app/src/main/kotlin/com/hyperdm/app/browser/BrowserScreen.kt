@@ -273,6 +273,7 @@ fun BrowserScreen(
     val searchProfile by viewModel.activeSearchProfile.collectAsStateWithLifecycle()
     val shellPreferences by viewModel.shellPreferences.collectAsStateWithLifecycle()
     val recentlyClosed by viewModel.recentlyClosed.collectAsStateWithLifecycle()
+    val tabMediaCounts by viewModel.tabMediaCounts.collectAsStateWithLifecycle()
     val cloudflareFix by viewModel.cloudflareFix.collectAsStateWithLifecycle()
     val cloudflareDetected = com.hyperdm.browser.chrome.CloudflareHelper.isCloudflareChallenge(
         com.hyperdm.browser.chrome.CloudflarePageInput(
@@ -1474,6 +1475,7 @@ fun BrowserScreen(
         onForward = { viewModel.goForward() },
         onNewTab = { viewModel.newTab(privateTab = false) },
         onOpenFullTabSwitcher = onOpenTabs,
+        mediaCounts = tabMediaCounts,
     )
 
     pageSourceHtml?.let { html ->

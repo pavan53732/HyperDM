@@ -68,6 +68,15 @@ class RoomTabMediaCacheTest {
             emit(countMediaForTab(tabId))
         }
 
+        override fun observeAllMediaCounts(): Flow<List<TabMediaCount>> = flow {
+            emit(
+                media.values
+                    .groupingBy { it.tabId }
+                    .eachCount()
+                    .map { (tabId, count) -> TabMediaCount(tabId = tabId, count = count) },
+            )
+        }
+
         override suspend fun deleteMediaForTab(tabId: String) {
             media.entries.removeAll { it.value.tabId == tabId }
         }
@@ -140,6 +149,37 @@ class RoomTabMediaCacheTest {
         assertEquals(5, cache.observeCountForTab("tab-a").first())
         assertEquals(5, cache.getForTab("tab-a").size)
         assertEquals(listOf("tab-a", "tab-b"), dao.getTabIdsWithMedia())
+    }
+
+    @Test
+    fun observeAllTabMediaCountsEmitsPerTabCounts() = runBlocking {
+        val dao = FakeTabPersistenceDao()
+        val cache = RoomTabMediaCache(dao)
+
+        cache.putAll(
+            (0 until 4).map {
+                CachedTabMedia(id = "m-a-$it", tabId = "tab-a", url = "https://cdn.example.com/a$it.mp4", title = "A$it")
+            },
+        )
+        cache.putAll(
+            (0 until 2).map {
+                CachedTabMedia(id = "m-b-$it", tabId = "tab-b", url = "https://cdn.example.com/b$it.mp4", title = "B$it")
+            },
+        )
+        cache.put(
+            CachedTabMedia(id = "m-c-0", tabId = "tab-c", url = "https://cdn.example.com/c0.mp4", title = "C0"),
+        )
+
+        assertEquals(
+            mapOf("tab-a" to 4, "tab-b" to 2, "tab-c" to 1),
+            cache.observeAllTabMediaCounts().first(),
+        )
+
+        cache.deleteForTab("tab-b")
+        assertEquals(
+            mapOf("tab-a" to 4, "tab-c" to 1),
+            cache.observeAllTabMediaCounts().first(),
+        )
     }
 
     @Test

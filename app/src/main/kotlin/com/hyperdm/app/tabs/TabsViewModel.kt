@@ -26,6 +26,7 @@ import javax.inject.Inject
 class TabsViewModel @Inject constructor(
     private val tabManager: TabManager,
     browserPreferences: BrowserPreferencesProvider,
+    tabMediaCache: com.hyperdm.storage.tabs.RoomTabMediaCache,
 ) : ViewModel() {
 
     /** Every tab record (at most [com.hyperdm.browser.tabs.TabLimits.maxTabs]). */
@@ -51,6 +52,19 @@ class TabsViewModel @Inject constructor(
 
     /** Recently closed tabs kept in memory, newest first. */
     val recentlyClosed: StateFlow<List<ClosedTab>> = tabManager.recentlyClosedTabs
+
+    /**
+     * Per-tab count of media rows persisted in Room, keyed by tab id.
+     *
+     * One grouped query feeds every row's badge, so a 1,000-tab session costs a single
+     * observation. Only counts are exposed; no URL, cookie or token leaves the cache.
+     */
+    val tabMediaCounts: StateFlow<Map<String, Int>> = tabMediaCache.observeAllTabMediaCounts()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyMap(),
+        )
 
     /** Tab lifecycle events (close batches feed the Undo snackbar). */
     val tabEvents = tabManager.events

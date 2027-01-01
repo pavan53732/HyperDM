@@ -8,6 +8,17 @@ import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 /**
+ * Per-tab media row count, projected straight from `tab_media_cache`.
+ *
+ * Carries no URL, title or referrer: only the tab id and how many media rows it owns, so it is
+ * safe to surface in the tab switcher and the tabs drawer.
+ */
+data class TabMediaCount(
+    val tabId: String,
+    val count: Int,
+)
+
+/**
  * Data access for the Wave 1 tab persistence tables: `tab_records` and `tab_media_cache`.
  *
  * Only ordinary tab metadata is ever written here; private tabs are filtered out by
@@ -57,6 +68,10 @@ interface TabPersistenceDao {
 
     @Query("SELECT COUNT(*) FROM tab_media_cache WHERE tabId = :tabId")
     fun observeMediaCountForTab(tabId: String): Flow<Int>
+
+    /** One grouped count per tab that owns media, for the tab-switcher badges. */
+    @Query("SELECT tabId, COUNT(*) AS count FROM tab_media_cache GROUP BY tabId")
+    fun observeAllMediaCounts(): Flow<List<TabMediaCount>>
 
     @Query("DELETE FROM tab_media_cache WHERE tabId = :tabId")
     suspend fun deleteMediaForTab(tabId: String)

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
@@ -127,6 +128,7 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
     val selectedTabId by viewModel.selectedTabId.collectAsStateWithLifecycle()
     val reverseOrder by viewModel.reverseOrder.collectAsStateWithLifecycle()
     val recentlyClosed by viewModel.recentlyClosed.collectAsStateWithLifecycle()
+    val tabMediaCounts by viewModel.tabMediaCounts.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
@@ -370,6 +372,7 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                             isSelected = tab.tabId == selectedTabId,
                             selectionMode = selectionMode,
                             checked = tab.tabId in selectedIds,
+                            mediaCount = tabMediaCounts[tab.tabId] ?: 0,
                             reorderEnabled = !selectionMode && query.isBlank() && tabs.size > 1,
                             dragModifier = Modifier.pointerInput(
                                 tab.tabId,
@@ -764,6 +767,7 @@ private fun TabRow(
     isSelected: Boolean,
     selectionMode: Boolean,
     checked: Boolean,
+    mediaCount: Int,
     reorderEnabled: Boolean,
     dragModifier: Modifier,
     onSelect: () -> Unit,
@@ -904,6 +908,10 @@ private fun TabRow(
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.End) {
                 StateBadge(state = tab.state, progress = tab.progress)
+                if (mediaCount > 0) {
+                    Spacer(Modifier.height(4.dp))
+                    MediaReadyBadge(count = mediaCount)
+                }
                 if (!selectionMode) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (reorderEnabled) {
@@ -955,6 +963,38 @@ private fun TabRow(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Compact "N media ready" pill for a row whose tab owns cached media.
+ *
+ * The count is the only data shown: the cache never exposes a URL, cookie or token, and the
+ * icon is decorative because the number is already readable text.
+ */
+@Composable
+private fun MediaReadyBadge(count: Int) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shape = MaterialTheme.shapes.extraSmall,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Filled.Download,
+                contentDescription = null,
+                modifier = Modifier.size(12.dp),
+            )
+            Spacer(Modifier.width(2.dp))
+            Text(
+                text = if (count > 99) "99+" else count.toString(),
+                style = MaterialTheme.typography.dataLabel,
+                maxLines = 1,
+            )
         }
     }
 }

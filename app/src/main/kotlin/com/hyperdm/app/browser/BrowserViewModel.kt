@@ -263,6 +263,15 @@ class BrowserViewModel @Inject constructor(
     /** Media rows restored from Room for the selected tab when its live catalog is empty. */
     val cachedMediaCount: StateFlow<Int> = _cachedMediaCount.asStateFlow()
 
+    /**
+     * Per-tab count of media rows persisted in Room, keyed by tab id.
+     *
+     * One grouped query drives every badge, so the tab switcher and the tabs drawer never issue
+     * a per-row lookup. Only counts are exposed; no URL, cookie or token leaves the cache.
+     */
+    val tabMediaCounts: StateFlow<Map<String, Int>> = tabMediaCache.observeAllTabMediaCounts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
     /** Every tab record (virtualized by the UI; at most [TabLimits.maxTabs]). */
     val tabs: StateFlow<List<TabEntry>> = tabManager.entries
 
@@ -531,7 +540,7 @@ class BrowserViewModel @Inject constructor(
                 val selectedTab = tabManager.selected.value
                 val selectedId = selectedTab?.tabId
                 val tabId = observation.tabId ?: selectedId ?: return@collect
-                val tabUrl = tabManager.tabs.value.firstOrNull { it.tabId == tabId }?.url ?: selectedTab?.url.orEmpty()
+                val tabUrl = tabManager.entries.value.firstOrNull { it.tabId == tabId }?.url ?: selectedTab?.url.orEmpty()
                 if (isSiteCapturePaused(tabUrl)) return@collect
                 if (snifferShouldSkip(detectionPrefs, observation.url, observation.contentType)) return@collect
                 catalogs.observe(observation.copy(tabId = tabId))
@@ -567,7 +576,7 @@ class BrowserViewModel @Inject constructor(
                 val selectedTab = tabManager.selected.value
                 val selectedId = selectedTab?.tabId
                 val tabId = observation.tabId ?: selectedId ?: return@collect
-                val tabUrl = tabManager.tabs.value.firstOrNull { it.tabId == tabId }?.url ?: selectedTab?.url.orEmpty()
+                val tabUrl = tabManager.entries.value.firstOrNull { it.tabId == tabId }?.url ?: selectedTab?.url.orEmpty()
                 if (isSiteCapturePaused(tabUrl)) return@collect
                 if (snifferShouldSkip(detectionPrefs, observation.url, observation.contentType)) return@collect
                 catalogs.catalogFor(tabId).observeDeclared(observation.copy(tabId = tabId))
@@ -645,6 +654,9 @@ class BrowserViewModel @Inject constructor(
                         referrer = null,
                     ),
                 )
+                // The restored snapshot is now stale: the next refresh must re-read Room so the
+                // new row (and its badge count) is visible instead of the previous hydration.
+                hydratedMediaCache.remove(tabId)
             } catch (cancellation: kotlinx.coroutines.CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
@@ -705,6 +717,9 @@ class BrowserViewModel @Inject constructor(
                         segmentCount = enriched.segmentCount,
                     ),
                 )
+                // Drop the pre-enrichment snapshot so a later hydrate picks up the renditions,
+                // tracks and size estimate that were just written.
+                hydratedMediaCache.remove(tabId)
             } catch (cancellation: kotlinx.coroutines.CancellationException) {
                 throw cancellation
             } catch (_: Exception) {

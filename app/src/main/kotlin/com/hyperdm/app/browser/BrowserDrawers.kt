@@ -790,6 +790,7 @@ internal fun BrowserTabsDrawer(
     onForward: () -> Unit,
     onNewTab: () -> Unit,
     onOpenFullTabSwitcher: () -> Unit,
+    mediaCounts: Map<String, Int> = emptyMap(),
 ) {
     if (visible) {
         BackHandler(onBack = onDismiss)
@@ -996,6 +997,11 @@ internal fun BrowserTabsDrawer(
                                                 )
                                             }
                                         }
+                                        val mediaCount = mediaCounts[tab.tabId] ?: 0
+                                        if (mediaCount > 0) {
+                                            MediaCountPill(count = mediaCount)
+                                            Spacer(Modifier.width(4.dp))
+                                        }
                                         IconButton(
                                             onClick = { onCloseTab(tab.tabId) },
                                             modifier = Modifier.size(32.dp),
@@ -1051,6 +1057,38 @@ internal fun BrowserTabsDrawer(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Compact "N media ready" pill for a drawer row whose tab owns cached media.
+ *
+ * Only the count is rendered: the cache never exposes a URL, cookie or token, and the icon is
+ * decorative because the number is already readable text.
+ */
+@Composable
+private fun MediaCountPill(count: Int) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shape = MaterialTheme.shapes.extraSmall,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Download,
+                contentDescription = null,
+                modifier = Modifier.size(12.dp),
+            )
+            Spacer(Modifier.width(2.dp))
+            Text(
+                text = if (count > 99) "99+" else count.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+            )
         }
     }
 }

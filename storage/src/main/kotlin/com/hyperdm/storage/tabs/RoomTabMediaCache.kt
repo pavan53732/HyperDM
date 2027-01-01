@@ -1,6 +1,7 @@
 package com.hyperdm.storage.tabs
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -94,6 +95,15 @@ class RoomTabMediaCache(
     suspend fun countForTab(tabId: String): Int = dao.countMediaForTab(tabId)
 
     fun observeCountForTab(tabId: String): Flow<Int> = dao.observeMediaCountForTab(tabId)
+
+    /**
+     * Per-tab media counts for every tab that owns media, keyed by tab id.
+     *
+     * One grouped query feeds all badges, so a 1,000-tab session costs a single observation
+     * instead of one per row. Only counts are exposed; no URL, cookie or token leaves the cache.
+     */
+    fun observeAllTabMediaCounts(): Flow<Map<String, Int>> =
+        dao.observeAllMediaCounts().map { rows -> rows.associate { it.tabId to it.count } }
 
     suspend fun deleteForTab(tabId: String) {
         dao.deleteMediaForTab(tabId)
