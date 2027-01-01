@@ -105,6 +105,7 @@ class GeckoBrowserSession(
 
     /** URLs this renderer asked the extension to mute; unmuting clears every one of them. */
     private val mutedUrls = LinkedHashSet<String>()
+    private val mutedLock = Any()
 
     private var attachedView: GeckoView? = null
 
@@ -395,13 +396,11 @@ class GeckoBrowserSession(
 
     override fun loadUrl(url: String) {
         applyDesktopMode(desktopOverride ?: desktopModeForUrl(url))
-        geckoSession.loadUri(url)
         _scrollY.value = 0
         // A new document starts outside DOM fullscreen, even on a pooled renderer.
         pageFullscreenTracker.onDocumentChanged()
-        if (_muted.value) notifyMuted(url)
-        // A new document starts with no title; keeping the old one would attribute the previous
-        // page's title (and marker) to this load, especially when a renderer is reused.
+        // Update state before loadUri so synchronous/fast onPageStop callbacks (e.g. about:blank)
+        // cannot be overwritten back to loading = true.
         _state.value = _state.value.copy(
             url = url,
             title = "",
@@ -411,6 +410,8 @@ class GeckoBrowserSession(
             loadFailed = false,
             crashed = false,
         )
+        geckoSession.loadUri(url)
+        if (_muted.value) notifyMuted(url)
     }
 
     override fun goBack() {
@@ -477,8 +478,9 @@ class GeckoBrowserSession(
         if (muted) {
             notifyMuted(_state.value.url)
         } else {
-            val urls = mutedUrls.toList()
-            mutedUrls.clear()
+            val urls = synchronized(mutedLock) {
+                mutedUrls.toList().also { mutedUrls.clear() }
+            }
             urls.forEach { url -> onMuteChanged(url, false) }
         }
     }
@@ -567,9 +569,11 @@ class GeckoBrowserSession(
     private fun notifyMuted(url: String) {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return
-        mutedUrls.remove(trimmed)
-        mutedUrls.add(trimmed)
-        while (mutedUrls.size > MAX_MUTED_URLS) mutedUrls.remove(mutedUrls.first())
+        synchronized(mutedLock) {
+            mutedUrls.remove(trimmed)
+            mutedUrls.add(trimmed)
+            while (mutedUrls.size > MAX_MUTED_URLS) mutedUrls.remove(mutedUrls.first())
+        }
         onMuteChanged(trimmed, true)
     }
 

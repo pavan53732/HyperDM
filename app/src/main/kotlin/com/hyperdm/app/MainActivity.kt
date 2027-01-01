@@ -42,6 +42,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -195,10 +196,7 @@ class MainActivity : ComponentActivity() {
         vaultBiometricAuthenticator.attach(this)
         onBackPressedDispatcher.addCallback(this) {
             if (!canFinishOnBack()) {
-                // Let page/fullscreen/detail navigation consume Back instead of exiting early.
-                isEnabled = false
-                onBackPressedDispatcher.onBackPressed()
-                isEnabled = true
+                // Keep Back inside the app when canFinishOnBack() is false.
                 return@addCallback
             }
             if (!browserViewModel.hasClearOnExitSelection()) {
@@ -218,27 +216,6 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (!showOnboarding) requestNotificationPermission()
-        // Daily userscript update pass (W14-04): idempotent KEEP; safe if WorkManager is unavailable.
-        runCatching { com.hyperdm.app.userscripts.UserscriptUpdateWorker.schedule(applicationContext) }
-        // Read-aloud host for the Quick Settings tile (W14-08/W14-11): shares the singleton TTS controller.
-        runCatching {
-            ReaderReadAloudWiring.install(
-                tts = readerTts,
-                textProvider = {
-                    readerController.textForSpeech()?.let { text ->
-                        ReaderSpeechSource(readerController.state.value.document?.title, text)
-                    }
-                },
-                onStateChanged = {
-                    runCatching {
-                        TileService.requestListeningState(
-                            applicationContext,
-                            ComponentName(applicationContext, ReaderTileService::class.java),
-                        )
-                    }
-                },
-            )
-        }
         handleSendIntent(intent)
         handleViewIntent(intent)
         handleOpenDestinationIntent(intent)
@@ -269,6 +246,27 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                 ) { canFinishOnBack = it }
+            }
+        }
+        lifecycleScope.launch(Dispatchers.Default) {
+            runCatching { com.hyperdm.app.userscripts.UserscriptUpdateWorker.schedule(applicationContext) }
+            runCatching {
+                ReaderReadAloudWiring.install(
+                    tts = readerTts,
+                    textProvider = {
+                        readerController.textForSpeech()?.let { text ->
+                            ReaderSpeechSource(readerController.state.value.document?.title, text)
+                        }
+                    },
+                    onStateChanged = {
+                        runCatching {
+                            TileService.requestListeningState(
+                                applicationContext,
+                                ComponentName(applicationContext, ReaderTileService::class.java),
+                            )
+                        }
+                    },
+                )
             }
         }
     }

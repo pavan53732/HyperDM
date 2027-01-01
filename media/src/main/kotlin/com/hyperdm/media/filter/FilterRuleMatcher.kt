@@ -98,7 +98,14 @@ class FilterRuleMatcher(rules: List<FilterRule>) {
 private fun FilterRule.appliesToSource(sourceHost: String?): Boolean {
     if (domains.isEmpty()) return true
     if (sourceHost == null) return false
-    if (domains.any { it.startsWith("~") && sourceHost.endsWith(it.drop(1), true) }) return false
+    // Exclusions need a label boundary: "~example.com" must not exclude "notexample.com".
+    val excluded = domains.any { domain ->
+        if (!domain.startsWith("~")) return@any false
+        val host = domain.drop(1)
+        host.isNotEmpty() &&
+            (sourceHost.equals(host, ignoreCase = true) || sourceHost.endsWith(".$host", ignoreCase = true))
+    }
+    if (excluded) return false
     val includes = domains.filterNot { it.startsWith("~") }
     return includes.isEmpty() || includes.any { sourceHost == it || sourceHost.endsWith(".$it", true) }
 }
