@@ -116,20 +116,22 @@ class GeckoTabEngine internal constructor(
     /**
      * Marks this tab as the foreground session.
      *
-     * [GeckoBrowserSession] does not surface `GeckoSession.setActive` yet, so the only lever
-     * available here is the mute bridge: a tab that loses focus is muted so its audio does not
-     * compete with the foreground tab. When `GeckoSession.setActive` is exposed, call it here
-     * instead of muting. Reactivation undoes a guard mute so the tab's own mute state wins again.
+     * Focus is expressed through `GeckoSession.setActive`, which stops a background session from
+     * decoding media and throttles its timers. The mute bridge is kept as a second lever so a
+     * background tab's audio never competes with the foreground tab. Reactivation undoes a
+     * guard mute so the tab's own mute state wins again.
      */
     override fun setSessionActive(active: Boolean) {
         if (sessionActive == active) return
         sessionActive = active
         if (active) {
+            runCatching { session.setActive(true) }
             if (mutedByGuard) {
                 mutedByGuard = false
                 runCatching { session.setMuted(false) }
             }
         } else {
+            runCatching { session.setActive(false) }
             muteForGuard()
         }
     }
@@ -137,11 +139,12 @@ class GeckoTabEngine internal constructor(
     /**
      * Stops this tab's media when another tab takes focus.
      *
-     * There is no media-pause API on [GeckoBrowserSession] yet, so muting the session is the
-     * available way to silence a background tab; the mute is remembered so [setSessionActive]
-     * can undo it.
+     * Pausing the page's [org.mozilla.geckoview.MediaSession] stops playback, and the mute is
+     * remembered so [setSessionActive] can undo it. Callers that exempt a background-play tab
+     * (see `TabManager`) never reach this method, so PiP and background audio keep working.
      */
     override fun pauseMediaPlayback() {
+        runCatching { session.pauseMedia() }
         muteForGuard()
     }
 

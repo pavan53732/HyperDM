@@ -108,6 +108,15 @@ class GeckoBrowserSession(
 
     private var attachedView: GeckoView? = null
 
+    /**
+     * The page's currently active [org.mozilla.geckoview.MediaSession], if any.
+     *
+     * Gecko reports activation/deactivation per document, so the reference is cleared on
+     * deactivation and on [close]; a stale session is never paused.
+     */
+    @Volatile
+    private var activeMediaSession: org.mozilla.geckoview.MediaSession? = null
+
     private val _approvedPopups = MutableSharedFlow<String>(
         extraBufferCapacity = 8,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -334,6 +343,21 @@ class GeckoBrowserSession(
                 pageFullscreenTracker.onFullScreenChanged(fullScreen)
             }
         }
+        geckoSession.mediaSessionDelegate = object : org.mozilla.geckoview.MediaSession.Delegate {
+            override fun onActivated(
+                session: GeckoSession,
+                mediaSession: org.mozilla.geckoview.MediaSession,
+            ) {
+                activeMediaSession = mediaSession
+            }
+
+            override fun onDeactivated(
+                session: GeckoSession,
+                mediaSession: org.mozilla.geckoview.MediaSession,
+            ) {
+                if (activeMediaSession === mediaSession) activeMediaSession = null
+            }
+        }
     }
 
     fun attachTo(view: GeckoView) {
@@ -362,6 +386,7 @@ class GeckoBrowserSession(
         attachedView?.let(::detachFrom)
         try {
             pageFullscreenTracker.onDocumentChanged()
+            activeMediaSession = null
             geckoSession.close()
         } finally {
             onClosed()
@@ -398,6 +423,26 @@ class GeckoBrowserSession(
 
     override fun reload() {
         geckoSession.reload()
+    }
+
+    /**
+     * Marks this session as the foreground/background Gecko session.
+     *
+     * A background session stops decoding media and throttles timers, which is what actually
+     * frees the hardware decoders a background tab would otherwise hold.
+     */
+    fun setActive(active: Boolean) {
+        runCatching { geckoSession.setActive(active) }
+    }
+
+    /**
+     * Pauses the page's active media element, if any.
+     *
+     * Used together with [setActive]`(false)` when another tab takes focus: pausing stops the
+     * playback itself, while deactivation releases the decoders.
+     */
+    fun pauseMedia() {
+        runCatching { activeMediaSession?.takeIf { it.isActive }?.pause() }
     }
 
     /**
