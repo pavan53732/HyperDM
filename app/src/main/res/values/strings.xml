@@ -137,6 +137,7 @@
     <string name="player_play">Play</string>
     <string name="translate_unavailable">No app is available to open the translation service</string>
     <string name="browser_media_link_copied">Media link copied</string>
+    <string name="browser_incognito_banner">Incognito — history, cookies and form data are not saved</string>
     <string name="browser_no_app_for_link">No app can open this link</string>
     <string name="private_download_title">Download from private tab?</string>
     <string name="private_download_message">This download will be saved to your device and stays after the private session closes. Continue?</string>

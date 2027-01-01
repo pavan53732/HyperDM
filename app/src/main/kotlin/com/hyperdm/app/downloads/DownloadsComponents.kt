@@ -581,6 +581,15 @@ internal fun JobRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                     JobMetaLine(job = job, rate = rate)
+                    if (fraction != null &&
+                        (running || job.state == DownloadState.PAUSED)
+                    ) {
+                        SegmentMapBar(
+                            progress = fraction,
+                            active = running,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (selectionMode) {

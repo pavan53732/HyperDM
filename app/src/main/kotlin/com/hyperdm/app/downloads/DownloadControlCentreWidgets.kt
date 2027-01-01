@@ -416,6 +416,57 @@ internal fun AnimatedDownloadRing(
     }
 }
 
+/**
+ * Multi-connection segment map: one tile per connection slot.
+ *
+ * Completed tiles carry the Electric Blue -> Hyper Purple gradient, the tile at the progress
+ * frontier is solid Electric Blue while the transfer is live (amber when it is not), and the
+ * remaining tiles stay a faint track colour. It is a 4dp accent, never a surface tint.
+ */
+@Composable
+internal fun SegmentMapBar(
+    progress: Float,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    segments: Int = 8,
+) {
+    val count = segments.coerceAtLeast(1)
+    val clamped = progress.coerceIn(0f, 1f)
+    val completed = (clamped * count).toInt().coerceIn(0, count)
+    val frontier = if (completed < count) completed else -1
+    val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val frontierColor = if (active) ElectricBlue else HyperDMSemanticColors.warning
+    val shape = RoundedCornerShape(2.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        repeat(count) { index ->
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+                    .clip(shape)
+                    .then(
+                        if (index < completed) {
+                            Modifier.background(
+                                Brush.horizontalGradient(listOf(HyperPurple, ElectricBlue)),
+                                shape,
+                            )
+                        } else {
+                            Modifier.background(
+                                if (index == frontier) frontierColor else trackColor,
+                                shape,
+                            )
+                        },
+                    ),
+            )
+        }
+    }
+}
+
 /** File families that get a distinct fallback tile when no thumbnail is available. */
 internal enum class DownloadFileKind(val label: String, val color: Color) {
     VIDEO("MP4", Color(0xFF36C9FF)),
