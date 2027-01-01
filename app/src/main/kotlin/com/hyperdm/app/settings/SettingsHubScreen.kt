@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -38,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -410,8 +412,18 @@ fun SettingsHubScreen(
     }
 
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
     val allItems = remember(versionLabel) { settingsItems(versionLabel) }
-    val groups = groupItems(allItems)
+    val trimmedQuery = query.trim()
+    val visibleItems = if (trimmedQuery.isEmpty()) {
+        allItems
+    } else {
+        allItems.filter { item ->
+            item.title.resolve().contains(trimmedQuery, ignoreCase = true) ||
+                item.subtitle.resolve().contains(trimmedQuery, ignoreCase = true)
+        }
+    }
+    val groups = groupItems(visibleItems)
 
     Scaffold(
         topBar = {
@@ -444,6 +456,13 @@ fun SettingsHubScreen(
                 .padding(horizontal = 10.dp, vertical = 5.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
+            SettingsSearchBar(
+                query = query,
+                onQueryChange = { query = it },
+            )
+            if (visibleItems.isEmpty()) {
+                SettingsSearchEmptyState()
+            }
             groups.forEach { (group, items) ->
                 Text(
                     text = group.resolve(),
@@ -524,6 +543,86 @@ fun SettingsHubScreen(
                 )
             }
         }
+    }
+}
+
+/**
+ * Compact inline search field pinned above the settings groups. Filters the visible rows by
+ * title or subtitle; the top-bar search sheet still covers keywords and group names.
+ */
+@Composable
+private fun SettingsSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+) {
+    val searchLabel = stringResource(R.string.settings_search)
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .semantics { contentDescription = searchLabel },
+        placeholder = {
+            Text(
+                text = searchLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(28.dp),
+        textStyle = MaterialTheme.typography.bodyMedium,
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+        },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(
+                    onClick = { onQueryChange("") },
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = stringResource(R.string.settings_clear_search),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        },
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = HyperDMSemanticColors.midnightCanvas,
+            unfocusedContainerColor = HyperDMSemanticColors.midnightCanvas,
+            focusedBorderColor = HyperDMSemanticColors.hyperPurple,
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+            cursorColor = HyperDMSemanticColors.hyperPurple,
+            focusedLeadingIconColor = HyperDMSemanticColors.hyperPurple,
+            unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            focusedTrailingIconColor = HyperDMSemanticColors.hyperPurple,
+            unfocusedTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+    )
+}
+
+/** Shown when the inline query matches no settings row. */
+@Composable
+private fun SettingsSearchEmptyState() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(R.string.settings_no_match),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

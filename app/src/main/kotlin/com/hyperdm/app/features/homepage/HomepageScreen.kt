@@ -1,5 +1,6 @@
 package com.hyperdm.app.features.homepage
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -86,6 +89,7 @@ import com.hyperdm.app.browser.PendingUrlBurst
 import com.hyperdm.app.features.browseractions.ReverseImageSearch
 import com.hyperdm.app.features.browseractions.ReverseImageSearchSheet
 import com.hyperdm.app.features.linkgrabber.LinkUrlParser
+import com.hyperdm.app.ui.components.hyperGlassCard
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.browser.manage.Bookmark
 import com.hyperdm.browser.search.SearchEngineCatalog
@@ -158,6 +162,7 @@ fun HomepageScreen(
 
     Scaffold(
         modifier = modifier,
+        containerColor = HyperDMSemanticColors.midnightCanvas,
         topBar = {
             TopAppBar(
                 title = {
@@ -260,7 +265,10 @@ fun HomepageScreen(
                         multiSelect -> {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .hyperGlassCard(shape = RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
                             ) {
                                 Text(
                                     stringResource(R.string.wave9_homepage_selected_count, selectedIds.size),
@@ -295,7 +303,10 @@ fun HomepageScreen(
                         editMode -> {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .hyperGlassCard(shape = RoundedCornerShape(16.dp))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
                             ) {
                                 Text(
                                     stringResource(R.string.wave9_homepage_reorder_hint),
@@ -309,7 +320,7 @@ fun HomepageScreen(
                         }
                     }
 
-                    HorizontalDivider()
+                    HorizontalDivider(color = HyperDMSemanticColors.hyperPurple.copy(alpha = 0.16f))
 
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = 104.dp),
@@ -462,15 +473,32 @@ private fun SearchBarRow(
     onSubmit: () -> Unit,
     onImageSearch: () -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .hyperGlassCard(shape = RoundedCornerShape(28.dp), accentGlow = true)
+            .padding(start = 6.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+    ) {
         OutlinedTextField(
             value = query,
             onValueChange = onQueryChange,
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            leadingIcon = {
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = HyperDMSemanticColors.electricBlue,
+                )
+            },
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Filled.Close, contentDescription = null)
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             },
@@ -479,10 +507,21 @@ private fun SearchBarRow(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
             shape = RoundedCornerShape(24.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                focusedBorderColor = HyperDMSemanticColors.hyperPurple,
+                unfocusedBorderColor = Color.Transparent,
+                cursorColor = HyperDMSemanticColors.electricBlue,
+            ),
             modifier = Modifier.weight(1f),
         )
         IconButton(onClick = onImageSearch) {
-            Icon(Icons.Filled.ImageSearch, contentDescription = stringResource(R.string.wave9_search_by_image))
+            Icon(
+                Icons.Filled.ImageSearch,
+                contentDescription = stringResource(R.string.wave9_search_by_image),
+                tint = HyperDMSemanticColors.electricBlue,
+            )
         }
     }
 }
@@ -512,8 +551,17 @@ private fun ShortcutTile(
 
     Box {
         Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = if (checked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(18.dp),
+            color = HyperDMSemanticColors.surfaceCard,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (checked) {
+                    HyperDMSemanticColors.hyperPurple
+                } else {
+                    HyperDMSemanticColors.hyperPurple.copy(alpha = 0.18f)
+                },
+            ),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
@@ -533,6 +581,10 @@ private fun ShortcutTile(
                         Checkbox(
                             checked = checked,
                             onCheckedChange = { onClick() },
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = HyperDMSemanticColors.hyperPurple,
+                                checkmarkColor = Color.White,
+                            ),
                             modifier = Modifier.size(22.dp).align(Alignment.TopEnd),
                         )
                     }
@@ -609,13 +661,16 @@ private fun ShortcutIcon(iconUrls: List<String>, title: String, viewModel: Homep
         )
     } else {
         Box(
-            modifier = Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(HyperDMSemanticColors.hyperPurple.copy(alpha = 0.20f)),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = title.trim().firstOrNull()?.uppercase() ?: "?",
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = HyperDMSemanticColors.electricBlue,
                 fontWeight = FontWeight.Bold,
             )
         }
@@ -625,9 +680,9 @@ private fun ShortcutIcon(iconUrls: List<String>, title: String, viewModel: Homep
 @Composable
 private fun AddShortcutTile(onClick: () -> Unit) {
     Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(18.dp),
+        color = HyperDMSemanticColors.surfaceCard,
+        border = BorderStroke(1.dp, HyperDMSemanticColors.hyperPurple.copy(alpha = 0.18f)),
         modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onClick),
     ) {
         Column(
@@ -635,7 +690,12 @@ private fun AddShortcutTile(onClick: () -> Unit) {
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.padding(vertical = 14.dp, horizontal = 6.dp),
         ) {
-            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(32.dp))
+            Icon(
+                Icons.Filled.Add,
+                contentDescription = null,
+                tint = HyperDMSemanticColors.electricBlue,
+                modifier = Modifier.size(32.dp),
+            )
             Spacer(Modifier.size(6.dp))
             Text(
                 text = stringResource(R.string.wave9_homepage_add_shortcut),
