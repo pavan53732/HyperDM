@@ -53,6 +53,33 @@ class PublicOnlyDnsTest {
     }
 
     @Test
+    fun validateAddresses_rejectsCgnatBenchmarkingReservedAndNat64() {
+        val blocked = listOf(
+            "100.64.0.1",
+            "0.1.2.3",
+            "198.18.0.1",
+            "240.0.0.1",
+            "255.255.255.255",
+            "64:ff9b::1",
+        )
+        for (ip in blocked) {
+            val addr = InetAddress.getByName(ip)
+            assertThrows("Expected $ip to be blocked", UnknownHostException::class.java) {
+                PublicOnlyDns.validateAddresses("evil.example", listOf(addr))
+            }
+        }
+    }
+
+    @Test
+    fun rejectIfPrivateLiteral_blocksCgnatBenchmarkingReservedAndNat64Literals() {
+        for (host in listOf("100.64.0.1", "0.1.2.3", "198.18.0.1", "240.0.0.1", "255.255.255.255", "[64:ff9b::1]")) {
+            assertThrows("Expected $host to be blocked", UnknownHostException::class.java) {
+                PublicOnlyDns.rejectIfPrivateLiteral(host)
+            }
+        }
+    }
+
+    @Test
     fun httpClientWithBlockPrivateAddresses_refusesRedirectToLoopbackAndPrivateRange() = runTest {
         val redirectTargets = listOf("http://127.0.0.1:11434/api/tags", "http://10.0.0.1/metadata")
         for (target in redirectTargets) {

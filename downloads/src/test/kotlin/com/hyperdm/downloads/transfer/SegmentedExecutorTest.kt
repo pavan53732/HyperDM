@@ -315,6 +315,78 @@ class SegmentedExecutorTest {
     }
 
     @Test
+    fun `append mode with many segments writes them in exact index order`() = runTest {
+        val file = File(tmp.root, "out.part")
+        val fetcher = FakeFetcher { request, target ->
+            val bytes = request.uri.substringAfterLast('/').substringBefore('.').toByteArray()
+            target.writeBytes(bytes)
+            SegmentFetchOutcome(true, bytesTransferred = bytes.size.toLong())
+        }
+        val progress = mutableListOf<Pair<Long, Long>>()
+
+        val result = SegmentedExecutor(fetcher, RetryPolicy(jitterFraction = 0.0))
+            .execute(plan(init = false, segments = 6), segJob(), file) { d, t -> progress += d to t }
+
+        assertThat(result).isInstanceOf(TransferResult.Completed::class.java)
+        assertThat(fetcher.calls.map { it.uri }).containsExactly(
+            "https://cdn.example/seg0.ts",
+            "https://cdn.example/seg1.ts",
+            "https://cdn.example/seg2.ts",
+            "https://cdn.example/seg3.ts",
+            "https://cdn.example/seg4.ts",
+            "https://cdn.example/seg5.ts",
+        ).inOrder()
+        assertThat(file.readText()).isEqualTo("seg0seg1seg2seg3seg4seg5")
+        assertThat(progress.map { it.first }).isInOrder()
+        assertThat(progress.last().first).isEqualTo(file.length())
+    }
+
+    @Test
+    fun `a byte range segment shorter than requested is not silently accepted`() = runTest {
+        val file = File(tmp.root, "out.part")
+        // The server answers with fewer bytes than the requested range.
+        val fetcher = FakeFetcher { _, target ->
+            target.writeBytes(ByteArray(2))
+            SegmentFetchOutcome(true, bytesTransferred = 2)
+        }
+        val executor = SegmentedExecutor(
+            fetcher,
+            RetryPolicy(maxAttempts = 2, baseDelayMs = 10, jitterFraction = 0.0),
+        )
+
+        val result = executor.execute(byteRangePlan(segments = 1, partSize = 4), segJob(), file) { _, _ -> }
+
+        assertThat(result).isInstanceOf(TransferResult.Failed::class.java)
+        assertThat(fetcher.calls).hasSize(2)
+    }
+
+    @Test
+    fun `a checkpoint from a different plan is discarded and the transfer restarts`() = runTest {
+        val file = File(tmp.root, "out.part")
+        file.writeBytes("INITseg0seg1seg2".toByteArray())
+        // Signature of a different plan (different estimated size and segment count).
+        File(file.path + ".segments").writeText("plan:999/9\ninit\n0\n1\n2\n")
+        val fetcher = FakeFetcher { request, target ->
+            val bytes = if (request.uri.contains("init")) "INIT".toByteArray()
+            else request.uri.substringAfterLast('/').substringBefore('.').toByteArray()
+            target.writeBytes(bytes)
+            SegmentFetchOutcome(true, bytesTransferred = bytes.size.toLong())
+        }
+
+        val result = SegmentedExecutor(fetcher, RetryPolicy(jitterFraction = 0.0))
+            .execute(plan(), segJob(), file) { _, _ -> }
+
+        assertThat(result).isInstanceOf(TransferResult.Completed::class.java)
+        assertThat(fetcher.calls.map { it.uri }).containsExactly(
+            "https://cdn.example/init.mp4",
+            "https://cdn.example/seg0.ts",
+            "https://cdn.example/seg1.ts",
+            "https://cdn.example/seg2.ts",
+        ).inOrder()
+        assertThat(file.readText()).isEqualTo("INITseg0seg1seg2")
+    }
+
+    @Test
     fun `concurrencyFor clamps user segments between 1 and hard cap`() {
         assertThat(SegmentedExecutor.concurrencyFor(0)).isEqualTo(1)
         assertThat(SegmentedExecutor.concurrencyFor(1)).isEqualTo(1)

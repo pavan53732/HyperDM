@@ -81,6 +81,35 @@ class FilterRuleParserTest {
     }
 
     @Test
+    fun `domain exclusion covers the host and its subdomains but not lookalikes`() {
+        val matcher = FilterRuleMatcher(
+            listOfNotNull(FilterRuleParser.parseLine("||ads.example.com^\$domain=~example.com")),
+        )
+
+        assertNull(matcher.matchSubresource("https://ads.example.com/a.js", "example.com"))
+        assertNull(matcher.matchSubresource("https://ads.example.com/a.js", "sub.example.com"))
+        assertEquals(
+            MatchAction.BLOCK,
+            matcher.matchSubresource("https://ads.example.com/a.js", "notexample.com")?.action,
+        )
+    }
+
+    @Test
+    fun `last matching block rule wins in matchSubresource`() {
+        val matcher = FilterRuleMatcher(
+            listOfNotNull(
+                FilterRuleParser.parseLine("||ads.example.com^/player.js"),
+                FilterRuleParser.parseLine("||ads.example.com^"),
+            ),
+        )
+
+        val match = matcher.matchSubresource("https://ads.example.com/player.js")
+
+        assertEquals(MatchAction.BLOCK, match?.action)
+        assertEquals("||ads.example.com^", match?.sourceRule)
+    }
+
+    @Test
     fun `parses multi-host lines and strips comments while ignoring localhost`() {
         val rules = FilterRuleParser.parseHostsEntries("0.0.0.0 localhost ad1.example.com ad2.example.com # tracker", "Hosts")
         assertEquals(listOf("ad1.example.com", "ad2.example.com"), rules.map { it.hostPattern })
