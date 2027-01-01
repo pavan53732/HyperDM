@@ -26,6 +26,23 @@ interface HistoryPersistence {
 
     /** Removes every persisted entry. */
     fun clear()
+
+    /**
+     * Non-blocking variant of [loadAll] for coroutine callers.
+     *
+     * The default delegates to the blocking method, so existing implementations and test fakes
+     * keep working; adapters that can suspend (Room) override it to avoid blocking a thread.
+     */
+    suspend fun loadAllSuspend(): List<HistoryEntry> = loadAll()
+
+    /** Non-blocking variant of [insert]; defaults to the blocking method. */
+    suspend fun insertSuspend(entry: HistoryEntry) = insert(entry)
+
+    /** Non-blocking variant of [remove]; defaults to the blocking method. */
+    suspend fun removeSuspend(id: String): Boolean = remove(id)
+
+    /** Non-blocking variant of [clear]; defaults to the blocking method. */
+    suspend fun clearSuspend() = clear()
 }
 
 /**

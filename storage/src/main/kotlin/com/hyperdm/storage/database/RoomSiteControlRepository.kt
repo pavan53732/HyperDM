@@ -41,6 +41,31 @@ class RoomSiteControlRepository(private val dao: SiteControlDao) : SiteControlPe
     override fun removePopupException(sourceSite: String, destinationOrigin: String): Boolean =
         runBlocking(Dispatchers.IO) { dao.deletePopupException(sourceSite, destinationOrigin) } > 0
 
+    // The DAO is already suspend-based, so the non-blocking variants call it directly and
+    // never park the caller's thread.
+
+    override suspend fun loadControlsSuspend(): List<SiteControlState> =
+        dao.getAllControls().map { it.toDomain() }
+
+    override suspend fun loadPopupExceptionsSuspend(): List<SavedPopupException> =
+        dao.getAllPopupExceptions().map { it.toDomain() }
+
+    override suspend fun upsertControlSuspend(state: SiteControlState) {
+        dao.upsertControl(state.toEntity())
+    }
+
+    override suspend fun removeControlSuspend(siteKey: String): Boolean =
+        dao.deleteControl(siteKey) > 0
+
+    override suspend fun upsertPopupExceptionSuspend(exception: SavedPopupException) {
+        dao.upsertPopupException(exception.toEntity())
+    }
+
+    override suspend fun removePopupExceptionSuspend(
+        sourceSite: String,
+        destinationOrigin: String,
+    ): Boolean = dao.deletePopupException(sourceSite, destinationOrigin) > 0
+
     private fun SiteControlState.toEntity() = SiteControlEntity(
         site = site.value,
         protectionLevel = protectionLevel.name,

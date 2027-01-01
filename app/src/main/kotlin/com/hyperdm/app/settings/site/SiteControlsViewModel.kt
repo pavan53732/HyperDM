@@ -245,8 +245,11 @@ class SiteControlsViewModel(
     /**
      * Runs a store mutation (which may write to Room) off the main thread, then refreshes the
      * screen state on it.
+     *
+     * [block] is a suspend lambda so callers can use the store's non-blocking `*Suspend`
+     * persistence variants instead of parking an IO thread on a blocking call.
      */
-    private fun mutate(block: () -> Unit) {
+    private fun mutate(block: suspend () -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             block()
             withContext(Dispatchers.Main) { refresh() }

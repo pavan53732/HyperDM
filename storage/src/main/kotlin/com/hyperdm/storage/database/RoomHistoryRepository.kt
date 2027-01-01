@@ -27,6 +27,17 @@ class RoomHistoryRepository(private val dao: HistoryDao) : HistoryPersistence {
         runBlocking(Dispatchers.IO) { dao.clear() }
     }
 
+    // Suspend variants call the DAO directly: Room dispatches its own queries, so no
+    // runBlocking bridge (and no blocked caller thread) is needed.
+
+    override suspend fun loadAllSuspend(): List<HistoryEntry> = dao.getAll().map { it.toDomain() }
+
+    override suspend fun insertSuspend(entry: HistoryEntry) = dao.insert(entry.toEntity())
+
+    override suspend fun removeSuspend(id: String): Boolean = dao.delete(id) > 0
+
+    override suspend fun clearSuspend() = dao.clear()
+
     private fun HistoryEntry.toEntity() = HistoryEntity(
         id = id,
         tabId = tabId,

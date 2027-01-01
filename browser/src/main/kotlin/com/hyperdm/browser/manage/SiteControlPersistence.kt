@@ -27,4 +27,32 @@ interface SiteControlPersistence {
 
     /** Removes one exact exception pair; returns true when one existed. */
     fun removePopupException(sourceSite: String, destinationOrigin: String): Boolean
+
+    // ------------------------------------------------------- non-blocking variants
+    //
+    // The defaults delegate to the synchronous API, so existing implementations and test
+    // fakes keep working unchanged. Implementations that can suspend (Room, in-memory
+    // stores) override these to avoid blocking the calling thread.
+
+    /** Non-blocking [loadControls]; defaults to the synchronous call. */
+    suspend fun loadControlsSuspend(): List<SiteControlState> = loadControls()
+
+    /** Non-blocking [loadPopupExceptions]; defaults to the synchronous call. */
+    suspend fun loadPopupExceptionsSuspend(): List<SavedPopupException> = loadPopupExceptions()
+
+    /** Non-blocking [upsertControl]; defaults to the synchronous call. */
+    suspend fun upsertControlSuspend(state: SiteControlState) = upsertControl(state)
+
+    /** Non-blocking [removeControl]; defaults to the synchronous call. */
+    suspend fun removeControlSuspend(siteKey: String): Boolean = removeControl(siteKey)
+
+    /** Non-blocking [upsertPopupException]; defaults to the synchronous call. */
+    suspend fun upsertPopupExceptionSuspend(exception: SavedPopupException) =
+        upsertPopupException(exception)
+
+    /** Non-blocking [removePopupException]; defaults to the synchronous call. */
+    suspend fun removePopupExceptionSuspend(
+        sourceSite: String,
+        destinationOrigin: String,
+    ): Boolean = removePopupException(sourceSite, destinationOrigin)
 }

@@ -948,10 +948,13 @@ class BrowserViewModel @Inject constructor(
     /** Loads history and bookmarks off the main thread for address-bar suggestions. */
     fun refreshLocalSuggestions() {
         viewModelScope.launch {
+            // Suspend variants: the Room adapters query without blocking a thread. The
+            // Dispatchers.IO context is kept so a fake that only implements the blocking
+            // methods still never touches disk on Main.
             val (history, bookmarks) = withContext(Dispatchers.IO) {
-                val loadedHistory = runCatching { historyPersistence.loadAll() }
+                val loadedHistory = runCatching { historyPersistence.loadAllSuspend() }
                     .getOrDefault(emptyList())
-                val loadedBookmarks = runCatching { bookmarkPersistence.loadAll() }
+                val loadedBookmarks = runCatching { bookmarkPersistence.loadAllSuspend() }
                     .getOrDefault(emptyList())
                 loadedHistory to loadedBookmarks
             }

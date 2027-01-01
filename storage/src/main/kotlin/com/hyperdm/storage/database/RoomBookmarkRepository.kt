@@ -27,6 +27,17 @@ class RoomBookmarkRepository(private val dao: BookmarkDao) : BookmarkPersistence
         runBlocking(Dispatchers.IO) { dao.clear() }
     }
 
+    // Suspend variants call the DAO directly: Room dispatches its own queries, so no
+    // runBlocking bridge (and no blocked caller thread) is needed.
+
+    override suspend fun loadAllSuspend(): List<Bookmark> = dao.getAll().map { it.toDomain() }
+
+    override suspend fun upsertSuspend(bookmark: Bookmark) = dao.upsert(bookmark.toEntity())
+
+    override suspend fun removeSuspend(id: String): Boolean = dao.delete(id) > 0
+
+    override suspend fun clearSuspend() = dao.clear()
+
     private fun Bookmark.toEntity() = BookmarkEntity(
         id = id,
         tabId = tabId,
