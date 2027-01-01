@@ -65,6 +65,18 @@ class TabManager(
     private var saveJob: Job? = null
 
     /**
+     * Tabs whose persisted metadata changed since the last flush, and tabs removed since then.
+     *
+     * An id is in at most one of the two sets: the most recent change wins, so a tab that is
+     * closed and then restored by Undo is written again instead of being deleted.
+     */
+    private val dirtyTabIds = LinkedHashSet<String>()
+    private val deletedTabIds = LinkedHashSet<String>()
+
+    /** Set when the whole strip must be rewritten (bulk close, reorder, large burst). */
+    private var fullSaveRequested = false
+
+    /**
      * Tabs allowed to keep playing media while they are not selected (Background Play / PiP).
      *
      * Guarded by [backgroundPlayLock] rather than [mutex] because [setBackgroundPlayActive] is a
@@ -189,7 +201,10 @@ class TabManager(
                     records[tabId] = entry
                 }
                 accepted += tabId
+                // The new tab, plus every tab whose strip position shifted behind it.
+                markTabDirtyFromLocked(tabId)
             }
+            if (accepted.size > BULK_SAVE_THRESHOLD) fullSaveRequested = true
             if (selectedId == null) selectedId = accepted.firstOrNull()
             accepted.forEach { id ->
                 submitLoadLocked(id, priority = if (id == selectedId) Priority.SELECTED else Priority.NORMAL)
@@ -287,6 +302,8 @@ class TabManager(
                 releaseEngineLocked(tabId)
                 registry.remove(tabId)
                 setBackgroundPlayActive(tabId, false)
+                // Private tabs were never persisted, so there is no row to remove.
+                if (!entry.isPrivate) markTabDeletedLocked(tabId)
             }
             if (selectedId == null || !records.containsKey(selectedId)) {
                 selectedId = records.keys.firstOrNull()
@@ -312,6 +329,8 @@ class TabManager(
             records.clear()
             selectedId = null
             synchronized(backgroundPlayLock) { backgroundPlayTabIds.clear() }
+            // One empty rewrite is cheaper than a delete per tab.
+            fullSaveRequested = true
             publishLocked()
         }
         if (closed.isNotEmpty()) {
@@ -363,6 +382,7 @@ class TabManager(
                     lastActivityAtEpochMs = clock(),
                 )
                 insertAtLocked(closed.index.coerceIn(0, records.size), closed.tabId, entry)
+                markTabDirtyFromLocked(closed.tabId)
                 restored += closed.tabId
             }
             if (restored.isNotEmpty()) {
@@ -399,6 +419,8 @@ class TabManager(
             for (id in reordered) {
                 snapshot[id]?.let { records[id] = it }
             }
+            // Every position changed, so the strip is rewritten rather than upserted row by row.
+            fullSaveRequested = true
             publishLocked()
         }
         scheduleSave()
@@ -411,8 +433,10 @@ class TabManager(
             if (entry.muted == muted) return@withLock
             records[tabId] = entry.copy(muted = muted)
             engines[tabId]?.setMuted(muted)
+            markTabDirtyLocked(tabId)
             publishLocked()
         }
+        scheduleSave()
     }
 
     /**
@@ -616,8 +640,10 @@ class TabManager(
                         lastActivityAtEpochMs = clock(),
                     )
                 }
+                markTabDirtyLocked(tabId)
                 publishLocked()
             }
+            scheduleSave()
         } catch (e: CancellationException) {
             // Cleanup must run even though this coroutine is already cancelled.
             withContext(NonCancellable) {
@@ -743,14 +769,15 @@ class TabManager(
             engine.state.collect { state ->
                 if (state.title.isNotBlank()) {
                     // Late title events (after page stop) still reach the tab while it is live.
-                    mutex.withLock {
-                        records[tabId]?.let { entry ->
-                            if (entry.title != state.title) {
-                                records[tabId] = entry.copy(title = state.title)
-                                publishLocked()
-                            }
-                        }
+                    val changed = mutex.withLock {
+                        val entry = records[tabId] ?: return@withLock false
+                        if (entry.title == state.title) return@withLock false
+                        records[tabId] = entry.copy(title = state.title)
+                        markTabDirtyLocked(tabId)
+                        publishLocked()
+                        true
                     }
+                    if (changed) scheduleSave()
                 }
                 if (state.crashed) {
                     _events.tryEmit(TabEvent.TabCrashed(tabId))
@@ -823,27 +850,110 @@ class TabManager(
     private fun backgroundPlaySnapshotLocked(): Set<String> =
         synchronized(backgroundPlayLock) { backgroundPlayTabIds.toSet() }
 
+    /** Marks [tabId] for a single-row write on the next flush. Private tabs are never stored. */
+    private fun markTabDirtyLocked(tabId: String) {
+        val entry = records[tabId] ?: return
+        if (entry.isPrivate) return
+        deletedTabIds.remove(tabId)
+        dirtyTabIds.add(tabId)
+    }
+
+    /**
+     * Marks [tabId] and every tab after it dirty: inserting or restoring a tab shifts the strip
+     * positions of the tabs behind it, and the store persists those positions.
+     */
+    private fun markTabDirtyFromLocked(tabId: String) {
+        val keys = records.keys.toList()
+        val start = keys.indexOf(tabId)
+        if (start < 0) return
+        for (index in start until keys.size) markTabDirtyLocked(keys[index])
+    }
+
+    /** Marks [tabId] for removal on the next flush. */
+    private fun markTabDeletedLocked(tabId: String) {
+        dirtyTabIds.remove(tabId)
+        deletedTabIds.add(tabId)
+    }
+
+    /**
+     * Debounces metadata writes.
+     *
+     * With an incremental store only the tabs touched since the last flush are written, one row
+     * each; a bulk change (or a store without incremental support) rewrites the whole strip.
+     * The flush itself is not cancellable, so a newer change cannot tear a write in half.
+     */
     private fun scheduleSave() {
         saveJob?.cancel()
         saveJob = scope.launch {
-            kotlinx.coroutines.delay(/* debounce */ 500)
-            val metadata = mutex.withLock {
-                records.values
-                    .filter { !it.isPrivate }
-                    .map {
-                        TabMetadata(
-                            tabId = it.tabId,
-                            documentId = registry.get(it.tabId)?.currentDocumentId ?: it.tabId,
-                            url = it.url,
-                            title = it.title,
-                            privacyMode = it.privacyMode,
-                            lastActivityAtEpochMs = it.lastActivityAtEpochMs,
-                        )
-                    }
-            }
-            tabStore.saveOrdinaryTabs(metadata)
+            kotlinx.coroutines.delay(SAVE_DEBOUNCE_MS)
+            withContext(NonCancellable) { flushPendingSaves() }
         }
     }
+
+    private suspend fun flushPendingSaves() {
+        val plan = mutex.withLock {
+            val full = fullSaveRequested || !tabStore.supportsIncrementalUpdates
+            val plan = SavePlan(
+                full = full,
+                deletes = if (full) emptyList() else deletedTabIds.toList(),
+                upserts = if (full) emptyList() else collectUpsertsLocked(),
+            )
+            dirtyTabIds.clear()
+            deletedTabIds.clear()
+            fullSaveRequested = false
+            plan
+        }
+        if (plan.full) {
+            tabStore.saveOrdinaryTabs(mutex.withLock { persistentMetadataLocked() })
+            return
+        }
+        for (tabId in plan.deletes) tabStore.deleteTab(tabId)
+        for (upsert in plan.upserts) {
+            tabStore.upsertTab(upsert.metadata, upsert.position, upsert.muted)
+        }
+    }
+
+    private fun collectUpsertsLocked(): List<PendingUpsert> {
+        if (dirtyTabIds.isEmpty()) return emptyList()
+        val positions = HashMap<String, Int>(records.size)
+        records.keys.forEachIndexed { index, id -> positions[id] = index }
+        return dirtyTabIds.mapNotNull { id ->
+            val entry = records[id] ?: return@mapNotNull null
+            if (entry.isPrivate) return@mapNotNull null
+            PendingUpsert(
+                metadata = entry.toMetadataLocked(),
+                position = positions[id] ?: 0,
+                muted = entry.muted,
+            )
+        }
+    }
+
+    private fun persistentMetadataLocked(): List<TabMetadata> =
+        records.values.filter { !it.isPrivate }.map { it.toMetadataLocked() }
+
+    private fun TabEntry.toMetadataLocked(): TabMetadata =
+        TabMetadata(
+            tabId = tabId,
+            documentId = registry.get(tabId)?.currentDocumentId ?: tabId,
+            url = url,
+            title = title,
+            privacyMode = privacyMode,
+            lastActivityAtEpochMs = lastActivityAtEpochMs,
+        )
+
+    /** One row to write on the next flush. */
+    private data class PendingUpsert(
+        val metadata: TabMetadata,
+        val position: Int,
+        val muted: Boolean,
+    )
+
+    /** What the next flush must do: a full rewrite, or the rows that changed. */
+    private data class SavePlan(
+        val full: Boolean,
+        val deletes: List<String>,
+        val upserts: List<PendingUpsert>,
+    )
 
     /** Priorities: the selected tab always starts before background tabs. */
     private object Priority {
@@ -854,5 +964,11 @@ class TabManager(
     private companion object {
         /** How long to wait for a title event that lands just after page stop. */
         const val TITLE_GRACE_MS = 3_000L
+
+        /** Debounce before pending metadata writes are flushed. */
+        const val SAVE_DEBOUNCE_MS = 500L
+
+        /** A burst larger than this rewrites the strip instead of upserting row by row. */
+        const val BULK_SAVE_THRESHOLD = 20
     }
 }

@@ -14,6 +14,9 @@ class RoomTabStore(
     private val dao: TabPersistenceDao,
 ) : TabStore {
 
+    /** Room writes one row per call, so the manager may skip the full-strip rewrite. */
+    override val supportsIncrementalUpdates: Boolean = true
+
     override suspend fun saveOrdinaryTabs(metadata: List<TabMetadata>) {
         val rows = metadata
             .filterNot { it.isPrivate }
@@ -25,13 +28,13 @@ class RoomTabStore(
         dao.getAllTabsOrdered().map { it.toMetadata() }
 
     /** Inserts or updates a single ordinary tab. Private tabs are ignored. */
-    suspend fun upsertTab(metadata: TabMetadata, position: Int = 0, muted: Boolean = false) {
+    override suspend fun upsertTab(metadata: TabMetadata, position: Int, muted: Boolean) {
         if (metadata.isPrivate) return
         dao.upsertTab(metadata.toRecord(position = position, muted = muted))
     }
 
     /** Removes a single tab record. Media rows are cleaned up by [RoomTabMediaCache]. */
-    suspend fun deleteTab(tabId: String) {
+    override suspend fun deleteTab(tabId: String) {
         dao.deleteTab(tabId)
     }
 

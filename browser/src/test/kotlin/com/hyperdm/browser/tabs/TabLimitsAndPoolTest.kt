@@ -199,6 +199,34 @@ class TabLimitsAndPoolTest {
 
         assertTrue(manager.entries.value.first { it.tabId == ids[1] }.live)
     }
+
+    // ------------------------------------------------------- incremental (single-row) saves
+
+    @Test
+    fun incrementalStoreWritesSingleRowsInsteadOfTheWholeStrip() = runTest {
+        val factory = RecordingEngineFactory()
+        val store = IncrementalFakeTabStore()
+        val manager = TabManager(
+            engineFactory = factory,
+            tabStore = store,
+            scope = backgroundScope,
+        )
+
+        val tabId = requireNotNull(manager.openTab("https://example.test/a"))
+        advanceUntilIdle()
+        assertEquals(setOf(tabId), store.upserted.map { it.tabId }.toSet())
+        assertTrue(store.fullSaves.isEmpty())
+
+        manager.setMuted(tabId, true)
+        advanceUntilIdle()
+        assertTrue(store.upserted.any { it.tabId == tabId && it.muted })
+        assertTrue(store.fullSaves.isEmpty())
+
+        manager.close(tabId)
+        advanceUntilIdle()
+        assertEquals(listOf(tabId), store.deleted)
+        assertTrue(store.fullSaves.isEmpty())
+    }
 }
 
 /** Engine that records the guard calls the manager makes. */
@@ -259,5 +287,31 @@ private class FakeTabStore : TabStore {
 
     override suspend fun saveOrdinaryTabs(tabs: List<TabMetadata>) {
         saved += tabs
+    }
+}
+
+/** [TabStore] that advertises single-row writes and records every call. */
+private class IncrementalFakeTabStore : TabStore {
+
+    data class Upsert(val tabId: String, val position: Int, val muted: Boolean)
+
+    val upserted = mutableListOf<Upsert>()
+    val deleted = mutableListOf<String>()
+    val fullSaves = mutableListOf<List<TabMetadata>>()
+
+    override val supportsIncrementalUpdates: Boolean = true
+
+    override suspend fun loadOrdinaryTabs(): List<TabMetadata> = emptyList()
+
+    override suspend fun saveOrdinaryTabs(tabs: List<TabMetadata>) {
+        fullSaves += tabs
+    }
+
+    override suspend fun upsertTab(metadata: TabMetadata, position: Int, muted: Boolean) {
+        upserted += Upsert(metadata.tabId, position, muted)
+    }
+
+    override suspend fun deleteTab(tabId: String) {
+        deleted += tabId
     }
 }
