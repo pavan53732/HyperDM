@@ -2,8 +2,11 @@ package com.hyperdm.browser.protection
 
 import com.hyperdm.browser.manage.SiteControlStore
 import com.hyperdm.browser.navigation.redirect.DefaultSiteKeyProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.geckoview.WebExtension
@@ -58,14 +61,17 @@ object BrowserExtensionPort {
                 scope.launch {
                     try {
                         when (operation(json)) {
-                            "hide-rule" -> onHideRule(json, port)
+                            // The element picker posts `cosmetic-create`; the legacy `hide-rule`
+                            // operation is the same request and must persist identically.
+                            "hide-rule", "cosmetic-create" -> onHideRule(json, port)
                             "filter" -> onFilterRequest(json, port)
                             "cosmetic" -> onCosmeticRequest(json, port)
                         }
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
                     } catch (_: RuntimeException) {
                         if (operation(json) == "filter") {
-                            reply(port, JSONObject().put("type", "filter-result")
-                                .put("requestId", json.optString("requestId")).put("cancel", false))
+                            reply(port, filterResult(json, cancel = false))
                         }
                     } finally {
                         activeRequests.decrementAndGet()
@@ -75,8 +81,10 @@ object BrowserExtensionPort {
 
             override fun onDisconnect(port: WebExtension.Port) = disconnect(port)
         })
-        publishPrivacy()
-        publishFilters(filterRegistry.snapshot)
+        // Only the connecting port needs the current state. Broadcasting the whole cosmetic
+        // rule set to every other frame on each connect is pure overhead.
+        postTo(port, privacyMessage())
+        postTo(port, cosmeticRulesMessage())
     }
 
     @Synchronized fun disconnect(port: WebExtension.Port) {
@@ -94,8 +102,10 @@ object BrowserExtensionPort {
         publishPrivacy()
     }
 
-    @Synchronized fun publishPrivacy() = publish(JSONObject().put("type", "privacy")
-        .put("saveData", saveData).put("filteringEnabled", globalFilteringEnabled))
+    @Synchronized fun publishPrivacy() = publish(privacyMessage())
+
+    private fun privacyMessage(): JSONObject = JSONObject().put("type", "privacy")
+        .put("saveData", saveData).put("filteringEnabled", globalFilteringEnabled)
 
     @Synchronized fun publish(message: JSONObject) {
         ports.toList().forEach { candidate ->
@@ -160,13 +170,13 @@ object BrowserExtensionPort {
 
     private fun onHideRule(message: JSONObject, port: WebExtension.Port) {
         val connection = connectionFor(port)?.takeIf { port.sender.session != null } ?: return
-        val host = message.optString("host").trim().lowercase().removeSuffix(".")
-        val selector = message.optString("selector").trim()
         // Rules may not be created through a global control port or assigned to another page.
-        if (host != connection.site().value || selector.isBlank()) return
-        if (host.length <= 253 && selector.length <= 512 && '/' !in host) {
-            hideRuleCreator(SiteKey(host), selector)
-        }
+        applyCosmeticHideRule(
+            host = message.optString("host"),
+            selector = message.optString("selector"),
+            site = connection.site(),
+            create = hideRuleCreator,
+        )
     }
 
     private fun request(message: JSONObject): JSONObject? {
@@ -181,12 +191,23 @@ object BrowserExtensionPort {
     private fun operation(message: JSONObject) = message.optString("operation")
         .ifBlank { message.optString("kind") }
 
-    private fun failOpen(message: JSONObject, port: WebExtension.Port) {
-        if (operation(message) != "filter") return
-        reply(port, JSONObject().put("type", "filter-result")
-            .put("requestId", message.optString("requestId"))
-            .put("id", message.opt("id"))
-            .put("cancel", false))
+    private fun filterResult(
+        message: JSONObject,
+        cancel: Boolean,
+        saveData: Boolean = false,
+    ): JSONObject = JSONObject().put("type", "filter-result")
+        .put("requestId", message.optString("requestId"))
+        .put("id", message.opt("id"))
+        .put("saveData", saveData)
+        .put("cancel", cancel)
+
+    /** Writes one message to a single port; a failed write drops that port only. */
+    private fun postTo(port: WebExtension.Port, message: JSONObject) {
+        try {
+            port.postMessage(message)
+        } catch (_: RuntimeException) {
+            disconnect(port)
+        }
     }
 
     private fun reply(port: WebExtension.Port, message: JSONObject) {
@@ -204,20 +225,31 @@ object BrowserExtensionPort {
     private fun connectionFor(port: WebExtension.Port): PageConnection? =
         synchronized(this) { connections[port]?.invoke() }
 
-    private fun onFilterRequest(message: JSONObject, port: WebExtension.Port) {
-        val request = request(message) ?: return
+    /**
+     * Evaluates one filter request off the main thread.
+     *
+     * Rule matching walks the whole filter set, so it runs on [Dispatchers.Default]; the port
+     * reply is posted back on the caller's dispatcher because a port is only written from the
+     * thread that owns it.
+     */
+    private suspend fun onFilterRequest(message: JSONObject, port: WebExtension.Port) {
+        val result = withContext(Dispatchers.Default) { evaluateFilterRequest(message, port) }
+        reply(port, result)
+    }
+
+    private fun evaluateFilterRequest(message: JSONObject, port: WebExtension.Port): JSONObject {
+        val request = request(message) ?: return filterResult(message, cancel = false)
         val topDocument = request.optInt("frameId", -1) == 0 &&
             request.optString("type") == "main_document"
-        val connection = connectionFor(port)?.takeIf { port.sender.session != null } ?: return failOpen(message, port)
+        val connection = connectionFor(port)?.takeIf { port.sender.session != null }
+            ?: return filterResult(message, cancel = false)
         // request.tabId is Gecko-internal and never becomes a HyperDM tab identity.
         val source = connection.site().let { sessionSource(it, BrowserRequestProvenance.from(request)) }
         val cancel = source?.let {
             FilterRequestRecorder.evaluate(request, it, filterRegistry, connection.controller, siteControls)
         } ?: false
         val saveData = topDocument && saveData && source != null
-        reply(port, JSONObject().put("type", "filter-result")
-            .put("requestId", message.optString("requestId")).put("id", message.opt("id"))
-            .put("saveData", saveData).put("cancel", cancel))
+        return filterResult(message, cancel = cancel, saveData = saveData)
     }
 
     private fun onCosmeticRequest(message: JSONObject, port: WebExtension.Port) {
@@ -247,6 +279,11 @@ object BrowserExtensionPort {
         }
         cosmeticByHost.keys.forEach(cosmeticByHost::remove)
         cosmeticByHost.putAll(next)
+        publish(cosmeticRulesMessage())
+    }
+
+    /** The current cosmetic rule set as one message; built on demand, never cached. */
+    private fun cosmeticRulesMessage(): JSONObject {
         val hosts = JSONArray()
         cosmeticByHost.forEach { (host, rules) ->
             val hidden = JSONArray()
@@ -255,7 +292,7 @@ object BrowserExtensionPort {
             }
             hosts.put(JSONObject().put("host", host).put("rules", hidden))
         }
-        publish(JSONObject().put("type", "cosmetic-rules").put("hosts", hosts))
+        return JSONObject().put("type", "cosmetic-rules").put("hosts", hosts)
     }
 
     internal fun filterPolicyFor(controller: TabProtectionController, site: SiteKey, stores: SiteControlStore?): FilterPolicy =
@@ -270,6 +307,26 @@ object BrowserExtensionPort {
         return cosmeticByHost.filterKeys { normalized == it || normalized.endsWith(".$it") }
             .values.flatten()
     }
+}
+
+/**
+ * Validates one element-picker hide request and forwards it to [create].
+ *
+ * The picker posts `cosmetic-create` and the legacy path posts `hide-rule`; both land here, and
+ * a rule may only be created for the page that sent it.
+ */
+internal fun applyCosmeticHideRule(
+    host: String?,
+    selector: String?,
+    site: SiteKey,
+    create: (SiteKey, String) -> Unit,
+): Boolean {
+    val normalized = host?.trim()?.lowercase()?.removeSuffix(".").orEmpty()
+    val trimmedSelector = selector?.trim().orEmpty()
+    if (normalized != site.value || trimmedSelector.isBlank()) return false
+    if (normalized.length > 253 || trimmedSelector.length > 512 || '/' in normalized) return false
+    create(SiteKey(normalized), trimmedSelector)
+    return true
 }
 
 data class FilterPolicy(val enabled: Boolean)

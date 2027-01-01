@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -162,6 +163,8 @@ class GeckoTabEngine internal constructor(
         // Never return a muted renderer to the pool for the next tab.
         runCatching { session.setMuted(false) }
         forwarders.forEach(Job::cancel)
+        // The per-engine SupervisorJob would otherwise outlive the tab and leak its scope.
+        scope.cancel()
         attribute(null)
         onRelease(session)
     }

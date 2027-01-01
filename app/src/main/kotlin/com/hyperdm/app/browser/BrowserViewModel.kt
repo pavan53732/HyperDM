@@ -151,7 +151,16 @@ class BrowserViewModel @Inject constructor(
     private val tabMediaCache: com.hyperdm.storage.tabs.RoomTabMediaCache,
 ) : AndroidViewModel(application) {
 
-    private val discovery = com.hyperdm.media.discovery.DiscoveryStore()
+    /**
+     * Per-tab discovery state. A background tab's `beginDocument` must never wipe the
+     * foreground tab's candidates or probe bookkeeping, so every tab owns its own store.
+     */
+    private val discoveries =
+        java.util.concurrent.ConcurrentHashMap<String, com.hyperdm.media.discovery.DiscoveryStore>()
+
+    private fun discoveryFor(tabId: String): com.hyperdm.media.discovery.DiscoveryStore =
+        discoveries.getOrPut(tabId) { com.hyperdm.media.discovery.DiscoveryStore() }
+
     private val privacy = com.hyperdm.browser.security.BrowserPrivacyPreferencesStore(application)
     private val hideRuleCallback: (SiteKey, String) -> Unit = { site, selector ->
         filters.saveCosmetic(host = site.value, selector = selector)
@@ -224,12 +233,21 @@ class BrowserViewModel @Inject constructor(
         super.onCleared()
     }
 
-    /** Confirms inferred candidates once each, through the shared :core client. */
-    private val prober = com.hyperdm.media.discovery.MediaProber(
-        catalogFor = { tabId -> tabId?.let { catalogs.active(it) } },
-        discovery = discovery,
-        http = http,
-    )
+    /**
+     * Per-tab prober, bound to that tab's own discovery store. Confirms inferred candidates
+     * once each, through the shared :core client.
+     */
+    private val probers =
+        java.util.concurrent.ConcurrentHashMap<String, com.hyperdm.media.discovery.MediaProber>()
+
+    private fun proberFor(tabId: String): com.hyperdm.media.discovery.MediaProber =
+        probers.getOrPut(tabId) {
+            com.hyperdm.media.discovery.MediaProber(
+                catalogFor = { id -> id?.let { catalogs.active(it) } },
+                discovery = discoveryFor(tabId),
+                http = http,
+            )
+        }
 
     private val enricher = com.hyperdm.media.manifest.ManifestEnricher(
         com.hyperdm.media.manifest.ManifestResolver.using(http),
@@ -550,7 +568,7 @@ class BrowserViewModel @Inject constructor(
                 if (documentId != null && lastDocumentByTab[tabId] != documentId) {
                     // A new document: discard probe and manifest state for the old one.
                     lastDocumentByTab[tabId] = documentId
-                    discovery.beginDocument(tabId, documentId)
+                    discoveryFor(tabId).beginDocument(tabId, documentId)
                     probeJobs.remove(tabId)?.cancel()
                     enrichJobs.remove(tabId)?.cancel()
                     enrichingTabs.remove(tabId)
@@ -619,6 +637,9 @@ class BrowserViewModel @Inject constructor(
                         enrichingTabs.remove(gone)
                         lastDocumentByTab.remove(gone)
                         enrichments.entries.removeAll { it.value.tabId == gone }
+                        // Per-tab discovery state dies with the tab.
+                        discoveries.remove(gone)
+                        probers.remove(gone)
                     }
                     previous = ids
                     catalogs.prune(ids)
@@ -635,6 +656,10 @@ class BrowserViewModel @Inject constructor(
      * Best effort: a failed write never interrupts capture, and nothing here logs the URL,
      * cookies or tokens. [com.hyperdm.storage.tabs.CachedTabMedia] redacts its own toString().
      */
+    /** The tab's own page URL, used as the referrer for its cached media rows. */
+    private fun pageUrlFor(tabId: String): String? =
+        tabManager.entries.value.firstOrNull { it.tabId == tabId }?.url?.takeIf { it.isNotBlank() }
+
     private fun persistTabMedia(tabId: String, observation: com.hyperdm.media.MediaObservation) {
         val url = observation.url
         if (url.isBlank()) return
@@ -651,7 +676,7 @@ class BrowserViewModel @Inject constructor(
                         title = title,
                         mimeType = observation.contentType,
                         qualityLabel = null,
-                        referrer = null,
+                        referrer = pageUrlFor(tabId),
                     ),
                 )
                 // The restored snapshot is now stale: the next refresh must re-read Room so the
@@ -693,7 +718,7 @@ class BrowserViewModel @Inject constructor(
                         title = title,
                         mimeType = candidate.contentType,
                         qualityLabel = null,
-                        referrer = null,
+                        referrer = pageUrlFor(tabId),
                         variants = enriched.variants.mapIndexed { index, variant ->
                             com.hyperdm.storage.tabs.CachedTabMediaVariant(
                                 url = variant.url + "#r" + index,
@@ -1662,6 +1687,7 @@ class BrowserViewModel @Inject constructor(
                 .flatMap { it.candidateIds }
                 .toSet()
             val targets = catalog.candidates.value.filter { it.id in candidateIds && !it.confirmed }
+            val prober = proberFor(tabId)
             kotlinx.coroutines.coroutineScope {
                 targets.forEach { candidate ->
                     launch { prober.consider(candidate, base.copy(url = candidate.url)) }
@@ -1991,6 +2017,7 @@ class BrowserViewModel @Inject constructor(
                 tabId = tabId,
                 documentId = documentId,
             )
+            val prober = proberFor(tabId)
             catalog.candidates.value
                 .filter { !it.confirmed }
                 .take(MAX_PROBES_PER_BATCH)
@@ -2026,8 +2053,9 @@ class BrowserViewModel @Inject constructor(
                     if (pending.isEmpty()) break
                     for (candidate in pending) {
                         if (!isActive) return@launch
-                        val pageRef = selectedPage.value?.url?.takeIf { it.isNotBlank() }
-                            ?: tabManager.selected.value?.url?.takeIf { it.isNotBlank() }
+                        // The referrer must be the enriched tab's own page, not whichever tab
+                        // happens to be selected while a background tab is enriched.
+                        val pageRef = pageUrlFor(tabId)
                         val context = com.hyperdm.core.network.RequestContext(
                             url = candidate.url,
                             referrer = pageRef,

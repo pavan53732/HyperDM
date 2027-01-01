@@ -24,26 +24,79 @@ data class BrowserFilterSnapshot(
     val network: List<BrowserFilterRule> = emptyList(),
     val cosmetic: List<BrowserCosmeticRule> = emptyList(),
 ) {
-    private val exactHostBlocks: Map<String, List<BrowserFilterRule>>
-    private val exactHostAllows: Map<String, List<BrowserFilterRule>>
-    private val wildcardRules: List<BrowserFilterRule>
+    private val exactHostBlocks: Map<String, List<CompiledRule>>
+    private val exactHostAllows: Map<String, List<CompiledRule>>
+    private val wildcardRules: List<CompiledRule>
 
     init {
-        val blocks = HashMap<String, MutableList<BrowserFilterRule>>()
-        val allows = HashMap<String, MutableList<BrowserFilterRule>>()
-        val wildcards = ArrayList<BrowserFilterRule>()
+        val blocks = HashMap<String, MutableList<CompiledRule>>()
+        val allows = HashMap<String, MutableList<CompiledRule>>()
+        val wildcards = ArrayList<CompiledRule>()
         for (rule in network) {
+            val compiled = CompiledRule.of(rule)
             if (rule.hostPattern.contains('*')) {
-                wildcards.add(rule)
+                wildcards.add(compiled)
             } else {
                 val bare = rule.hostPattern.removePrefix("||").removeSuffix("^").lowercase().removeSuffix(".")
                 val target = if (rule.allow) allows else blocks
-                target.getOrPut(bare) { ArrayList(1) }.add(rule)
+                target.getOrPut(bare) { ArrayList(1) }.add(compiled)
             }
         }
         exactHostBlocks = blocks
         exactHostAllows = allows
         wildcardRules = wildcards
+    }
+
+    /**
+     * A rule with its wildcard host and path expressions compiled once, when the snapshot is
+     * built. The per-request hot path therefore never constructs a [Regex]: a large filter set
+     * used to recompile every wildcard pattern on every single subresource request.
+     */
+    private class CompiledRule(
+        val rule: BrowserFilterRule,
+        private val hostRegex: Regex?,
+        private val pathRegex: Regex?,
+    ) {
+        fun hostMatches(host: String): Boolean {
+            val normalized = host.lowercase().removeSuffix(".")
+            val regex = hostRegex ?: return false
+            return regex.matches(normalized)
+        }
+
+        fun pathMatches(path: String): Boolean {
+            if (rule.pathPattern.isNullOrEmpty()) return true
+            // A pattern that failed to compile never matches, so a broken rule fails closed.
+            val regex = pathRegex ?: return false
+            return regex.matches(path)
+        }
+
+        companion object {
+            fun of(rule: BrowserFilterRule): CompiledRule = CompiledRule(
+                rule = rule,
+                hostRegex = if (rule.hostPattern.contains('*')) compileHost(rule.hostPattern) else null,
+                pathRegex = compilePath(rule.pathPattern),
+            )
+
+            private fun compileHost(pattern: String): Regex? = runCatching {
+                Regex("\\A" + pattern.split('*').joinToString("[^.]+") { Regex.escape(it) } + "\\z")
+            }.getOrNull()
+
+            private fun compilePath(pattern: String?): Regex? {
+                if (pattern.isNullOrEmpty()) return null
+                val expression = buildString {
+                    append("\\A")
+                    pattern.split('*').forEachIndexed { partIndex, part ->
+                        if (partIndex > 0) append(".*")
+                        part.split('^').forEachIndexed { index, segment ->
+                            if (index > 0) append("(?:$|[/?&=:])")
+                            append(Regex.escape(segment))
+                        }
+                    }
+                    append("\\z")
+                }
+                return runCatching { Regex(expression, RegexOption.IGNORE_CASE) }.getOrNull()
+            }
+        }
     }
 
     fun networkDecision(url: String, siteEnabled: Boolean): BrowserFilterRule? =
@@ -66,15 +119,15 @@ data class BrowserFilterSnapshot(
         var blockMatch: BrowserFilterRule? = null
         var cursor: String? = host
         while (cursor != null && cursor.isNotEmpty()) {
-            exactHostAllows[cursor]?.forEach { rule ->
-                if (pathMatches(path, rule.pathPattern) && abpOptionsMatch(rule, host, requestType, sourceHost)) {
-                    allowMatch = rule
+            exactHostAllows[cursor]?.forEach { compiled ->
+                if (compiled.pathMatches(path) && abpOptionsMatch(compiled.rule, host, requestType, sourceHost)) {
+                    allowMatch = compiled.rule
                 }
             }
             if (allowMatch == null) {
-                exactHostBlocks[cursor]?.forEach { rule ->
-                    if (pathMatches(path, rule.pathPattern) && abpOptionsMatch(rule, host, requestType, sourceHost)) {
-                        blockMatch = rule
+                exactHostBlocks[cursor]?.forEach { compiled ->
+                    if (compiled.pathMatches(path) && abpOptionsMatch(compiled.rule, host, requestType, sourceHost)) {
+                        blockMatch = compiled.rule
                     }
                 }
             }
@@ -83,12 +136,12 @@ data class BrowserFilterSnapshot(
         }
 
         if (wildcardRules.isNotEmpty()) {
-            for (rule in wildcardRules) {
-                if (hostMatches(host, rule.hostPattern) &&
-                    pathMatches(path, rule.pathPattern) &&
-                    abpOptionsMatch(rule, host, requestType, sourceHost)
+            for (compiled in wildcardRules) {
+                if (compiled.hostMatches(host) &&
+                    compiled.pathMatches(path) &&
+                    abpOptionsMatch(compiled.rule, host, requestType, sourceHost)
                 ) {
-                    if (rule.allow) allowMatch = rule else blockMatch = rule
+                    if (compiled.rule.allow) allowMatch = compiled.rule else blockMatch = compiled.rule
                 }
             }
         }
@@ -145,28 +198,6 @@ data class BrowserFilterSnapshot(
         else -> null
     }
 
-    private fun hostMatches(host: String, pattern: String): Boolean {
-        val normalized = host.lowercase().removeSuffix(".")
-        if (pattern.contains('*')) return Regex("\\A" + pattern.split('*').joinToString("[^.]+") { Regex.escape(it) } + "\\z").matches(normalized)
-        val bare = pattern.removePrefix("||").removeSuffix("^").lowercase()
-        return normalized == bare || normalized.endsWith(".$bare")
-    }
-
-    private fun pathMatches(path: String, pattern: String?): Boolean {
-        if (pattern.isNullOrEmpty()) return true
-        val expression = buildString {
-            append("\\A")
-            pattern.split('*').forEachIndexed { partIndex, part ->
-                if (partIndex > 0) append(".*")
-                part.split('^').forEachIndexed { index, segment ->
-                    if (index > 0) append("(?:$|[/?&=:])")
-                    append(Regex.escape(segment))
-                }
-            }
-            append("\\z")
-        }
-        return Regex(expression, RegexOption.IGNORE_CASE).matches(path)
-    }
 }
 
 /** Independent of the UI lifecycle; publication is atomic and the last good rules remain available. */

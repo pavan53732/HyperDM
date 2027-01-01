@@ -187,7 +187,12 @@ class HyperDMBrowser(
     private val extensionLock = Any()
     private var extensionPort: WebExtension.Port? = null
 
-    /** URLs currently muted by a tab; re-sent when the extension background reconnects. */
+    /**
+     * URLs currently muted by a tab; re-sent when the extension background reconnects.
+     *
+     * Bounded to [MAX_MUTED_URLS]: a long session that mutes many pages must not grow this map
+     * forever. An evicted entry only costs a re-assert after the extension background restarts.
+     */
     private val mutedUrls = ConcurrentHashMap<String, Boolean>()
 
     fun start() {
@@ -209,13 +214,15 @@ class HyperDMBrowser(
                 Log.d(TAG, "Media observer ready")
                 ext.setMessageDelegate(object : WebExtension.MessageDelegate {
                     override fun onConnect(port: WebExtension.Port) {
-                        synchronized(extensionLock) { extensionPort = port }
+                        // Non-media ports (translate, userscript, autofill) must never become the
+                        // media control port: claiming it first would clobber the real one.
                         if (handleTranslatePort(port)) return
                         if (handleUserscriptPort(port)) return
                         if (autofillPorts?.isAutofillPort(port) == true) {
                             autofillPorts.onConnect(port)
                             return
                         }
+                        synchronized(extensionLock) { extensionPort = port }
                         BrowserExtensionPort.onConnect(port, browserScope, ::connectionFor)
                         postCaptureConfig()
                         // Re-assert active mute state after an extension background restart.
@@ -371,6 +378,9 @@ class HyperDMBrowser(
                 ?.let(documentObserver::onTabUnregistered)
             geckoTabIds.unregister(session)
             browserSessions.remove(session)
+            // A session that never opened still holds a Gecko object; close it so a failed
+            // open cannot leak a renderer for the lifetime of the process.
+            runCatching { session.close() }
             throw throwable
         }
         return browserSession
@@ -386,6 +396,11 @@ class HyperDMBrowser(
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return
         if (muted) {
+            if (mutedUrls.size >= MAX_MUTED_URLS && !mutedUrls.containsKey(trimmed)) {
+                // Evict one entry rather than growing without limit; eviction order is
+                // unspecified because only the re-assert set matters.
+                mutedUrls.keys.firstOrNull()?.let(mutedUrls::remove)
+            }
             mutedUrls[trimmed] = true
         } else {
             mutedUrls.remove(trimmed)
@@ -551,6 +566,9 @@ class HyperDMBrowser(
         private const val TAG = "HyperDMBrowser"
         private const val NATIVE_APP_ID = "hyperdm"
         private const val EXTENSION_ID = "media-observer@hyperdm.local"
+
+        /** Upper bound on remembered per-URL mute states. */
+        private const val MAX_MUTED_URLS = 256
     }
 }
 

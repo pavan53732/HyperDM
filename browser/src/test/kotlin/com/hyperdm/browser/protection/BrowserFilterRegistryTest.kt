@@ -1,6 +1,7 @@
 package com.hyperdm.browser.protection
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -81,5 +82,55 @@ class BrowserFilterRegistryTest {
         assertNull(
             snapshot.networkDecision("https://sub.tracker.example/a.js", true, "script", "trusted.news.example"),
         )
+    }
+
+    @Test fun `wildcard host and path rules match through precompiled expressions`() {
+        val snapshot = BrowserFilterSnapshot(
+            network = listOf(
+                BrowserFilterRule(
+                    hostPattern = "*.tracker.example",
+                    pathPattern = "/ads/*",
+                    allow = false,
+                    sourceName = "Fixture",
+                    source = "*.tracker.example/ads/*",
+                    original = "||*.tracker.example/ads/*",
+                ),
+            ),
+        )
+        // Matching wildcard host and path -> blocked, repeatedly (the expression is compiled once).
+        repeat(3) {
+            assertEquals(
+                "Fixture",
+                snapshot.networkDecision("https://a.tracker.example/ads/banner.js", true)?.sourceName,
+            )
+        }
+        // Path outside the wildcard -> not blocked
+        assertNull(snapshot.networkDecision("https://a.tracker.example/content/banner.js", true))
+        // Host outside the wildcard -> not blocked
+        assertNull(snapshot.networkDecision("https://a.other.example/ads/banner.js", true))
+    }
+
+    @Test fun `element picker cosmetic-create persists a hide rule for the sending site`() {
+        val created = mutableListOf<Pair<String, String>>()
+        val applied = applyCosmeticHideRule(
+            host = "publisher.example",
+            selector = "div.ad-slot",
+            site = SiteKey("publisher.example"),
+            create = { key, selector -> created += key.value to selector },
+        )
+        assertTrue(applied)
+        assertEquals(listOf("publisher.example" to "div.ad-slot"), created)
+    }
+
+    @Test fun `cosmetic-create for another site is rejected`() {
+        val created = mutableListOf<Pair<String, String>>()
+        val applied = applyCosmeticHideRule(
+            host = "other.example",
+            selector = "div.ad-slot",
+            site = SiteKey("publisher.example"),
+            create = { key, selector -> created += key.value to selector },
+        )
+        assertFalse(applied)
+        assertTrue(created.isEmpty())
     }
 }
