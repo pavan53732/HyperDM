@@ -15,7 +15,9 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
+import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.UnknownHostException
@@ -35,10 +37,10 @@ class HttpClient(
     /**
      * When true, DNS resolution refuses any host that resolves to a loopback, private,
      * link-local, any-local, multicast or IPv6 unique-local address, so a redirect or a
-     * user-supplied URL cannot reach the local network. Defaults to false so existing callers
-     * (and loopback fixtures) keep their current behaviour.
+     * user-supplied URL cannot reach the local network. Defaults to true so callers fail closed;
+     * debug builds and loopback fixtures must opt out explicitly with `false`.
      */
-    blockPrivateAddresses: Boolean = false,
+    blockPrivateAddresses: Boolean = true,
 ) {
 
     private data class HeaderScope(val origin: HttpUrl, val names: Set<String>)
@@ -168,7 +170,11 @@ class HttpClient(
 
     private fun buildRequest(ctx: RequestContext): Request {
         val origin = ctx.url.toHttpUrl()
-        require(origin.username.isEmpty() && origin.password.isEmpty())
+        // Reported as an I/O failure rather than IllegalArgumentException so probe()/postJson()/
+        // withTransferResponse() callers see a typed network error instead of a crash.
+        if (origin.username.isNotEmpty() || origin.password.isNotEmpty()) {
+            throw IOException("credentials in URL are not allowed")
+        }
         val builder = Request.Builder().url(origin)
         val scopedNames = ctx.headers.keys.toMutableSet()
         ctx.headers.forEach { (name, value) -> builder.header(name, value) }
@@ -251,17 +257,38 @@ object PublicOnlyDns : Dns {
         return parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }
     }
 
+    /** NAT64 well-known prefix 64:ff9b::/96, which embeds an arbitrary IPv4 destination. */
+    private val NAT64_PREFIX = byteArrayOf(
+        0x00, 0x64, 0xFF.toByte(), 0x9B.toByte(), 0, 0, 0, 0, 0, 0, 0, 0,
+    )
+
     internal fun InetAddress.isPublicAddress(): Boolean {
         if (isLoopbackAddress || isSiteLocalAddress || isLinkLocalAddress ||
             isAnyLocalAddress || isMulticastAddress
         ) {
             return false
         }
-        // IPv6 unique-local fc00::/7 is not covered by isSiteLocalAddress (which only matches the
-        // deprecated fec0::/10 site-local range).
+        val raw = address
+        if (this is Inet4Address) {
+            val first = raw[0].toInt() and 0xFF
+            val second = raw[1].toInt() and 0xFF
+            // 0.0.0.0/8 "this network" (isAnyLocalAddress only matches 0.0.0.0 itself).
+            if (first == 0) return false
+            // 100.64.0.0/10 carrier-grade NAT.
+            if (first == 100 && second in 64..127) return false
+            // 198.18.0.0/15 benchmarking.
+            if (first == 198 && second in 18..19) return false
+            // 240.0.0.0/4 reserved, including the 255.255.255.255 limited broadcast address.
+            if (first >= 240) return false
+            return true
+        }
         if (this is Inet6Address) {
-            val first = address[0].toInt() and 0xFF
+            // IPv6 unique-local fc00::/7 is not covered by isSiteLocalAddress (which only matches
+            // the deprecated fec0::/10 site-local range).
+            val first = raw[0].toInt() and 0xFF
             if (first and 0xFE == 0xFC) return false
+            // NAT64 64:ff9b::/96 tunnels to an arbitrary IPv4 address.
+            if (raw.size == 16 && NAT64_PREFIX.indices.all { raw[it] == NAT64_PREFIX[it] }) return false
         }
         return true
     }

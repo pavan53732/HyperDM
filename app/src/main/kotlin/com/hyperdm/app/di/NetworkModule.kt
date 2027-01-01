@@ -26,7 +26,11 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun httpClient(): HttpClient = HttpClient()
+    fun httpClient(): HttpClient = HttpClient(
+        // Release builds fail closed against loopback/private destinations; debug builds keep
+        // reaching the local FixtureServer on 127.0.0.1.
+        blockPrivateAddresses = !com.hyperdm.app.BuildConfig.DEBUG,
+    )
 
     @Provides
     @Singleton

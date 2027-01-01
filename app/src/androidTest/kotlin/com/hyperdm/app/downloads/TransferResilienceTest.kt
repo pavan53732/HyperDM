@@ -278,7 +278,7 @@ class TransferResilienceTest {
     ): DownloadQueue = DownloadQueue(
         repo = repo,
         publisher = publisher,
-        transfer = DirectTransfer(HttpClient()),
+        transfer = DirectTransfer(HttpClient(blockPrivateAddresses = false)),
         prefs = prefs,
         tempDir = tempDir,
         scope = scope,
