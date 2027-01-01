@@ -249,8 +249,14 @@ class BrowserViewModel @Inject constructor(
     private val lastDocumentByTab = HashMap<String, String?>()
     private val probeJobs = mutableMapOf<String, Job>()
 
-    /** Cached media count per tab, filled only when a tab's live catalog was evicted. */
-    private val hydratedMediaCache = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /**
+     * Media rows restored from Room per tab, filled only when a tab's live catalog was evicted.
+     *
+     * Holds [com.hyperdm.downloads.sheet.SheetCandidate]s (not just a count) so an evicted
+     * background tab can still populate the download sheet and the badge without reloading.
+     */
+    private val hydratedMediaCache =
+        java.util.concurrent.ConcurrentHashMap<String, List<com.hyperdm.downloads.sheet.SheetCandidate>>()
 
     private val _cachedMediaCount = MutableStateFlow(0)
 
@@ -648,11 +654,12 @@ class BrowserViewModel @Inject constructor(
     }
 
     /**
-     * Wave 2 (part B): restores the per-tab media count from Room when the tab's live catalog
-     * was evicted or its renderer was recycled.
+     * Wave 2 (part B): restores the per-tab media from Room when the tab's live catalog was
+     * evicted or its renderer was recycled.
      *
-     * Only the count is hydrated: the sheet keeps rendering live candidates, so no
-     * [com.hyperdm.downloads.sheet.SheetCandidate] is synthesized here and no URL is logged.
+     * The restored rows are mapped to [com.hyperdm.downloads.sheet.SheetCandidate]s so an
+     * evicted background tab still fills the sheet and the badge without reloading the page.
+     * Nothing here logs a URL, cookie or token.
      */
     private fun hydrateTabMediaIfEvicted(tabId: String) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -665,12 +672,45 @@ class BrowserViewModel @Inject constructor(
                 }
                 val known = hydratedMediaCache[tabId]
                 if (known != null) {
-                    publishCachedMediaCount(tabId, known)
+                    publishCachedMediaCount(tabId, known.size)
+                    withContext(Dispatchers.Main) {
+                        if (tabManager.selected.value?.tabId == tabId) {
+                            refreshSheet(scheduleRanking = false)
+                        }
+                    }
                     return@launch
                 }
                 val cached = tabMediaCache.getForTab(tabId)
-                hydratedMediaCache[tabId] = cached.size
-                publishCachedMediaCount(tabId, cached.size)
+                val mapped = cached.map { item ->
+                    com.hyperdm.downloads.sheet.SheetCandidate(
+                        id = item.id,
+                        url = item.url,
+                        sourceType = when {
+                            item.mimeType?.contains("mpegurl", ignoreCase = true) == true ||
+                                item.url.contains(".m3u8", ignoreCase = true) ->
+                                com.hyperdm.downloads.sheet.SheetSourceType.HLS
+                            item.mimeType?.contains("dash", ignoreCase = true) == true ||
+                                item.url.contains(".mpd", ignoreCase = true) ->
+                                com.hyperdm.downloads.sheet.SheetSourceType.DASH
+                            else -> com.hyperdm.downloads.sheet.SheetSourceType.DIRECT
+                        },
+                        confirmed = true,
+                        tabId = item.tabId,
+                        documentId = null,
+                        contentType = item.mimeType,
+                        contentLength = null,
+                        durationMs = null,
+                        displayName = item.title,
+                        pageTitle = item.title,
+                    )
+                }
+                hydratedMediaCache[tabId] = mapped
+                publishCachedMediaCount(tabId, mapped.size)
+                withContext(Dispatchers.Main) {
+                    if (tabManager.selected.value?.tabId == tabId) {
+                        refreshSheet(scheduleRanking = false)
+                    }
+                }
             } catch (cancellation: kotlinx.coroutines.CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
@@ -1988,7 +2028,14 @@ class BrowserViewModel @Inject constructor(
         val pageUrl = selectedPage.value?.url?.takeIf { it.isNotBlank() }
             ?: tabManager.selected.value?.url?.takeIf { it.isNotBlank() }
         val pageHostLabel = pageUrl?.let { com.hyperdm.core.network.UrlRedaction.hostLabel(it) }
-        val preparedCandidates = catalogCandidates.map { it.copy(pageTitle = pageTitle ?: it.pageTitle) }
+        // An evicted tab has no live catalog; fall back to the rows restored from Room so the
+        // sheet and the badge still describe the tab's media without reloading the page.
+        val effectiveCandidates = if (catalogCandidates.isNotEmpty()) {
+            catalogCandidates
+        } else {
+            selectedTabId?.let { hydratedMediaCache[it] } ?: emptyList()
+        }
+        val preparedCandidates = effectiveCandidates.map { it.copy(pageTitle = pageTitle ?: it.pageTitle) }
         val fromCatalog = sheetModel.build(
             preparedCandidates,
             pageTitle = pageTitle,
