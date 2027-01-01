@@ -129,7 +129,6 @@ import com.hyperdm.app.features.translate.TranslateBarHost
 import com.hyperdm.app.features.translate.TranslateBarPhase
 import com.hyperdm.app.features.translate.TranslateViewModel
 import com.hyperdm.app.R
-import com.hyperdm.app.downloads.DownloadSheetContent
 import com.hyperdm.app.downloads.MediaPreview
 import com.hyperdm.app.downloads.VideoReadyBanner
 import com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin
@@ -1232,9 +1231,8 @@ fun BrowserScreen(
     }
 
     if (sheetOpen) {
-        DownloadSheetContent(
+        BrowserDownloadSheet(
             state = sheetState,
-            saveForLaterSupported = true,
             revealed = revealed,
             onDismiss = {
                 previewGroupId = null
@@ -1248,9 +1246,9 @@ fun BrowserScreen(
             onSaveForLater = { videoId -> viewModel.saveForLater(videoId) },
             onOpenInEditor = { videoId, qualityId ->
                 val group = sheetState.videos.firstOrNull { it.id == videoId }
-                    ?: return@DownloadSheetContent
+                    ?: return@BrowserDownloadSheet
                 val url = group.qualities.firstOrNull { it.id == qualityId }?.url
-                    ?: return@DownloadSheetContent
+                    ?: return@BrowserDownloadSheet
                 onOpenLinkEditor(url, DownloadEditorOrigin.CAPTURED, group.tabId, group.documentId)
             },
             onReveal = { videoId, qualityId -> viewModel.revealUrl(videoId, qualityId) },
@@ -1744,53 +1742,29 @@ fun BrowserScreen(
         )
     }
     if (showAddBookmarkDialog) {
-        AddBookmarkDialog(
+        BrowserAddBookmarkDialog(
+            viewModel = viewModel,
             defaultTitle = selected?.title.orEmpty(),
             url = selected?.url.orEmpty(),
             onDismiss = { showAddBookmarkDialog = false },
-            onSave = { folder ->
-                viewModel.addBookmarkForCurrentTab(folder)
-                showAddBookmarkDialog = false
-                android.widget.Toast.makeText(
-                    context,
-                    R.string.browser_bookmark_saved,
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-            },
         )
     }
     if (showBookmarkAllTabsDialog) {
-        BookmarkAllTabsDialog(
+        BrowserBookmarkAllTabsDialog(
+            viewModel = viewModel,
             tabCount = tabs.count { it.url.isNotBlank() },
             onDismiss = { showBookmarkAllTabsDialog = false },
-            onAdd = { folder ->
-                val saved = viewModel.bookmarkAllTabs(folder)
-                showBookmarkAllTabsDialog = false
-                if (saved > 0) {
-                    android.widget.Toast.makeText(
-                        context,
-                        context.getString(R.string.browser_bookmarks_saved_count, saved),
-                        android.widget.Toast.LENGTH_SHORT,
-                    ).show()
-                }
-            },
         )
     }
     if (showCustomDnsDialog) {
-        CustomDnsDialog(
+        BrowserCustomDnsDialog(
+            viewModel = viewModel,
             initialEnabled = viewModel.isCustomDnsEnabled(),
             initialDisconnectOnExit = disconnectDnsOnExit,
             onDismiss = { showCustomDnsDialog = false },
-            onSave = { enabled, ipv4, ipv6, disconnect ->
+            onDisconnectOnExitChange = { disconnect ->
                 disconnectDnsOnExit = disconnect
                 uiPrefs.edit().putBoolean("disconnect_dns_on_exit", disconnect).apply()
-                viewModel.saveCustomDns(enabled, ipv4, ipv6)
-                showCustomDnsDialog = false
-                android.widget.Toast.makeText(
-                    context,
-                    R.string.dns_applies_on_restart,
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
             },
         )
     }
