@@ -7,8 +7,14 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * Downloads a list of HLS/DASH segments (already resolved by the caller) and concatenates
- * them into a single output file. Segment-level transfer only; no playlist parsing or mux.
+ * Legacy sequential helper that downloads a list of pre-resolved HLS/DASH segments and
+ * concatenates them into a single output file. Segment-level transfer only; no playlist parsing,
+ * checkpointing, retry scheduling, or mux.
+ *
+ * Kept intentionally as a minimal sequential fallback API (no production callers remain in
+ * `DownloadQueue`). All production segmented and manifest downloads use
+ * [com.hyperdm.downloads.transfer.SegmentedExecutor] for parallel fetching, checkpointing, and
+ * retry semantics.
  */
 class HlsSegmentDownloader(private val http: HttpClient) {
 

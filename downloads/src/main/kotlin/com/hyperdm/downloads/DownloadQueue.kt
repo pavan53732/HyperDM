@@ -86,10 +86,8 @@ class DownloadQueue(
     private val segmentFetcherFactory: (DownloadJob) -> SegmentFetcher = { job ->
         HttpSegmentFetcher(transfer.httpClient, job, prefs)
     },
-    /** Builds the executor for a ranged plan; overridable for tests. */
-    private val segmentedExecutorFactory: (SegmentFetcher) -> TransferExecutor = { fetcher ->
-        SegmentedExecutor(fetcher, retryPolicy)
-    },
+    /** Builds the executor for a ranged plan; null uses [SegmentedExecutor] sized by user segments. */
+    private val segmentedExecutorFactory: ((SegmentFetcher) -> TransferExecutor)? = null,
     /**
      * Remuxes a completed segmented transfer into a final container (e.g. MP4 via
      * MediaExtractor + MediaMuxer). [DownloadJob] and [SegmentedTransferPlan] are
@@ -605,7 +603,13 @@ class DownloadQueue(
         }
         checkpoint.markPlan(signature)
 
-        val executor = segmentedExecutorFactory(segmentFetcherFactory(job))
+        val fetcher = segmentFetcherFactory(job)
+        val executor = segmentedExecutorFactory?.invoke(fetcher)
+            ?: SegmentedExecutor(
+                fetcher = fetcher,
+                retryPolicy = retryPolicy,
+                maxConcurrency = SegmentedExecutor.concurrencyFor(segments),
+            )
         val result = executor.execute(plan, job, file, onProgress)
         if (shouldFallBack(result, checkpoint)) {
             removePartialFiles(file)

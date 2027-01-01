@@ -345,12 +345,17 @@ class SegmentedExecutor(
         return file.length()
     }
 
-    private companion object {
-        const val INIT_INDEX = -1
+    companion object {
+        private const val INIT_INDEX = -1
         const val DEFAULT_MAX_CONCURRENCY = 4
-        const val COPY_BUFFER_BYTES = 64 * 1024
-        const val PROGRESS_MIN_INTERVAL_MS = 150L
-        const val PROGRESS_MIN_BYTES = 256L * 1024L
+        const val MAX_CONCURRENCY_CAP = 8
+        private const val COPY_BUFFER_BYTES = 64 * 1024
+        private const val PROGRESS_MIN_INTERVAL_MS = 150L
+        private const val PROGRESS_MIN_BYTES = 256L * 1024L
+
+        /** Computes executor concurrency as `min(requestedSegments, MAX_CONCURRENCY_CAP)`, at least 1. */
+        fun concurrencyFor(requestedSegments: Int): Int =
+            requestedSegments.coerceIn(1, MAX_CONCURRENCY_CAP)
     }
 }
 

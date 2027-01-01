@@ -276,4 +276,13 @@ class SegmentedExecutorTest {
         assertThat(result).isInstanceOf(TransferResult.Failed::class.java)
         assertThat(fetcher.calls).isEmpty()
     }
+
+    @Test
+    fun `concurrencyFor clamps user segments between 1 and hard cap`() {
+        assertThat(SegmentedExecutor.concurrencyFor(0)).isEqualTo(1)
+        assertThat(SegmentedExecutor.concurrencyFor(1)).isEqualTo(1)
+        assertThat(SegmentedExecutor.concurrencyFor(6)).isEqualTo(6)
+        assertThat(SegmentedExecutor.concurrencyFor(8)).isEqualTo(SegmentedExecutor.MAX_CONCURRENCY_CAP)
+        assertThat(SegmentedExecutor.concurrencyFor(32)).isEqualTo(SegmentedExecutor.MAX_CONCURRENCY_CAP)
+    }
 }
