@@ -38,11 +38,9 @@ import org.robolectric.annotation.Config
  * production migrations registered to prove Room's generated schema validator
  * (`validateMigration`) accepts the migrated schema and its generated DAOs can read/write it.
  *
- * Why not `androidx.room.testing.MigrationTestHelper`: it needs Room's exported schema JSONs as
- * test assets (`exportSchema = true` + `ksp { arg("room.schemaLocation", ...) }`), and
- * [HyperDatabase] is owned by the Warp Captain with `exportSchema = false` and no schema
- * directory in the repository. This harness needs no schema export and no change to
- * [HyperDatabase] beyond the version-8 wiring itself.
+ * Note: [HyperDatabase] now sets `exportSchema = true` with `room.schemaLocation` configured in
+ * `storage/build.gradle.kts`. This harness complements `MigrationTestHelper` coverage by
+ * exercising the full `5 -> 6 -> 7 -> 8` migration chain directly against real SQLite on the JVM.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35])

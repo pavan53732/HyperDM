@@ -28,6 +28,9 @@ android {
             isIncludeAndroidResources = true
         }
     }
+    sourceSets {
+        getByName("test").assets.srcDir("$projectDir/schemas")
+    }
 }
 
 dependencies {
@@ -46,6 +49,7 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation(libs.room.testing)
 }
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
