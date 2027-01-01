@@ -125,6 +125,13 @@ Verify the latest cloud changes on the freshly installed build:
 4. **Login using external browser** & **Import cookies**: Verify `Copy script` / `TUTORIAL` / `OPEN` work, and **Import cookies** accepts pasted `name=value` or Netscape `cookies.txt` file and injects cookies into the active site.
 5. **Force video fullscreen** & **Force context menu (long press)**: Verify **Force video fullscreen** fullscreens a playing `<video>`, and **Force context menu** persists per site and restores long-press selection/context menu.
 
+### F. Batch C Modal Gates, Bookmarks, Custom DNS & Media Actions
+1. **Scan QR code**: Verify `Information!` (`NO` / `YES`) dialog appears before opening the QR scanner.
+2. **Userscripts**: Verify one-time `Disclaimer!` (`CANCEL` / `I AGREE`) gate appears on first tap and remembers acceptance.
+3. **Add Bookmark** & **Bookmark all tabs**: Verify `Add Bookmark` (`Folder name`, `CANCEL` / `YES`) and `Select bookmark folder` (`Enter folder name`, `CANCEL` / `ADD`) persist bookmarks into `BookmarkPersistence`.
+4. **Connect custom DNS**: Verify `Custom DNS settings` pre-fills Cloudflare (`1.1.1.1` / `2606:4700:4700::1111`), `Enable custom DNS`, and `Disconnect custom DNS when app closes`, and persists DoH mode.
+5. **Read webpage aloud**, **Enter picture-in-picture**, **Background play**: Verify each launches cleanly from the 3-dot panel.
+
 ---
 
 ## 7. Required Evidence to Report

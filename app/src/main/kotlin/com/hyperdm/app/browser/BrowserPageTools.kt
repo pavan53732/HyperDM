@@ -32,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -386,6 +387,203 @@ internal fun ImportCookiesDialog(
         },
     )
 }
+
+@Composable
+internal fun QrScanConfirmDialog(
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.browser_qr_info_title)) },
+        text = { Text(stringResource(R.string.browser_qr_info_message)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(stringResource(R.string.browser_yes))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.browser_no))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun UserscriptsDisclaimerDialog(
+    onDismiss: () -> Unit,
+    onAgree: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.browser_userscripts_disclaimer_title)) },
+        text = { Text(stringResource(R.string.browser_userscripts_disclaimer_message)) },
+        confirmButton = {
+            TextButton(onClick = onAgree) {
+                Text(stringResource(R.string.browser_i_agree))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.browser_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun AddBookmarkDialog(
+    defaultTitle: String,
+    url: String,
+    onDismiss: () -> Unit,
+    onSave: (folder: String) -> Unit,
+) {
+    var folder by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.browser_add_bookmark)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = defaultTitle.ifBlank { url },
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 2,
+                )
+                OutlinedTextField(
+                    value = folder,
+                    onValueChange = { folder = it },
+                    placeholder = { Text(stringResource(R.string.browser_bookmark_folder_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(folder.trim()) }) {
+                Text(stringResource(R.string.browser_yes))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.browser_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun BookmarkAllTabsDialog(
+    tabCount: Int,
+    onDismiss: () -> Unit,
+    onAdd: (folder: String) -> Unit,
+) {
+    var folder by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.browser_select_bookmark_folder)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "${stringResource(R.string.browser_bookmark_all_tabs)} ($tabCount)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = folder,
+                    onValueChange = { folder = it },
+                    placeholder = { Text(stringResource(R.string.browser_enter_folder_name)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onAdd(folder.trim()) }) {
+                Text(stringResource(R.string.browser_add))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.browser_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun CustomDnsDialog(
+    initialEnabled: Boolean,
+    initialDisconnectOnExit: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (enabled: Boolean, ipv4: String, ipv6: String, disconnectOnExit: Boolean) -> Unit,
+) {
+    var enabled by remember(initialEnabled) { mutableStateOf(initialEnabled) }
+    var disconnectOnExit by remember(initialDisconnectOnExit) { mutableStateOf(initialDisconnectOnExit) }
+    var ipv4 by remember { mutableStateOf(DEFAULT_DNS_IPV4) }
+    var ipv6 by remember { mutableStateOf(DEFAULT_DNS_IPV6) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.browser_custom_dns_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = stringResource(R.string.browser_enable_custom_dns),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = { enabled = it },
+                    )
+                }
+                OutlinedTextField(
+                    value = ipv4,
+                    onValueChange = { ipv4 = it },
+                    label = { Text("IPv4") },
+                    singleLine = true,
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = ipv6,
+                    onValueChange = { ipv6 = it },
+                    label = { Text("IPv6") },
+                    singleLine = true,
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = disconnectOnExit,
+                        onCheckedChange = { disconnectOnExit = it },
+                        enabled = enabled,
+                    )
+                    Text(
+                        text = stringResource(R.string.browser_disconnect_dns_exit),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(enabled, ipv4.trim(), ipv6.trim(), disconnectOnExit) },
+            ) {
+                Text(stringResource(R.string.browser_yes))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.browser_cancel))
+            }
+        },
+    )
+}
+
+private const val DEFAULT_DNS_IPV4 = "1.1.1.1 (Cloudflare)"
+private const val DEFAULT_DNS_IPV6 = "2606:4700:4700::1111 (Cloudflare)"
 
 private const val COOKIE_HELPER_SCRIPT = "javascript:navigator.clipboard.writeText(document.cookie)"
 

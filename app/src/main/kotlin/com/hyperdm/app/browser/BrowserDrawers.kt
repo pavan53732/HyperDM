@@ -188,6 +188,11 @@ internal fun BrowserOverflowPanel(
     onImportCookies: () -> Unit = {},
     onForceVideoFullscreen: () -> Unit = {},
     onToggleForceContextMenu: () -> Unit = {},
+    onAddBookmark: () -> Unit = {},
+    onBookmarkAllTabs: () -> Unit = {},
+    onReadAloud: () -> Unit = {},
+    onEnterPip: () -> Unit = {},
+    onBackgroundPlay: () -> Unit = {},
 ) {
     if (visible) {
         BackHandler(onBack = onDismiss)
@@ -580,6 +585,51 @@ internal fun BrowserOverflowPanel(
                                     enabled = currentUrl.isNotBlank(),
                                 ) {
                                     onDismiss(); onAddToShortcuts()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.StarBorder,
+                                    stringResource(R.string.browser_add_bookmark),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onAddBookmark()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.Bookmarks,
+                                    stringResource(R.string.browser_bookmark_all_tabs),
+                                    enabled = hasTabLinks,
+                                ) {
+                                    onDismiss(); onBookmarkAllTabs()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.VolumeUp,
+                                    stringResource(R.string.browser_read_aloud),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onReadAloud()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.Fullscreen,
+                                    stringResource(R.string.browser_enter_pip),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onEnterPip()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.Movie,
+                                    stringResource(R.string.browser_background_play),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onBackgroundPlay()
                                 }
                             }
                             item {

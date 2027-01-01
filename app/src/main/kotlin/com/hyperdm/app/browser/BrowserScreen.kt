@@ -325,11 +325,22 @@ fun BrowserScreen(
     var showLoginExternalDialog by remember { mutableStateOf(false) }
     var showExitConfirmDialog by remember { mutableStateOf(false) }
     var showImportCookiesDialog by remember { mutableStateOf(false) }
+    var showQrConfirmDialog by remember { mutableStateOf(false) }
+    var showUserscriptsDisclaimer by remember { mutableStateOf(false) }
+    var showAddBookmarkDialog by remember { mutableStateOf(false) }
+    var showBookmarkAllTabsDialog by remember { mutableStateOf(false) }
+    var showCustomDnsDialog by remember { mutableStateOf(false) }
     val uiPrefs = remember(context) {
         context.getSharedPreferences("hyperdm_browser_ui", android.content.Context.MODE_PRIVATE)
     }
     var dontShowExitConfirm by remember {
         mutableStateOf(uiPrefs.getBoolean("dont_show_exit_confirm", false))
+    }
+    var userscriptsAccepted by remember {
+        mutableStateOf(uiPrefs.getBoolean("userscripts_disclaimer_accepted", false))
+    }
+    var disconnectDnsOnExit by remember {
+        mutableStateOf(uiPrefs.getBoolean("disconnect_dns_on_exit", false))
     }
     var showCloneDialog by remember { mutableStateOf(false) }
     var showRecentlyClosedDialog by remember { mutableStateOf(false) }
@@ -1194,7 +1205,7 @@ fun BrowserScreen(
         onNewIncognitoTab = { viewModel.newTab(privateTab = true) },
         onOpenDownloads = onOpenDownloads,
         onOpenVault = onOpenVault,
-        onOpenPrivacy = onOpenPrivacy,
+        onOpenPrivacy = { showCustomDnsDialog = true },
         onToggleBlockAds = { viewModel.toggleBlockAds() },
         onToggleDisableAdblockerOnSite = { viewModel.toggleDisableAdblockerOnSite() },
         onHideElement = { viewModel.startHideElementPicker() },
@@ -1246,7 +1257,7 @@ fun BrowserScreen(
                 translateViewModel.translate()
             }
         },
-        onOpenQr = onOpenQr,
+        onOpenQr = { showQrConfirmDialog = true },
         onCloneTab = { showCloneDialog = true },
         onOpenLinkGrabber = {
             com.hyperdm.app.features.linkgrabber.PendingLinkGrabberLaunch.set(
@@ -1385,7 +1396,13 @@ fun BrowserScreen(
         onOpenReader = { selected?.tabId?.takeIf { it.isNotBlank() }?.let(onOpenReader) },
         onManageFilters = onManageFilters,
         onOpenSiteControls = onOpenSiteControls,
-        onOpenUserscripts = onOpenUserscripts,
+        onOpenUserscripts = {
+            if (userscriptsAccepted) {
+                onOpenUserscripts()
+            } else {
+                showUserscriptsDisclaimer = true
+            }
+        },
         onOpenBrowserSettings = onOpenBrowserSettings,
         onOpenSettings = onOpenSettings,
         onOpenAbout = onOpenAbout,
@@ -1424,6 +1441,17 @@ fun BrowserScreen(
         onImportCookies = { showImportCookiesDialog = true },
         onForceVideoFullscreen = { viewModel.forceVideoFullscreen() },
         onToggleForceContextMenu = { viewModel.toggleSiteForceContextMenu() },
+        onAddBookmark = { showAddBookmarkDialog = true },
+        onBookmarkAllTabs = { showBookmarkAllTabsDialog = true },
+        onReadAloud = { selected?.tabId?.takeIf { it.isNotBlank() }?.let(onOpenReader) },
+        onEnterPip = {
+            val url = selected?.url.orEmpty()
+            if (url.isNotBlank()) onOpenPlayer(url)
+        },
+        onBackgroundPlay = {
+            val url = selected?.url.orEmpty()
+            if (url.isNotBlank()) onOpenPlayer(url)
+        },
     )
 
     BrowserTabsDrawer(
@@ -1489,6 +1517,77 @@ fun BrowserScreen(
                         android.widget.Toast.LENGTH_SHORT,
                     ).show()
                 }
+            },
+        )
+    }
+    if (showQrConfirmDialog) {
+        QrScanConfirmDialog(
+            onDismiss = { showQrConfirmDialog = false },
+            onConfirm = {
+                showQrConfirmDialog = false
+                onOpenQr()
+            },
+        )
+    }
+    if (showUserscriptsDisclaimer) {
+        UserscriptsDisclaimerDialog(
+            onDismiss = { showUserscriptsDisclaimer = false },
+            onAgree = {
+                userscriptsAccepted = true
+                uiPrefs.edit().putBoolean("userscripts_disclaimer_accepted", true).apply()
+                showUserscriptsDisclaimer = false
+                onOpenUserscripts()
+            },
+        )
+    }
+    if (showAddBookmarkDialog) {
+        AddBookmarkDialog(
+            defaultTitle = selected?.title.orEmpty(),
+            url = selected?.url.orEmpty(),
+            onDismiss = { showAddBookmarkDialog = false },
+            onSave = { folder ->
+                viewModel.addBookmarkForCurrentTab(folder)
+                showAddBookmarkDialog = false
+                android.widget.Toast.makeText(
+                    context,
+                    R.string.browser_bookmark_saved,
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            },
+        )
+    }
+    if (showBookmarkAllTabsDialog) {
+        BookmarkAllTabsDialog(
+            tabCount = tabs.count { it.url.isNotBlank() },
+            onDismiss = { showBookmarkAllTabsDialog = false },
+            onAdd = { folder ->
+                val saved = viewModel.bookmarkAllTabs(folder)
+                showBookmarkAllTabsDialog = false
+                if (saved > 0) {
+                    android.widget.Toast.makeText(
+                        context,
+                        context.getString(R.string.browser_bookmarks_saved_count, saved),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            },
+        )
+    }
+    if (showCustomDnsDialog) {
+        CustomDnsDialog(
+            initialEnabled = viewModel.isCustomDnsEnabled(),
+            initialDisconnectOnExit = disconnectDnsOnExit,
+            onDismiss = { showCustomDnsDialog = false },
+            onSave = { enabled, ipv4, ipv6, disconnect ->
+                disconnectDnsOnExit = disconnect
+                uiPrefs.edit().putBoolean("disconnect_dns_on_exit", disconnect).apply()
+                viewModel.saveCustomDns(enabled, ipv4, ipv6)
+                showCustomDnsDialog = false
+                android.widget.Toast.makeText(
+                    context,
+                    R.string.dns_applies_on_restart,
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
             },
         )
     }

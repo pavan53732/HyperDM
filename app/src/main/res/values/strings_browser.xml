@@ -154,4 +154,25 @@
     <string name="browser_cookies_imported">Cookies imported</string>
     <string name="browser_force_video_fullscreen">Force video fullscreen</string>
     <string name="browser_force_context_menu">Force context menu (long press) on %1$s</string>
+
+    <!-- Batch C: QR, userscripts, bookmarks, DNS, media -->
+    <string name="browser_qr_info_title">Information!</string>
+    <string name="browser_qr_info_message">Allow HyperDM to open the QR code scanner?</string>
+    <string name="browser_no">NO</string>
+    <string name="browser_userscripts_disclaimer_title">Disclaimer!</string>
+    <string name="browser_userscripts_disclaimer_message">Userscripts run arbitrary JavaScript on pages you visit. Desktop userscript APIs may be unavailable. Only install scripts from trusted sources.</string>
+    <string name="browser_i_agree">I AGREE</string>
+    <string name="browser_add_bookmark">Add Bookmark</string>
+    <string name="browser_bookmark_folder_hint">Folder name</string>
+    <string name="browser_bookmark_all_tabs">Bookmark all tabs</string>
+    <string name="browser_select_bookmark_folder">Select bookmark folder</string>
+    <string name="browser_enter_folder_name">Enter folder name</string>
+    <string name="browser_bookmark_saved">Bookmark saved</string>
+    <string name="browser_bookmarks_saved_count">Bookmarked %1$d tabs</string>
+    <string name="browser_custom_dns_title">Custom DNS settings</string>
+    <string name="browser_enable_custom_dns">Enable custom DNS</string>
+    <string name="browser_disconnect_dns_exit">Disconnect custom DNS when app closes</string>
+    <string name="browser_read_aloud">Read webpage aloud</string>
+    <string name="browser_enter_pip">Enter picture-in-picture</string>
+    <string name="browser_background_play">Background play</string>
 </resources>

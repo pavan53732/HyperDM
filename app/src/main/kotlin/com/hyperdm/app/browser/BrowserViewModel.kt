@@ -972,6 +972,67 @@ class BrowserViewModel @Inject constructor(
         return pairs.size
     }
 
+    fun addBookmarkForCurrentTab(folder: String) {
+        val tab = selectedTab.value ?: return
+        val url = tab.url.takeIf { it.isNotBlank() } ?: return
+        val now = System.currentTimeMillis()
+        val label = com.hyperdm.core.network.UrlRedaction.hostLabel(url)
+        val title = tab.title.ifBlank { label }
+        val bookmark = com.hyperdm.browser.manage.Bookmark(
+            id = "${tab.tabId}:${url.hashCode()}",
+            tabId = tab.tabId,
+            title = if (folder.isNotBlank()) "[$folder] $title" else title,
+            urlLabel = label,
+            savedAtEpochMs = now,
+            sourceUrl = url,
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { bookmarkPersistence.upsert(bookmark) }
+        }
+    }
+
+    fun bookmarkAllTabs(folder: String): Int {
+        val openTabs = tabs.value.filter { it.url.isNotBlank() }
+        if (openTabs.isEmpty()) return 0
+        val now = System.currentTimeMillis()
+        viewModelScope.launch(Dispatchers.IO) {
+            openTabs.forEach { tab ->
+                val label = com.hyperdm.core.network.UrlRedaction.hostLabel(tab.url)
+                val title = tab.title.ifBlank { label }
+                val bookmark = com.hyperdm.browser.manage.Bookmark(
+                    id = "${tab.tabId}:${tab.url.hashCode()}",
+                    tabId = tab.tabId,
+                    title = if (folder.isNotBlank()) "[$folder] $title" else title,
+                    urlLabel = label,
+                    savedAtEpochMs = now,
+                    sourceUrl = tab.url,
+                )
+                runCatching { bookmarkPersistence.upsert(bookmark) }
+            }
+        }
+        return openTabs.size
+    }
+
+    fun isCustomDnsEnabled(): Boolean =
+        privacy.dnsConfiguration().preset != com.hyperdm.browser.security.DnsPreset.SYSTEM
+
+    fun saveCustomDns(enabled: Boolean, ipv4: String, ipv6: String) {
+        val config = when {
+            !enabled -> com.hyperdm.browser.security.DnsConfiguration(
+                com.hyperdm.browser.security.DnsPreset.SYSTEM,
+            )
+            ipv4.startsWith("https://", ignoreCase = true) ->
+                com.hyperdm.browser.security.DnsConfiguration(
+                    com.hyperdm.browser.security.DnsPreset.CUSTOM,
+                    ipv4,
+                )
+            else -> com.hyperdm.browser.security.DnsConfiguration(
+                com.hyperdm.browser.security.DnsPreset.CLOUDFLARE,
+            )
+        }
+        privacy.setDns(config)
+    }
+
     /** Loads one entry from the Back long-press URL stack in the selected tab. */
     fun goToHistoryUrl(url: String) {
         if (url.isBlank()) return
