@@ -2,6 +2,7 @@ package com.hyperdm.downloads.transfer
 
 import com.hyperdm.downloads.DownloadJob
 import com.hyperdm.downloads.TransferResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -40,10 +41,31 @@ class SegmentedExecutor(
         job: DownloadJob,
         file: File,
         onProgress: suspend (downloaded: Long, total: Long) -> Unit,
+    ): TransferResult = try {
+        executeInternal(plan, job, file, onProgress)
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (failure: Throwable) {
+        // Disk-full, permission and other I/O faults must surface as a result, not escape.
+        TransferResult.Failed(failure.message ?: "transfer I/O error", retryable = false)
+    }
+
+    private suspend fun executeInternal(
+        plan: TransferPlan,
+        job: DownloadJob,
+        file: File,
+        onProgress: suspend (downloaded: Long, total: Long) -> Unit,
     ): TransferResult {
         val segmented = plan as? SegmentedTransferPlan ?: return TransferResult.Failed("Unsupported transfer plan")
         val checkpoint = SegmentCheckpoint(file)
-        reconcile(checkpoint, file)
+        val signature = planSignature(segmented)
+        withContext(Dispatchers.IO) {
+            // A checkpoint from a different plan would point its indices at other bytes.
+            val recorded = checkpoint.planSignature()
+            if (recorded != null && recorded != signature) checkpoint.discard()
+            reconcile(checkpoint, file)
+            checkpoint.markPlan(signature)
+        }
         val estimate = segmented.estimatedTotalBytes ?: -1L
         val progress = ProgressThrottle(onProgress)
         // A byte-range partial file is sparse: its length reaches the full size as soon as the
@@ -69,8 +91,11 @@ class SegmentedExecutor(
                 }
                 val attempt = fetchWithRetries(init.toRequest(), checkpoint.stagingFile(INIT_INDEX))
                 if (!attempt.success) return attempt.toResult("the init segment")
-                val end = appendStaging(file, checkpoint.stagingFile(INIT_INDEX))
-                checkpoint.markInit(end)
+                val end = withContext(Dispatchers.IO) {
+                    val appended = appendStaging(file, checkpoint.stagingFile(INIT_INDEX))
+                    checkpoint.markInit(appended)
+                    appended
+                }
                 progress.report(end, estimate, force = true)
             }
         }
@@ -130,7 +155,11 @@ class SegmentedExecutor(
         val first = pending.first()
         val firstAttempt = fetchWithRetries(segmented.requests[first], checkpoint.stagingFile(first))
         if (!firstAttempt.success) return SegmentPhase.Failed(first, firstAttempt)
-        committer.commit(first, segmented.requests[first], checkpoint.stagingFile(first))
+        try {
+            committer.commit(first, segmented.requests[first], checkpoint.stagingFile(first))
+        } catch (failure: SegmentFailure) {
+            return SegmentPhase.Failed(failure.index, failure.attempt)
+        }
         progress.report(committer.downloaded(), estimate)
 
         val rest = pending.drop(1)
@@ -139,7 +168,7 @@ class SegmentedExecutor(
         // Each worker commits only after its predecessor, so the file stays in index order.
         val gates = pending.associateWith { CompletableDeferred<Unit>() }
         gates.getValue(first).complete(Unit)
-        val predecessor = pending.zipWithNext().toMap()
+        val predecessor = pending.zipWithNext().associate { (a, b) -> b to a }
         val semaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
 
         val failure = try {
@@ -153,7 +182,9 @@ class SegmentedExecutor(
                             )
                         }
                         if (!attempt.success) throw SegmentFailure(index, attempt)
-                        if (!byteRange) gates.getValue(predecessor.getValue(index)).await()
+                        if (!byteRange && index != first) {
+                            gates.getValue(predecessor.getValue(index)).await()
+                        }
                         committer.commit(index, segmented.requests[index], checkpoint.stagingFile(index))
                         gates.getValue(index).complete(Unit)
                         progress.report(committer.downloaded(), estimate)
@@ -210,10 +241,24 @@ class SegmentedExecutor(
 
         override suspend fun commit(index: Int, request: SegmentRequest, staging: File) {
             val offset = request.byteRangeOffset ?: 0L
+            // A part shorter than its range would leave a hole in the sparse file that the
+            // checkpoint would then record as transferred. Treat it as a transient failure.
+            val expected = request.byteRangeLength
+            val bytes = staging.length()
+            if (expected != null && bytes != expected) {
+                staging.delete()
+                throw SegmentFailure(
+                    index,
+                    SegmentAttempt(
+                        success = false,
+                        failureClass = FailureClass.TRANSIENT,
+                        message = "short segment read: $bytes of $expected bytes",
+                    ),
+                )
+            }
             // Seeking, copying and fsync are blocking; keep them off the caller's dispatcher.
             withContext(Dispatchers.IO) {
                 synchronized(lock) {
-                    val bytes = staging.length()
                     RandomAccessFile(file, "rw").use { target ->
                         target.seek(offset)
                         staging.inputStream().use { input ->
@@ -266,6 +311,19 @@ class SegmentedExecutor(
             if (shouldEmit) onProgress(downloaded, total)
         }
     }
+
+    /**
+     * Deterministic identity of [plan]'s shape: the init segment, the number of parts, the
+     * estimated total and the first/last part URIs. A checkpoint recorded for a different plan
+     * must not be trusted, since its segment indices would point at other bytes.
+     */
+    private fun planSignature(plan: SegmentedTransferPlan): String = listOf(
+        plan.initSegment?.uri?.toString().orEmpty(),
+        plan.requests.size.toString(),
+        plan.estimatedTotalBytes?.toString().orEmpty(),
+        plan.requests.firstOrNull()?.uri?.toString().orEmpty(),
+        plan.requests.lastOrNull()?.uri?.toString().orEmpty(),
+    ).joinToString("|")
 
     private fun InitSegmentRequest.toRequest() = SegmentRequest(uri, byteRangeOffset, byteRangeLength)
 
