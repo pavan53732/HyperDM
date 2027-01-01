@@ -19,14 +19,19 @@ class FilterRuleMatcher(rules: List<FilterRule>) {
         // Block rules are evaluated first: without a blocking match there is nothing to except from.
         val blocked = index.block.matching(target, sourceHost)
         if (blocked.isEmpty()) return null
+        // Last match wins on both sides, so a later block rule overrides an earlier one.
         return index.exception.matching(target, sourceHost).lastOrNull()?.toMatch(MatchAction.ALLOW)
-            ?: blocked.first().toMatch(MatchAction.BLOCK)
+            ?: blocked.last().toMatch(MatchAction.BLOCK)
     }
 
     private class Compiled(val rule: FilterRule, val order: Int) {
-        // Compiled on first use so host-suffix rules never pay for a regex.
-        private val hostRegex by lazy { globToRegex(rule.hostPattern) }
-        private val pathRegex by lazy { rule.pathPattern?.let { globToRegex(it) } }
+        // Compiled on first use so host-suffix rules never pay for a regex. PUBLICATION keeps
+        // concurrent subresource threads off a per-rule monitor; a duplicate compile is harmless
+        // because the result is immutable.
+        private val hostRegex by lazy(LazyThreadSafetyMode.PUBLICATION) { globToRegex(rule.hostPattern) }
+        private val pathRegex by lazy(LazyThreadSafetyMode.PUBLICATION) {
+            rule.pathPattern?.let { globToRegex(it) }
+        }
         fun matches(target: FilterUrl.Target): Boolean = hostRegex.matches(target.host) &&
             (pathRegex == null || pathRegex.matches(target.path))
         fun toMatch(action: MatchAction) = FilterMatch(rule, action, rule.sourceName, rule.source.orEmpty())
