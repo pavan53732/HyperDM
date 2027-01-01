@@ -1,6 +1,7 @@
 package com.hyperdm.storage.database
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
@@ -10,7 +11,10 @@ import androidx.room.PrimaryKey
  * private tabs before recording. [sourceUrl] is the normalized page URL kept for reopening;
  * [urlLabel] is the redacted `host/…` label shown in the UI.
  */
-@Entity(tableName = "history_entries")
+@Entity(
+    tableName = "history_entries",
+    indices = [Index(value = ["visitedAtEpochMs"])],
+)
 data class HistoryEntity(
     @PrimaryKey val id: String,
     val tabId: String,

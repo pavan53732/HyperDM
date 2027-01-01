@@ -29,6 +29,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * - 9: adds the Wave 1 tab persistence tables `tab_records` and `tab_media_cache`; earlier
  *   tables are preserved by [MIGRATION_8_9] (additive `CREATE TABLE/INDEX IF NOT EXISTS` only,
  *   no destructive fallback).
+ * - 10: adds ordering indices on `bookmarks.savedAtEpochMs` and
+ *   `history_entries.visitedAtEpochMs`; earlier tables are preserved by [MIGRATION_9_10]
+ *   (additive `CREATE INDEX IF NOT EXISTS` only, no destructive fallback).
  */
 @Database(
     entities = [
@@ -51,7 +54,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         com.hyperdm.storage.tabs.TabRecordEntity::class,
         com.hyperdm.storage.tabs.TabMediaCacheEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class HyperDatabase : RoomDatabase() {
@@ -174,11 +177,25 @@ abstract class HyperDatabase : RoomDatabase() {
         /** Adds the Wave 1 tab persistence tables (additive only, v8 -> v9). */
         val MIGRATION_8_9: Migration = com.hyperdm.storage.tabs.TabPersistenceMigration.MIGRATION_8_9
 
+        /** Adds the bookmark/history ordering indices (additive only, v9 -> v10). */
+        val MIGRATION_9_10: Migration = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_history_entries_visitedAtEpochMs` " +
+                        "ON `history_entries` (`visitedAtEpochMs`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_bookmarks_savedAtEpochMs` " +
+                        "ON `bookmarks` (`savedAtEpochMs`)",
+                )
+            }
+        }
+
         fun create(context: Context): HyperDatabase =
             Room.databaseBuilder(context.applicationContext, HyperDatabase::class.java, "hyperdm.db")
                 .addMigrations(
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                    MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+                    MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
                 )
                 .build()
     }

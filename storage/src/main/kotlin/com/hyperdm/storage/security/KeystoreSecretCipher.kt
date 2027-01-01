@@ -23,12 +23,14 @@ import javax.crypto.spec.GCMParameterSpec
  * AES-GCM encryption backed by an Android Keystore key. The key material never leaves the
  * Keystore; this class only ever handles ciphertext.
  *
- * Ciphertext layout: Base64(iv (12 bytes) || ciphertext). AES-GCM provides authenticated
- * encryption, so tampering or use of a wrong key fails decryption.
+ * Ciphertext layout: Base64(version (1 byte) || iv (12 bytes) || ciphertext). AES-GCM provides
+ * authenticated encryption, so tampering or use of a wrong key fails decryption.
  *
  * The key alias is bound as GCM additional authenticated data (AAD), so a ciphertext cannot be
- * replayed against a different alias. Ciphertexts written before AAD binding are still readable
- * via a one-shot fallback in [decrypt].
+ * replayed against a different alias. Newly written ciphertexts are prefixed with
+ * [V2_AAD_VERSION]; for those blobs AAD is mandatory and there is no no-AAD fallback, so a
+ * downgrade or tamper attempt fails instead of decrypting unauthenticated. Legacy unversioned
+ * blobs (`iv || ciphertext`) remain readable via a one-shot fallback in [decrypt].
  *
  * When [requireUserAuth] is true the key is generated with a user-authentication requirement, so
  * the Keystore only releases it for [authValiditySeconds] after a successful biometric or device
@@ -45,16 +47,25 @@ class KeystoreSecretCipher(
     val alias: String = KEY_ALIAS,
     private val requireUserAuth: Boolean = false,
     private val authValiditySeconds: Int = DEFAULT_AUTH_VALIDITY_SECONDS,
+    /**
+     * Read-only device-state probe used by [isDeviceAuthBound] when no Keystore entry exists yet.
+     * Defaults to `false` so a read-only UI check never creates a key as a side effect; production
+     * callers can pass `KeyguardManager::isKeyguardSecure`.
+     */
+    private val keyguardSecureProvider: () -> Boolean = { false },
 ) : SecretCipher {
 
     /**
      * Returns true if the current Keystore entry for [alias] requires user authentication.
-     * Ensures the key exists when possible; returns false if the key is unbound or unavailable
-     * (e.g. no lock screen enrolled on the device).
+     *
+     * This is a read-only check: it never creates a key. If no entry exists yet, the device's
+     * keyguard state ([keyguardSecureProvider]) is reported instead, because whether a future key
+     * would be auth-bound is not knowable without generating it. Returns false if the key is
+     * unbound or unavailable (e.g. no lock screen enrolled on the device).
      */
     fun isDeviceAuthBound(): Boolean {
         return try {
-            ensureKey()
+            if (!hasKey()) return keyguardSecureProvider()
             val key = secretKey()
             val factory = SecretKeyFactory.getInstance(key.algorithm, KEYSTORE_PROVIDER)
             val info = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
@@ -90,17 +101,38 @@ class KeystoreSecretCipher(
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         cipher.updateAAD(aad())
         val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
-        Base64.getEncoder().encodeToString(cipher.iv + ciphertext)
+        val payload = byteArrayOf(V2_AAD_VERSION) + cipher.iv + ciphertext
+        Base64.getEncoder().encodeToString(payload)
     }
 
     override fun decrypt(encoded: String): String = mapKeystoreErrors {
         val bytes = Base64.getDecoder().decode(encoded)
+        if (bytes.isNotEmpty() && bytes[0] == V2_AAD_VERSION) {
+            require(bytes.size > 1 + IV_LENGTH_BYTES) { "Ciphertext too short" }
+            val iv = bytes.copyOfRange(1, 1 + IV_LENGTH_BYTES)
+            val ciphertext = bytes.copyOfRange(1 + IV_LENGTH_BYTES, bytes.size)
+            try {
+                // V2 blobs are always AAD-bound. There is deliberately no no-AAD fallback here:
+                // a tampered or downgraded blob must fail rather than decrypt unauthenticated.
+                decryptWithAad(ciphertext, iv, aad())
+            } catch (e: AEADBadTagException) {
+                // A legacy (unversioned) blob whose random IV happens to begin with the version
+                // byte. Retry the legacy layout, still requiring AAD.
+                decryptLegacy(bytes, allowNoAadFallback = false)
+            }
+        } else {
+            decryptLegacy(bytes, allowNoAadFallback = true)
+        }
+    }
+
+    private fun decryptLegacy(bytes: ByteArray, allowNoAadFallback: Boolean): String {
         require(bytes.size > IV_LENGTH_BYTES) { "Ciphertext too short" }
         val iv = bytes.copyOfRange(0, IV_LENGTH_BYTES)
         val ciphertext = bytes.copyOfRange(IV_LENGTH_BYTES, bytes.size)
-        try {
+        return try {
             decryptWithAad(ciphertext, iv, aad())
-        } catch (_: AEADBadTagException) {
+        } catch (e: AEADBadTagException) {
+            if (!allowNoAadFallback) throw e
             // Legacy ciphertext written before the alias was bound as AAD.
             decryptWithAad(ciphertext, iv, null)
         }
@@ -188,6 +220,9 @@ class KeystoreSecretCipher(
 
     companion object {
         const val KEY_ALIAS = "hyperdm_ai_ranking_key"
+
+        /** Leading format marker for AAD-bound ciphertexts written by this class. */
+        const val V2_AAD_VERSION: Byte = 0x02
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val IV_LENGTH_BYTES = 12
