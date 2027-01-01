@@ -10,6 +10,8 @@ import com.hyperdm.app.features.translate.MlKitTranslateEngine
 import com.hyperdm.app.features.translate.PageTranslationEnginePort
 import com.hyperdm.app.features.translate.SharedPreferencesSiteTranslationPreferences
 import com.hyperdm.app.features.translate.TranslateEnginePort
+import com.hyperdm.app.settings.site.FilterManagementController
+import com.hyperdm.app.ui.theme.ThemeSettingsStoreImpl
 import com.hyperdm.browser.GeckoRuntimeProvider
 import com.hyperdm.browser.HyperDMBrowser
 import com.hyperdm.browser.chrome.BrowserPreferencesEditor
@@ -87,6 +89,7 @@ object BrowserModule {
         runtime: GeckoRuntime,
         siteControls: SiteControlStore,
         filterEngine: FilterEngineAdapter,
+        filterController: FilterManagementController,
         protectionLevel: SiteProtectionLevelSource,
         browserPreferences: BrowserPreferencesProvider,
         translationRegistry: TranslationProviderRegistry,
@@ -94,7 +97,6 @@ object BrowserModule {
         userscriptEngine: UserscriptEngine,
         passwordVaultRepository: PasswordVaultRepository,
     ): HyperDMBrowser {
-        val filterController = com.hyperdm.app.settings.site.FILTER_MANAGEMENT.get(context)
         val privacyStore = com.hyperdm.browser.security.BrowserPrivacyPreferencesStore(context)
         return HyperDMBrowser(
             runtime = runtime,
@@ -145,6 +147,25 @@ object BrowserModule {
             ExternalHandoffProvider(),
         ),
     )
+
+    /**
+     * App-wide filter management controller. Provided once here so Hilt-managed classes receive
+     * it by injection instead of reaching for the `FILTER_MANAGEMENT` service locator.
+     */
+    @Provides
+    @Singleton
+    fun filterManagementController(
+        @ApplicationContext context: Context,
+    ): FilterManagementController = com.hyperdm.app.settings.site.FILTER_MANAGEMENT.get(context)
+
+    /**
+     * App-wide theme settings store, so view models never call `ThemeSettingsStore.of(...)`.
+     */
+    @Provides
+    @Singleton
+    fun themeSettingsStore(
+        @ApplicationContext context: Context,
+    ): ThemeSettingsStoreImpl = com.hyperdm.app.ui.theme.ThemeSettingsStore.of(context)
 
     /**
      * The bundled navigation filter profile.

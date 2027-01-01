@@ -147,10 +147,10 @@ class BrowserViewModel @Inject constructor(
     private val history: com.hyperdm.browser.manage.BrowserHistory,
     private val autofillPromptVaultPort: com.hyperdm.app.features.vault.AutofillPromptVaultPort,
     private val autofillNeverPromptStore: com.hyperdm.app.features.vault.AutofillNeverPromptStore,
+    private val filters: com.hyperdm.app.settings.site.FilterManagementController,
 ) : AndroidViewModel(application) {
 
     private val discovery = com.hyperdm.media.discovery.DiscoveryStore()
-    private val filters = com.hyperdm.app.settings.site.FILTER_MANAGEMENT.get(application)
     private val privacy = com.hyperdm.browser.security.BrowserPrivacyPreferencesStore(application)
     private val hideRuleCallback: (SiteKey, String) -> Unit = { site, selector ->
         filters.saveCosmetic(host = site.value, selector = selector)

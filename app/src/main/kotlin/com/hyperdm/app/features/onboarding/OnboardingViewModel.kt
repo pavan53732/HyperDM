@@ -8,8 +8,8 @@ import com.hyperdm.app.features.search.SearchPreferencesEditor
 import com.hyperdm.app.features.search.SearchPreferencesProvider
 import com.hyperdm.app.features.search.SearchProfile
 import com.hyperdm.app.features.settings.ThemeMode
-import com.hyperdm.app.features.settings.ThemeSettingsStore
-import com.hyperdm.app.settings.site.FILTER_MANAGEMENT
+import com.hyperdm.app.settings.site.FilterManagementController
+import com.hyperdm.app.ui.theme.ThemeSettingsStoreImpl
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -26,13 +26,15 @@ class OnboardingViewModel @Inject constructor(
     private val destinationStore: DownloadDestinationStore,
     private val searchPreferencesProvider: SearchPreferencesProvider,
     private val searchPreferencesEditor: SearchPreferencesEditor,
+    private val themeSettingsStore: ThemeSettingsStoreImpl,
+    private val filterController: FilterManagementController,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
         OnboardingUiState(
             destinationTreeUri = destinationStore.current(),
-            themeMode = ThemeSettingsStore.of(context).current().mode,
+            themeMode = themeSettingsStore.current().mode,
             searchEngineId = searchPreferencesProvider.current().normal.engineId,
             strictProtection = onboardingStore.isStrictProtection(),
             isCompleted = onboardingStore.isCompleted(),
@@ -69,7 +71,7 @@ class OnboardingViewModel @Inject constructor(
     }
 
     fun selectThemeMode(mode: ThemeMode) {
-        ThemeSettingsStore.of(context).setMode(mode)
+        themeSettingsStore.setMode(mode)
         _state.update { it.copy(themeMode = mode) }
     }
 
@@ -91,7 +93,7 @@ class OnboardingViewModel @Inject constructor(
 
     fun completeOnboarding() {
         if (_state.value.strictProtection) {
-            FILTER_MANAGEMENT.get(context).setAdblockEnabled(true)
+            filterController.setAdblockEnabled(true)
         }
         finish()
     }
