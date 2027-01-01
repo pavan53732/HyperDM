@@ -178,6 +178,24 @@ python tools\verify\sixteen_kb_check.py app\build\outputs\apk\debug\app-arm64-v8
 
 Confirm all native `.so` libraries report 16 KB alignment pass.
 
+### L. UI/UX Polish, Address Bar, Search, Scroll/Refresh & Downloads (`4548cd3`..`3ce3436`)
+1. **AMOLED Midnight & Incognito Mode**:
+   - Confirm dark mode renders the `#080910` AMOLED canvas, `#171526` surface cards, and `#9B5CFF` / `#36C9FF` accents, and test explicit Light/Dark theme switching (`LocalIsDarkTheme`).
+   - Open a private tab and switch normal → private → normal: confirm the `#3A1D6E` Incognito toolbar tint and one-line privacy banner appear/clear cleanly without a frame flash and announce properly under TalkBack (`LiveRegionMode.Polite`).
+2. **Animated Expandable Address Bar, Search & Scroll/Refresh**:
+   - Tap the address bar on a loaded page: confirm `AddressPill` stays focused (no immediate collapse), smoothly expands to full toolbar width with accent border, pre-fills and selects the current URL, and collapses cleanly via the leading Back icon or system Back.
+   - Verify `AddressSuggestionsPanel` clears the soft keyboard (`imePadding()`), one-tap `SearchEngineQuickChips` switch engines in place, backspacing hits the suggestion LRU cache, and blurring preserves the typed draft until navigation or Clear.
+   - Scroll down/up on a long webpage (`GeckoSession.ScrollDelegate` -> `scrollY`): confirm top chrome auto-hides/reveals smoothly. At `scrollY == 0`, confirm upward scrolling from the top edge is never blocked and a downward pull triggers pull-to-refresh (`viewModel.reload()` + haptic tick).
+   - While a page is actively loading (`TabLoadState.LOADING`), confirm the trailing icon toggles to **Stop (`Close`)** and stops the load cleanly.
+3. **StartPage Persistence & Tab Switcher**:
+   - Add/edit/delete a custom shortcut on `StartPage`, force-stop and relaunch the app, and confirm custom shortcuts persist via `StartPageShortcutsStore`.
+   - Copy an `https://` or `magnet:` link to the clipboard, open a new tab, and confirm the Smart Clipboard Pill (`Copied link: <host>`) opens or dismisses cleanly without logging the URL.
+   - Verify `TabPreviewCard` 2-column grid, swipe-to-dismiss + Undo snackbar, and haptic feedback on New Tab FAB / tab close.
+4. **Downloads Control Centre, Undo Removal & Media Sheet**:
+   - Start a multi-segment download and confirm the hero speed waveform, animated progress ring, and `SegmentMapBar` (only shown when `segments > 1`, with TalkBack `contentDescription` and freeze-on-pause).
+   - Tap Remove/Cancel on a download row: confirm the 5-second **Undo** snackbar restores the job if tapped and commits removal on timeout; verify the actionable `EmptyState` (**Add link** + **Paste**) when filtered/empty.
+   - On a page with multi-quality video media, confirm quick-select quality chips on `VideoGroup` headers, the sticky `BatchSummaryBar` (`N selected` + total size + haptic **Download selected**), and the **Capture paused** banner + **Enable & Reload** action when `Capture audio/video` is toggled off.
+
 ---
 
 ## 7. Required Evidence to Report
