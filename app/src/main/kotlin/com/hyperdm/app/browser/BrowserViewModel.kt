@@ -654,6 +654,66 @@ class BrowserViewModel @Inject constructor(
     }
 
     /**
+     * Wave 2 (part B): mirrors a resolved HLS/DASH manifest into the Room-backed per-tab cache
+     * so an evicted tab keeps its renditions, tracks and size estimate.
+     *
+     * Best effort: a failed write never interrupts enrichment, and nothing here logs the
+     * manifest, variant or track URLs. [com.hyperdm.storage.tabs.CachedTabMedia] redacts its
+     * own toString().
+     */
+    private fun persistEnrichedTabMedia(
+        tabId: String,
+        candidate: com.hyperdm.media.MediaCandidate,
+        enriched: com.hyperdm.media.manifest.EnrichedManifest,
+    ) {
+        val url = candidate.url
+        if (url.isBlank()) return
+        val title = tabManager.entries.value.firstOrNull { it.tabId == tabId }?.title
+            ?.takeIf { it.isNotBlank() }
+            ?: com.hyperdm.core.network.UrlRedaction.hostLabel(url).ifBlank { "Media" }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                tabMediaCache.put(
+                    com.hyperdm.storage.tabs.CachedTabMedia(
+                        id = "$tabId:${url.hashCode()}",
+                        tabId = tabId,
+                        url = url,
+                        title = title,
+                        mimeType = candidate.contentType,
+                        qualityLabel = null,
+                        referrer = null,
+                        variants = enriched.variants.mapIndexed { index, variant ->
+                            com.hyperdm.storage.tabs.CachedTabMediaVariant(
+                                url = variant.url + "#r" + index,
+                                resolution = variant.resolution,
+                                codecs = variant.codecs,
+                                bandwidth = variant.bandwidth,
+                                width = variant.width,
+                                height = variant.height,
+                            )
+                        },
+                        tracks = enriched.tracks.map { track ->
+                            com.hyperdm.storage.tabs.CachedTabMediaTrack(
+                                url = track.url,
+                                kind = track.kind,
+                                label = track.label,
+                                language = track.language,
+                            )
+                        },
+                        durationMs = enriched.durationMs,
+                        estimatedSizeBytes = enriched.estimatedSizeBytes,
+                        segmentCount = enriched.segmentCount,
+                    ),
+                )
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // Cache writes are best effort; the failure payload is never logged.
+            }
+        }
+    }
+
+    /**
      * Wave 2 (part B): restores the per-tab media from Room when the tab's live catalog was
      * evicted or its renderer was recycled.
      *
@@ -702,6 +762,27 @@ class BrowserViewModel @Inject constructor(
                         durationMs = null,
                         displayName = item.title,
                         pageTitle = item.title,
+                        variants = item.variants.map { variant ->
+                            com.hyperdm.downloads.sheet.SheetVariant(
+                                url = variant.url,
+                                resolution = variant.resolution,
+                                codecs = variant.codecs,
+                                bandwidth = variant.bandwidth,
+                                width = variant.width,
+                                height = variant.height,
+                            )
+                        },
+                        tracks = item.tracks.map { track ->
+                            com.hyperdm.downloads.sheet.SheetTrack(
+                                url = track.url,
+                                kind = track.kind,
+                                label = track.label,
+                                language = track.language,
+                            )
+                        },
+                        durationMs = item.durationMs,
+                        estimatedSizeBytes = item.estimatedSizeBytes,
+                        segmentCount = item.segmentCount,
                     )
                 }
                 hydratedMediaCache[tabId] = mapped
@@ -1947,6 +2028,7 @@ class BrowserViewModel @Inject constructor(
                         ) continue
                         enrichments[candidate.id] = Enrichment(tabId, documentId, enriched)
                         catalog.applyEnrichment(candidate.id, enriched)
+                        persistEnrichedTabMedia(tabId, candidate, enriched)
                     }
                     refreshSheet()
                 }
