@@ -95,8 +95,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag
@@ -407,7 +409,11 @@ internal fun BrowserToolbar(
 @Composable
 internal fun IncognitoBanner(modifier: Modifier = Modifier) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            // Polite so TalkBack announces the banner when a private tab becomes active,
+            // without interrupting whatever the user is currently reading.
+            .semantics { liveRegion = LiveRegionMode.Polite },
         color = HyperDMSemanticColors.onToolbar.copy(alpha = 0.12f),
         contentColor = HyperDMSemanticColors.onToolbar,
     ) {

@@ -430,7 +430,10 @@ internal fun SegmentMapBar(
     modifier: Modifier = Modifier,
     segments: Int = 8,
 ) {
-    val count = segments.coerceAtLeast(1)
+    // A single connection has no meaningful segment map; drawing one tile would just be a
+    // 4dp bar that reads as a progress indicator with no information.
+    if (segments <= 1) return
+    val count = segments
     val clamped = progress.coerceIn(0f, 1f)
     val completed = (clamped * count).toInt().coerceIn(0, count)
     val frontier = if (completed < count) completed else -1
@@ -440,7 +443,10 @@ internal fun SegmentMapBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(4.dp),
+            .height(4.dp)
+            .semantics {
+                contentDescription = "Segment map: $completed of $count segments complete"
+            },
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         repeat(count) { index ->
