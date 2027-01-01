@@ -1,5 +1,7 @@
 package com.hyperdm.app.browser
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Search
@@ -38,6 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +53,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -100,13 +107,30 @@ fun StartPage(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var searchFocused by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val shortcutsStore = remember(context) { StartPageShortcutsStore(context) }
     var shortcuts by rememberSaveable(stateSaver = shortcutListSaver) {
-        mutableStateOf(DEFAULT_SHORTCUTS)
+        mutableStateOf(shortcutsStore.load(DEFAULT_SHORTCUTS))
     }
     var editingShortcuts by rememberSaveable { mutableStateOf(false) }
     var showAddShortcut by rememberSaveable { mutableStateOf(false) }
+    // A link found on the clipboard when the page appeared; null once opened or dismissed.
+    var clipboardLink by remember { mutableStateOf<String?>(null) }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+
+    // Read the clipboard once per appearance. The text is only ever matched against the
+    // openable schemes and rendered as a host, so a copied token never reaches a log or the UI.
+    LaunchedEffect(Unit) {
+        clipboardLink = readClipboardLink(context)
+    }
+
+    // Every mutation goes through here so the grid and the stored copy never diverge.
+    fun updateShortcuts(next: List<StartShortcut>) {
+        shortcuts = next
+        shortcutsStore.save(next)
+    }
 
     fun submitAddress() {
         val input = query.trim()
@@ -127,6 +151,17 @@ fun StartPage(
     ) {
         BrandMark()
         Spacer(Modifier.height(24.dp))
+        clipboardLink?.let { link ->
+            SmartClipboardPill(
+                url = link,
+                onOpen = {
+                    clipboardLink = null
+                    onOpenUrl(link)
+                },
+                onDismiss = { clipboardLink = null },
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
+        }
         OutlinedTextField(
             value = query,
             onValueChange = {
@@ -194,11 +229,19 @@ fun StartPage(
         ShortcutsSection(
             shortcuts = shortcuts,
             editing = editingShortcuts,
-            onToggleEditing = { editingShortcuts = !editingShortcuts },
+            onToggleEditing = {
+                // Entering edit mode is a mode change, so it gets the same long-press tick the
+                // gesture itself would produce.
+                if (!editingShortcuts) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+                editingShortcuts = !editingShortcuts
+            },
             onOpen = { shortcut -> onOpenUrl(shortcut.url) },
             onRemove = { shortcut ->
-                shortcuts = shortcuts - shortcut
-                if (shortcuts.isEmpty()) editingShortcuts = false
+                val next = shortcuts - shortcut
+                updateShortcuts(next)
+                if (next.isEmpty()) editingShortcuts = false
             },
             onAdd = { showAddShortcut = true },
         )
@@ -218,7 +261,9 @@ fun StartPage(
                     }
                     if (url.isNotBlank()) {
                         // Re-adding an address updates its label instead of duplicating the tile.
-                        shortcuts = shortcuts.filterNot { it.url == url } + Shortcut(label, url)
+                        updateShortcuts(
+                            shortcuts.filterNot { it.url == url } + StartShortcut(label, url),
+                        )
                     }
                 }
                 showAddShortcut = false
@@ -325,11 +370,11 @@ private fun QuickActionCard(
 /** Editable grid of saved shortcuts, two per row so it stays safe at 360 dp. */
 @Composable
 private fun ShortcutsSection(
-    shortcuts: List<Shortcut>,
+    shortcuts: List<StartShortcut>,
     editing: Boolean,
     onToggleEditing: () -> Unit,
-    onOpen: (Shortcut) -> Unit,
-    onRemove: (Shortcut) -> Unit,
+    onOpen: (StartShortcut) -> Unit,
+    onRemove: (StartShortcut) -> Unit,
     onAdd: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
@@ -401,7 +446,7 @@ private fun ShortcutsSection(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ShortcutTile(
-    shortcut: Shortcut,
+    shortcut: StartShortcut,
     editing: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -515,30 +560,117 @@ private fun AddShortcutDialog(
     )
 }
 
+/**
+ * Dismissible "you copied a link" pill shown above the search field.
+ *
+ * Only the host is rendered: a copied URL's path or query string can carry a signed token, so the
+ * full address is never displayed, announced, or logged. Magnet links have no host and fall back
+ * to a generic label.
+ */
+@Composable
+private fun SmartClipboardPill(
+    url: String,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val host = remember(url) { clipboardLinkHost(url) }
+    val label = host ?: stringResource(R.string.start_clipboard_pill_magnet)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.ContentPaste,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = stringResource(R.string.start_clipboard_pill_message, label),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onOpen) {
+                Text(stringResource(R.string.start_clipboard_pill_open))
+            }
+            IconButton(onClick = onDismiss) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.start_clipboard_pill_dismiss),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Primary clip text when it is an openable link, otherwise null.
+ *
+ * The text is trimmed and scheme-checked only; it is never logged, persisted, or rendered in
+ * full. Oversized clips are ignored so a copied document cannot be mistaken for a link.
+ */
+private fun readClipboardLink(context: Context): String? {
+    val manager = context.getSystemService(ClipboardManager::class.java) ?: return null
+    val clip = manager.primaryClip ?: return null
+    if (clip.itemCount == 0) return null
+    val text = clip.getItemAt(0).coerceToText(context)?.toString()?.trim() ?: return null
+    if (text.isEmpty() || text.length > MAX_CLIPBOARD_LINK_CHARS) return null
+    return text.takeIf { isOpenableLink(it) }
+}
+
+private fun isOpenableLink(text: String): Boolean =
+    text.startsWith("http://", ignoreCase = true) ||
+        text.startsWith("https://", ignoreCase = true) ||
+        text.startsWith("magnet:", ignoreCase = true)
+
+/** Host of an http(s) link, or null for anything else (magnet links have no host). */
+private fun clipboardLinkHost(url: String): String? {
+    if (!url.startsWith("http://", ignoreCase = true) &&
+        !url.startsWith("https://", ignoreCase = true)
+    ) {
+        return null
+    }
+    return runCatching { java.net.URI(url).host }.getOrNull()?.takeIf { it.isNotBlank() }
+}
+
 /** Display form of a shortcut URL: host only, no scheme or `www.` prefix. */
-private fun Shortcut.hostLabel(): String =
+private fun StartShortcut.hostLabel(): String =
     url.substringAfter("://").substringBefore('/').removePrefix("www.")
 
-/** A user-created shortcut; only label and URL are persisted. */
-private data class Shortcut(val label: String, val url: String)
-
 /** Flattens the shortcut list to label/URL pairs so [rememberSaveable] can store it in a Bundle. */
-private val shortcutListSaver: Saver<List<Shortcut>, Any> = listSaver<List<Shortcut>, String>(
-    save = { shortcuts -> shortcuts.flatMap { listOf(it.label, it.url) } },
-    restore = { saved ->
-        saved.chunked(2).mapNotNull { pair ->
-            if (pair.size == 2) Shortcut(pair[0], pair[1]) else null
-        }
-    },
-)
+private val shortcutListSaver: Saver<List<StartShortcut>, Any> =
+    listSaver<List<StartShortcut>, String>(
+        save = { shortcuts -> shortcuts.flatMap { listOf(it.label, it.url) } },
+        restore = { saved ->
+            saved.chunked(2).mapNotNull { pair ->
+                if (pair.size == 2) StartShortcut(pair[0], pair[1]) else null
+            }
+        },
+    )
 
 /** Keeps the shortcut grid at a phone-friendly size. */
 private const val MAX_SHORTCUTS = 6
 
+/** Anything longer is a copied document, not a link, and is ignored by the clipboard pill. */
+private const val MAX_CLIPBOARD_LINK_CHARS = 2048
+
 /** Starting tiles; editable and removable, and nothing here touches the network. */
 private val DEFAULT_SHORTCUTS = listOf(
-    Shortcut("DuckDuckGo", "https://duckduckgo.com"),
-    Shortcut("Wikipedia", "https://www.wikipedia.org"),
-    Shortcut("GitHub", "https://github.com"),
-    Shortcut("Internet Archive", "https://archive.org"),
+    StartShortcut("DuckDuckGo", "https://duckduckgo.com"),
+    StartShortcut("Wikipedia", "https://www.wikipedia.org"),
+    StartShortcut("GitHub", "https://github.com"),
+    StartShortcut("Internet Archive", "https://archive.org"),
 )

@@ -97,8 +97,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -159,6 +161,7 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
     val recentlyClosed by viewModel.recentlyClosed.collectAsStateWithLifecycle()
     val tabMediaCounts by viewModel.tabMediaCounts.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
@@ -387,7 +390,12 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                     )
                 },
             ) {
-                FloatingActionButton(onClick = { showNewTabDialog = true }) {
+                FloatingActionButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showNewTabDialog = true
+                    },
+                ) {
                     Icon(
                         Icons.Filled.Add,
                         contentDescription = stringResource(R.string.tabs_new_tab),
@@ -479,7 +487,12 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                                 viewModel.selectTab(tab.tabId)
                                 onBack()
                             },
-                            onClose = { viewModel.closeTab(tab.tabId) },
+                            onClose = {
+                                // Swipe-to-close is destructive and irreversible without Undo,
+                                // so it confirms with the same tick as a long press.
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.closeTab(tab.tabId)
+                            },
                             modifier = Modifier
                                 .animateItem(
                                     fadeInSpec = ListItemFadeInSpec,
@@ -590,7 +603,10 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                                 }
                             },
                             onToggleMute = { viewModel.setTabMuted(tab.tabId, !tab.muted) },
-                            onClose = { viewModel.closeTab(tab.tabId) },
+                            onClose = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.closeTab(tab.tabId)
+                            },
                             onRetry = { viewModel.retryTab(tab.tabId) },
                         )
                     }

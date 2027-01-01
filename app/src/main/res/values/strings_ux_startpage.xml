@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Smart clipboard pill: only the host is shown, never the full copied URL. -->
+    <string name="start_clipboard_pill_message">Copied link: %1$s</string>
+    <string name="start_clipboard_pill_open">Open</string>
+    <string name="start_clipboard_pill_dismiss">Dismiss copied link</string>
+    <string name="start_clipboard_pill_magnet">magnet link</string>
+</resources>
