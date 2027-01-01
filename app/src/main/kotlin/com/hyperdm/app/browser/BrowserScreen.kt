@@ -701,6 +701,7 @@ fun BrowserScreen(
                 onToggleDisableAdblockerOnSite = { viewModel.toggleDisableAdblockerOnSite() },
                 onHideElement = { viewModel.startHideElementPicker() },
                 expandedState = browserMenuExpanded,
+                incognito = selected?.privacyMode == PrivacyMode.PRIVATE,
             )
             if (!layout.isBottom && addressFocused) {
                 AddressSuggestionsPanel(

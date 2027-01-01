@@ -175,6 +175,9 @@ import org.mozilla.geckoview.GeckoView
  * reload), the tab-count chip, the media download entry and the overflow. Slot order and
  * alignment follow [layout] (top/bottom bar and one-hand mode). Every icon button is a 48 dp
  * target.
+ *
+ * While [incognito] is true the bar is tinted with the Hyper Purple accent and carries a
+ * one-line [IncognitoBanner] above the controls, so a private tab is recognisable at a glance.
  */
 @Composable
 internal fun BrowserToolbar(
@@ -244,13 +247,20 @@ internal fun BrowserToolbar(
     onToggleDisableAdblockerOnSite: () -> Unit = {},
     onHideElement: () -> Unit = {},
     expandedState: MutableState<Boolean>,
+    incognito: Boolean = false,
 ) {
     Surface(
         modifier = Modifier.semantics { testTag = "browser_toolbar" },
-        color = HyperDMSemanticColors.toolbar,
+        color = if (incognito) {
+            HyperDMSemanticColors.hyperPurple
+        } else {
+            HyperDMSemanticColors.toolbar
+        },
         contentColor = HyperDMSemanticColors.onToolbar,
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth()) {
+            if (incognito) IncognitoBanner()
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
             // Below this width the chip would squeeze the address field to a few characters,
             // so its action moves into the overflow instead of disappearing.
             val showTabChip = maxWidth >= TAB_CHIP_MIN_WIDTH
@@ -383,6 +393,31 @@ internal fun BrowserToolbar(
                 }
             }
         }
+        }
+    }
+}
+
+/**
+ * A slim one-line strip shown above the toolbar controls while the active tab is private.
+ *
+ * It is a reminder only: it has no actions, so it never takes focus, and it is capped to one
+ * line with ellipsis so a long translation cannot break a 360 dp layout. The translucent fill
+ * lightens the purple toolbar surface instead of introducing a second brand colour.
+ */
+@Composable
+internal fun IncognitoBanner(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = HyperDMSemanticColors.onToolbar.copy(alpha = 0.12f),
+        contentColor = HyperDMSemanticColors.onToolbar,
+    ) {
+        Text(
+            text = stringResource(R.string.browser_incognito_banner),
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+        )
     }
 }
 
