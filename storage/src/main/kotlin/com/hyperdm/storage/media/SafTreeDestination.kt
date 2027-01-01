@@ -168,6 +168,9 @@ class SafTreeDestination(
             // copy finished. Without it, never claim completion.
             if (expectedBytes <= 0) return@withContext false
             if (size == expectedBytes) return@withContext true
+            // Some providers report -1 for an unknown size. That is not proof of a truncated
+            // copy, so leave the document alone and let the job retry instead of deleting it.
+            if (size < 0L) return@withContext false
             // An interrupted publication left a truncated document: delete it so it never
             // looks like a finished download, and let the job fail so the user can retry.
             runCatching { DocumentsContract.deleteDocument(context.contentResolver, document) }

@@ -41,8 +41,10 @@ interface HistoryPersistence {
  * reopening.
  *
  * When a [HistoryPersistence] is supplied, existing entries are loaded on construction and every
- * mutation (record, eviction, remove, clear) is mirrored to it, so a later instance over the same
- * backing storage sees the same history. With `null` the recorder is memory-only.
+ * mutation (record, eviction, remove, clear) is mirrored to it asynchronously (see
+ * [PersistenceWrites]), so a later instance over the same backing storage sees the same history
+ * without recording a visit ever blocking the caller on disk I/O. With `null` the recorder is
+ * memory-only.
  */
 class BrowserHistory(
     private val ids: IdGenerator = IdGenerator.random(),
@@ -52,6 +54,16 @@ class BrowserHistory(
 ) : HistoryRecorder {
 
     private val entries = ArrayDeque<HistoryEntry>()
+
+    /**
+     * Mirrors a mutation to [persistence] without blocking the caller. The deque is already
+     * updated, so recording a visit from the UI thread returns immediately; the write is queued on
+     * the ordered [PersistenceWrites] scope and lands in the order the mutations were requested.
+     */
+    private fun persist(block: (HistoryPersistence) -> Unit) {
+        val target = persistence ?: return
+        PersistenceWrites.submit { block(target) }
+    }
 
     init {
         if (persistence != null) {
@@ -78,7 +90,7 @@ class BrowserHistory(
         )
         synchronized(entries) {
             entries.addLast(entry)
-            persistence?.insert(entry)
+            persist { it.insert(entry) }
             trimToBoundLocked()
         }
     }
@@ -98,7 +110,7 @@ class BrowserHistory(
         while (iterator.hasNext()) {
             if (iterator.next().id == id) {
                 iterator.remove()
-                persistence?.remove(id)
+                persist { it.remove(id) }
                 return@synchronized true
             }
         }
@@ -108,7 +120,7 @@ class BrowserHistory(
     fun clear() {
         synchronized(entries) {
             entries.clear()
-            persistence?.clear()
+            persist { it.clear() }
         }
     }
 
@@ -118,7 +130,7 @@ class BrowserHistory(
     private fun trimToBoundLocked() {
         while (entries.size > maxEntries) {
             val evicted = entries.removeFirst()
-            persistence?.remove(evicted.id)
+            persist { it.remove(evicted.id) }
         }
     }
 

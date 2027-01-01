@@ -8,36 +8,38 @@ import com.hyperdm.browser.manage.SiteControlPersistence
 import com.hyperdm.browser.manage.SiteControlState
 import com.hyperdm.browser.protection.ProtectionLevel
 import com.hyperdm.browser.protection.SiteKey
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 
 /**
  * Room-backed [SiteControlPersistence].
  *
  * The store API is synchronous, so each call bridges to the DAO's suspend query with
- * [runBlocking]. Prefer calling the store from a background thread: the query runs on Room's
- * executor, but the calling thread waits for it.
+ * [runBlocking] on [Dispatchers.IO], so the query never runs on the caller's (possibly Main)
+ * thread. The calling thread still waits for the result, so callers should prefer a background
+ * thread.
  */
 class RoomSiteControlRepository(private val dao: SiteControlDao) : SiteControlPersistence {
 
     override fun loadControls(): List<SiteControlState> =
-        runBlocking { dao.getAllControls() }.map { it.toDomain() }
+        runBlocking(Dispatchers.IO) { dao.getAllControls() }.map { it.toDomain() }
 
     override fun loadPopupExceptions(): List<SavedPopupException> =
-        runBlocking { dao.getAllPopupExceptions() }.map { it.toDomain() }
+        runBlocking(Dispatchers.IO) { dao.getAllPopupExceptions() }.map { it.toDomain() }
 
     override fun upsertControl(state: SiteControlState) {
-        runBlocking { dao.upsertControl(state.toEntity()) }
+        runBlocking(Dispatchers.IO) { dao.upsertControl(state.toEntity()) }
     }
 
     override fun removeControl(siteKey: String): Boolean =
-        runBlocking { dao.deleteControl(siteKey) } > 0
+        runBlocking(Dispatchers.IO) { dao.deleteControl(siteKey) } > 0
 
     override fun upsertPopupException(exception: SavedPopupException) {
-        runBlocking { dao.upsertPopupException(exception.toEntity()) }
+        runBlocking(Dispatchers.IO) { dao.upsertPopupException(exception.toEntity()) }
     }
 
     override fun removePopupException(sourceSite: String, destinationOrigin: String): Boolean =
-        runBlocking { dao.deletePopupException(sourceSite, destinationOrigin) } > 0
+        runBlocking(Dispatchers.IO) { dao.deletePopupException(sourceSite, destinationOrigin) } > 0
 
     private fun SiteControlState.toEntity() = SiteControlEntity(
         site = site.value,

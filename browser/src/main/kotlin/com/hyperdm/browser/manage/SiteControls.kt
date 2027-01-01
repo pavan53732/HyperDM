@@ -101,8 +101,9 @@ fun interface SiteProtectionLevelSource {
  * in the same store, keyed by source site and exact destination origin.
  *
  * When a [SiteControlPersistence] is supplied, [load] reads existing records and every mutation
- * is mirrored to it, so a later store instance over the same backing storage sees the same
- * controls and exceptions. With `null` the store is memory-only.
+ * is mirrored to it asynchronously (see [PersistenceWrites]), so a later store instance over the
+ * same backing storage sees the same controls and exceptions without the caller ever blocking on
+ * disk I/O. With `null` the store is memory-only.
  */
 class SiteControlStore(
     private val persistence: SiteControlPersistence? = null,
@@ -110,6 +111,16 @@ class SiteControlStore(
 
     private val controls = ConcurrentHashMap<SiteKey, SiteControlState>()
     private val popupExceptions = ConcurrentHashMap<SavedPopupException, Boolean>()
+
+    /**
+     * Mirrors a mutation to [persistence] without blocking the caller. The in-memory maps are
+     * already updated, so a UI toggle returns immediately; the write is queued on the ordered
+     * [PersistenceWrites] scope and lands in the order the mutations were requested.
+     */
+    private fun persist(block: (SiteControlPersistence) -> Unit) {
+        val target = persistence ?: return
+        PersistenceWrites.submit { block(target) }
+    }
 
     /**
      * Loads persisted records. The caller runs this from a background thread at startup (the
@@ -125,7 +136,7 @@ class SiteControlStore(
     fun update(site: SiteKey, transform: (SiteControlState) -> SiteControlState): SiteControlState {
         val next = transform(stateFor(site))
         controls[site] = next
-        persistence?.upsertControl(next)
+        persist { it.upsertControl(next) }
         return next
     }
 
@@ -181,7 +192,7 @@ class SiteControlStore(
 
     fun remove(site: SiteKey): Boolean {
         val removed = controls.remove(site) != null
-        if (removed) persistence?.removeControl(site.value)
+        if (removed) persist { it.removeControl(site.value) }
         return removed
     }
 
@@ -202,7 +213,7 @@ class SiteControlStore(
         val origin = normalizeOrigin(destinationOrigin) ?: return null
         val exception = SavedPopupException(sourceSite, origin)
         popupExceptions[exception] = true
-        persistence?.upsertPopupException(exception)
+        persist { it.upsertPopupException(exception) }
         return exception
     }
 
@@ -210,7 +221,7 @@ class SiteControlStore(
     fun revokePopupException(sourceSite: SiteKey, destinationOrigin: String): Boolean {
         val origin = normalizeOrigin(destinationOrigin) ?: return false
         val removed = popupExceptions.remove(SavedPopupException(sourceSite, origin)) != null
-        if (removed) persistence?.removePopupException(sourceSite.value, origin)
+        if (removed) persist { it.removePopupException(sourceSite.value, origin) }
         return removed
     }
 

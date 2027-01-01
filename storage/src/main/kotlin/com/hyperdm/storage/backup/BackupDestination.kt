@@ -1,11 +1,19 @@
 package com.hyperdm.storage.backup
 
 import com.hyperdm.storage.media.FilenameSanitizer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -50,37 +58,56 @@ class LocalDirectoryBackupDestination(
 
     override val id: String = "local-dir:${directory.absolutePath}"
 
-    override suspend fun write(fileName: String, data: ByteArray, isAutomatic: Boolean): String {
-        directory.mkdirs()
-        if (!directory.isDirectory) throw IOException("Backup directory is not writable")
-        val target = chooseTarget(fileName, isAutomatic)
-        val temp = File(directory, ".${target.name}.tmp")
-        temp.writeBytes(data)
-        if (target.exists() && !target.delete()) {
-            temp.delete()
-            throw IOException("Unable to replace previous backup")
+    override suspend fun write(fileName: String, data: ByteArray, isAutomatic: Boolean): String =
+        withContext(Dispatchers.IO) {
+            directory.mkdirs()
+            if (!directory.isDirectory) throw IOException("Backup directory is not writable")
+            val target = chooseTarget(fileName, isAutomatic)
+            val temp = File(directory, ".${target.name}.tmp")
+            try {
+                // The previous backup is only replaced once the new bytes are fully on disk, so a
+                // failed write or a crash can never leave the destination without a usable backup.
+                temp.writeBytes(data)
+                moveReplacing(temp, target)
+            } catch (e: Throwable) {
+                temp.delete()
+                throw e
+            }
+            target.absolutePath
         }
-        if (!temp.renameTo(target)) {
-            temp.copyTo(target, overwrite = true)
-            temp.delete()
-        }
-        return target.absolutePath
-    }
 
-    override suspend fun read(location: String): ByteArray {
+    override suspend fun read(location: String): ByteArray = withContext(Dispatchers.IO) {
         val file = File(location).canonicalFile
         if (file.parentFile != directory.canonicalFile) throw IOException("Backup outside destination")
         if (!file.isFile || file.length() > BackupCrypto.MAX_BACKUP_BYTES) {
             throw IOException("Backup file missing or too large")
         }
-        return file.readBytes()
+        file.readBytes()
     }
 
-    override suspend fun list(): List<BackupFileInfo> {
+    override suspend fun list(): List<BackupFileInfo> = withContext(Dispatchers.IO) {
         val files = directory.listFiles { f -> f.isFile && f.extension.equals("hdm8", ignoreCase = true) }
-            ?: return emptyList()
-        return files.map { BackupFileInfo(it.absolutePath, it.name, it.length(), it.lastModified()) }
+            ?: return@withContext emptyList()
+        files.map { BackupFileInfo(it.absolutePath, it.name, it.length(), it.lastModified()) }
             .sortedByDescending { it.lastModifiedEpochMs }
+    }
+
+    /**
+     * Replaces [target] with [source] in a single step where the filesystem supports it. The
+     * atomic rename is preferred so a reader never observes a half-written backup; filesystems
+     * that cannot rename atomically fall back to a plain replace.
+     */
+    private fun moveReplacing(source: File, target: File) {
+        try {
+            Files.move(
+                source.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     private fun chooseTarget(rawName: String, isAutomatic: Boolean): File {
@@ -140,41 +167,56 @@ class RestHttpBackupDestination(
         }
     }
 
-    override suspend fun write(fileName: String, data: ByteArray, isAutomatic: Boolean): String {
-        val name = if (isAutomatic) LocalDirectoryBackupDestination.AUTO_BACKUP_NAME else fileName
-        val location = "$baseUrl/${encodeSegment(name)}"
-        val conn = open(location, "PUT")
-        return try {
-            conn.doOutput = true
-            conn.setFixedLengthStreamingMode(data.size)
-            conn.outputStream.use { it.write(data) }
-            val code = conn.responseCode
-            if (code !in 200..299) throw IOException("Backup upload failed (HTTP $code)")
-            location
-        } finally {
-            conn.disconnect()
+    override suspend fun write(fileName: String, data: ByteArray, isAutomatic: Boolean): String =
+        withContext(Dispatchers.IO) {
+            val name = if (isAutomatic) LocalDirectoryBackupDestination.AUTO_BACKUP_NAME else fileName
+            val location = "$baseUrl/${encodeSegment(name)}"
+            val conn = open(location, "PUT")
+            try {
+                conn.doOutput = true
+                conn.setFixedLengthStreamingMode(data.size)
+                conn.outputStream.use { it.write(data) }
+                val code = conn.responseCode
+                if (code !in 200..299) throw IOException("Backup upload failed (HTTP $code)")
+                location
+            } finally {
+                conn.disconnect()
+            }
         }
-    }
 
-    override suspend fun read(location: String): ByteArray {
+    override suspend fun read(location: String): ByteArray = withContext(Dispatchers.IO) {
         val uri = URI(location)
         val baseUri = URI(baseUrl)
         if (uri.host != baseUri.host || uri.scheme != baseUri.scheme) {
             throw IOException("Refusing to fetch backup from an unexpected host")
         }
         val conn = open(location, "GET")
-        return try {
+        try {
             val code = conn.responseCode
             if (code !in 200..299) throw IOException("Backup download failed (HTTP $code)")
-            val bytes = conn.inputStream.use { stream ->
-                stream.readBytes().also {
-                    if (it.size > BackupCrypto.MAX_BACKUP_BYTES) throw IOException("Backup too large")
-                }
-            }
-            bytes
+            conn.inputStream.use { stream -> readBounded(stream) }
         } finally {
             conn.disconnect()
         }
+    }
+
+    /**
+     * Copies [stream] into memory, failing as soon as the response proves larger than
+     * [BackupCrypto.MAX_BACKUP_BYTES]. The limit is enforced while reading, so an oversized or
+     * endless response is never buffered in full.
+     */
+    private fun readBounded(stream: InputStream): ByteArray {
+        val limit = BackupCrypto.MAX_BACKUP_BYTES
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        val out = ByteArrayOutputStream()
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            if (out.size().toLong() + read > limit) throw IOException("Backup too large")
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
     }
 
     private fun open(url: String, method: String): HttpURLConnection {

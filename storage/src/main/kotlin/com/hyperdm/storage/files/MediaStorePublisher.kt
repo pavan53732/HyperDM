@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Locale
@@ -206,8 +207,35 @@ class MediaStorePublisher(private val context: Context) : OutputPublisher {
         val output = File(directory, name)
         val uri = FileProvider.getUriForFile(context, providerAuthority, output).toString()
         stage(uri)
-        Files.move(file.toPath(), output.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        moveReplacing(file, output)
         return uri
+    }
+
+    /**
+     * Moves [source] onto [output], replacing any previous file. The atomic rename is preferred so
+     * a reader never sees a partial file; filesystems that cannot rename atomically fall back to a
+     * plain replace, and a cross-filesystem move falls back to copy-then-delete.
+     */
+    private fun moveReplacing(source: File, output: File) {
+        try {
+            Files.move(
+                source.toPath(),
+                output.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+            return
+        } catch (_: AtomicMoveNotSupportedException) {
+            // Fall through to a non-atomic replace.
+        } catch (_: IOException) {
+            // Fall through to the copy fallback below.
+        }
+        try {
+            Files.move(source.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: IOException) {
+            source.copyTo(output, overwrite = true)
+            source.delete()
+        }
     }
 
     private fun privateDirectory() = File(context.filesDir, "completed_downloads")

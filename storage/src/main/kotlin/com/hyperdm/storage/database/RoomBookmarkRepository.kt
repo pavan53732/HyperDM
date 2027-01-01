@@ -2,27 +2,29 @@ package com.hyperdm.storage.database
 
 import com.hyperdm.browser.manage.Bookmark
 import com.hyperdm.browser.manage.BookmarkPersistence
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 
 /**
  * Room-backed [BookmarkPersistence].
  *
  * The store API is synchronous, so each call bridges to the DAO's suspend query with
- * [runBlocking]. Callers must invoke this from a background thread: the query itself runs on
- * Room's executor, but the calling thread waits for it.
+ * [runBlocking] on [Dispatchers.IO], so the query never runs on the caller's (possibly Main)
+ * thread. The calling thread still waits for the result, so callers should prefer a background
+ * thread.
  */
 class RoomBookmarkRepository(private val dao: BookmarkDao) : BookmarkPersistence {
 
-    override fun loadAll(): List<Bookmark> = runBlocking { dao.getAll() }.map { it.toDomain() }
+    override fun loadAll(): List<Bookmark> = runBlocking(Dispatchers.IO) { dao.getAll() }.map { it.toDomain() }
 
     override fun upsert(bookmark: Bookmark) {
-        runBlocking { dao.upsert(bookmark.toEntity()) }
+        runBlocking(Dispatchers.IO) { dao.upsert(bookmark.toEntity()) }
     }
 
-    override fun remove(id: String): Boolean = runBlocking { dao.delete(id) } > 0
+    override fun remove(id: String): Boolean = runBlocking(Dispatchers.IO) { dao.delete(id) } > 0
 
     override fun clear() {
-        runBlocking { dao.clear() }
+        runBlocking(Dispatchers.IO) { dao.clear() }
     }
 
     private fun Bookmark.toEntity() = BookmarkEntity(
