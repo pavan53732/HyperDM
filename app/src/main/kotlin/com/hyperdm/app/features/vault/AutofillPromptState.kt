@@ -73,6 +73,9 @@ enum class AutofillPromptError {
 
     /** Remembering the never-prompt preference failed. */
     PREFERENCE_FAILED,
+
+    /** The vault Keystore key was permanently invalidated by a biometric/lock-screen change. */
+    KEY_INVALIDATED,
 }
 
 /** Outcome of offering a captured credential to [AutofillPromptStateMachine.offer]. */

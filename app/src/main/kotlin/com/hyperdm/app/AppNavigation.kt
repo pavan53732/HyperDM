@@ -138,6 +138,7 @@ internal fun AppNav(
     userscriptStoragePort: UserscriptStoragePort,
     passwordVaultRepository: PasswordVaultRepository,
     vaultLockManager: VaultLockManager,
+    vaultKeyHealthPort: com.hyperdm.app.features.vault.VaultKeyHealthPort = object : com.hyperdm.app.features.vault.VaultKeyHealthPort {},
     showOnboarding: Boolean,
     secureWindowPort: SecureWindowPort,
     onExitBoundaryChanged: (() -> Boolean) -> Unit,
@@ -553,6 +554,7 @@ internal fun AppNav(
                         repository = passwordVaultRepository,
                         lockSession = lockSession,
                         transferPort = transferPort,
+                        keyHealth = vaultKeyHealthPort,
                     ),
                 )
                 VaultScreen(viewModel = vaultVm, onBack = { navController.popBackStack() })

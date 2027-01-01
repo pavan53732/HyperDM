@@ -2,8 +2,13 @@ package com.hyperdm.storage.security
 
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
+import android.security.keystore.UserNotAuthenticatedException
 import com.hyperdm.core.security.SecretCipher
+import com.hyperdm.core.security.SecretKeyAuthRequiredException
+import com.hyperdm.core.security.SecretKeyInvalidatedException
 import java.security.InvalidAlgorithmParameterException
 import java.security.KeyStore
 import java.util.Base64
@@ -11,6 +16,7 @@ import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 /**
@@ -27,29 +33,72 @@ import javax.crypto.spec.GCMParameterSpec
  * When [requireUserAuth] is true the key is generated with a user-authentication requirement, so
  * the Keystore only releases it for [authValiditySeconds] after a successful biometric or device
  * credential check. If the device has no lock screen (or the environment cannot support auth-bound
- * keys, e.g. some test setups) key generation falls back to an unbound key rather than crashing.
+ * keys, e.g. some test setups) key generation falls back to an unbound key rather than crashing;
+ * callers can inspect [isDeviceAuthBound] to surface a "not device-bound" warning in the UI.
+ *
+ * Keystore [UserNotAuthenticatedException] and [KeyPermanentlyInvalidatedException] (including
+ * when wrapped as a cause) are translated into the pure-JVM [SecretKeyAuthRequiredException] and
+ * [SecretKeyInvalidatedException] so upper layers can handle re-authentication and recovery
+ * uniformly without depending on Android framework types.
  */
 class KeystoreSecretCipher(
-    private val alias: String = KEY_ALIAS,
+    val alias: String = KEY_ALIAS,
     private val requireUserAuth: Boolean = false,
     private val authValiditySeconds: Int = DEFAULT_AUTH_VALIDITY_SECONDS,
 ) : SecretCipher {
 
-    override fun encrypt(plaintext: String): String {
+    /**
+     * Returns true if the current Keystore entry for [alias] requires user authentication.
+     * Ensures the key exists when possible; returns false if the key is unbound or unavailable
+     * (e.g. no lock screen enrolled on the device).
+     */
+    fun isDeviceAuthBound(): Boolean {
+        return try {
+            ensureKey()
+            val key = secretKey()
+            val factory = SecretKeyFactory.getInstance(key.algorithm, KEYSTORE_PROVIDER)
+            val info = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
+            info.isUserAuthenticationRequired
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** True when the Keystore already contains an entry for [alias]. */
+    fun hasKey(): Boolean = try {
+        val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        keyStore.containsAlias(alias)
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * Deletes the Keystore entry for [alias] if present. Intended strictly for explicit
+     * user-confirmed recovery flows (e.g., after [SecretKeyInvalidatedException]).
+     */
+    @Synchronized
+    fun deleteKey() {
+        val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        if (keyStore.containsAlias(alias)) {
+            keyStore.deleteEntry(alias)
+        }
+    }
+
+    override fun encrypt(plaintext: String): String = mapKeystoreErrors {
         ensureKey()
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         cipher.updateAAD(aad())
         val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
-        return Base64.getEncoder().encodeToString(cipher.iv + ciphertext)
+        Base64.getEncoder().encodeToString(cipher.iv + ciphertext)
     }
 
-    override fun decrypt(encoded: String): String {
+    override fun decrypt(encoded: String): String = mapKeystoreErrors {
         val bytes = Base64.getDecoder().decode(encoded)
         require(bytes.size > IV_LENGTH_BYTES) { "Ciphertext too short" }
         val iv = bytes.copyOfRange(0, IV_LENGTH_BYTES)
         val ciphertext = bytes.copyOfRange(IV_LENGTH_BYTES, bytes.size)
-        return try {
+        try {
             decryptWithAad(ciphertext, iv, aad())
         } catch (_: AEADBadTagException) {
             // Legacy ciphertext written before the alias was bound as AAD.
@@ -62,6 +111,30 @@ class KeystoreSecretCipher(
         cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(TAG_LENGTH_BITS, iv))
         if (aad != null) cipher.updateAAD(aad)
         return String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+    }
+
+    private inline fun <T> mapKeystoreErrors(block: () -> T): T {
+        return try {
+            block()
+        } catch (t: Throwable) {
+            when {
+                t.hasInCauseChain<UserNotAuthenticatedException>() ->
+                    throw SecretKeyAuthRequiredException()
+                t.hasInCauseChain<KeyPermanentlyInvalidatedException>() ->
+                    throw SecretKeyInvalidatedException()
+                else -> throw t
+            }
+        }
+    }
+
+    private inline fun <reified E : Throwable> Throwable.hasInCauseChain(): Boolean {
+        var cur: Throwable? = this
+        val seen = HashSet<Throwable>()
+        while (cur != null && seen.add(cur)) {
+            if (cur is E) return true
+            cur = cur.cause
+        }
+        return false
     }
 
     private fun aad(): ByteArray = alias.toByteArray(Charsets.UTF_8)
@@ -113,13 +186,14 @@ class KeystoreSecretCipher(
         return keyStore.getKey(alias, null) as SecretKey
     }
 
-    private companion object {
+    companion object {
         const val KEY_ALIAS = "hyperdm_ai_ranking_key"
-        const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
-        const val IV_LENGTH_BYTES = 12
-        const val TAG_LENGTH_BITS = 128
-        const val KEY_SIZE_BITS = 256
+        private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val IV_LENGTH_BYTES = 12
+        private const val TAG_LENGTH_BITS = 128
+        private const val KEY_SIZE_BITS = 256
         const val DEFAULT_AUTH_VALIDITY_SECONDS = 300
     }
 }
+

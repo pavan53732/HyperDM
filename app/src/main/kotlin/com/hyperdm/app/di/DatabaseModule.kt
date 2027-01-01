@@ -71,10 +71,21 @@ object DatabaseModule {
     /** Wave 13 encrypted password vault (W13-02): dedicated Keystore alias, never shared. */
     @Provides
     @Singleton
-    fun passwordVaultRepository(db: HyperDatabase): PasswordVaultRepository =
+    fun vaultKeyHealthPort(
+        @ApplicationContext context: Context,
+        db: HyperDatabase,
+    ): com.hyperdm.app.features.vault.AndroidVaultKeyHealthPort =
+        com.hyperdm.app.features.vault.AndroidVaultKeyHealthPort(context, db.vaultDao())
+
+    @Provides
+    @Singleton
+    fun passwordVaultRepository(
+        db: HyperDatabase,
+        keyHealth: com.hyperdm.app.features.vault.AndroidVaultKeyHealthPort,
+    ): PasswordVaultRepository =
         RoomPasswordVaultRepository(
             dao = db.vaultDao(),
-            cipher = KeystoreSecretCipher(alias = "hyperdm_vault_key", requireUserAuth = true),
+            cipher = keyHealth.activeCipher(),
         )
 
     /** Wave 14 userscript store (W14-04) and daily update runner (WorkManager entry point). */

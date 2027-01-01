@@ -3,8 +3,13 @@ package com.hyperdm.app.features.vault
 import android.content.Context
 import com.hyperdm.browser.autofill.AutofillOrigin
 import com.hyperdm.browser.autofill.AutofillOriginPolicy
+import com.hyperdm.core.security.SecretKeyAuthRequiredException
+import com.hyperdm.core.security.SecretKeyInvalidatedException
 import com.hyperdm.core.vault.PasswordVaultRepository
 import com.hyperdm.core.vault.VaultEntry
+import com.hyperdm.storage.vault.VaultCryptoException
+import com.hyperdm.storage.vault.VaultCryptoFailureReason
+import kotlinx.coroutines.CancellationException
 import java.util.UUID
 
 /**
@@ -14,6 +19,11 @@ import java.util.UUID
  * The adapter keeps the same exact-origin rule as the W13-07 autofill bridge: entries are read
  * and written only for the exact HTTPS origin the state machine validated. It never logs the
  * credential values passed to [createEntry] or [updateEntryPassword].
+ *
+ * When an auth-bound Keystore key's validity window has expired (`AUTH_REQUIRED` /
+ * `SecretKeyAuthRequiredException`), the port triggers [VaultLockManager.reauthenticate] and
+ * retries the operation **once** on success. Permanent key invalidation surfaces
+ * [AutofillPromptError.KEY_INVALIDATED] so it is never silently reported as a generic failure.
  */
 class VaultAutofillPromptVaultPort(
     private val repository: PasswordVaultRepository,
@@ -29,7 +39,13 @@ class VaultAutofillPromptVaultPort(
         lockManager.state.value !is VaultLockState.Unlocked
 
     override suspend fun entriesForOrigin(origin: AutofillOrigin): List<VaultEntry> =
-        repository.snapshot().entries.filter { entry -> policy.entryMatchesOrigin(entry.site, origin) }
+        withVaultAuthRetry(
+            onAuthFail = { throw VaultCryptoException(VaultCryptoFailureReason.AUTH_REQUIRED) },
+            onKeyInvalidated = { throw VaultCryptoException(VaultCryptoFailureReason.KEY_INVALIDATED) },
+            onOtherError = { throw it },
+        ) {
+            repository.snapshot().entries.filter { entry -> policy.entryMatchesOrigin(entry.site, origin) }
+        }
 
     override suspend fun createEntry(
         origin: AutofillOrigin,
@@ -37,7 +53,11 @@ class VaultAutofillPromptVaultPort(
         username: String,
         password: String,
         nowEpochMillis: Long,
-    ): AutofillVaultWriteResult = try {
+    ): AutofillVaultWriteResult = withVaultAuthRetry(
+        onAuthFail = { AutofillVaultWriteResult.Failure(AutofillPromptError.VAULT_LOCKED) },
+        onKeyInvalidated = { AutofillVaultWriteResult.Failure(AutofillPromptError.KEY_INVALIDATED) },
+        onOtherError = { AutofillVaultWriteResult.Failure(AutofillPromptError.SAVE_FAILED) },
+    ) {
         val entry = VaultEntry(
             id = UUID.randomUUID().toString(),
             site = origin.toUrlString(),
@@ -48,8 +68,6 @@ class VaultAutofillPromptVaultPort(
             updatedAtEpochMillis = nowEpochMillis,
         )
         AutofillVaultWriteResult.Success(repository.upsertEntry(entry).id)
-    } catch (_: Exception) {
-        AutofillVaultWriteResult.Failure(AutofillPromptError.SAVE_FAILED)
     }
 
     override suspend fun updateEntryPassword(
@@ -57,19 +75,58 @@ class VaultAutofillPromptVaultPort(
         entryId: String,
         password: String,
         nowEpochMillis: Long,
-    ): AutofillVaultWriteResult = try {
+    ): AutofillVaultWriteResult = withVaultAuthRetry(
+        onAuthFail = { AutofillVaultWriteResult.Failure(AutofillPromptError.VAULT_LOCKED) },
+        onKeyInvalidated = { AutofillVaultWriteResult.Failure(AutofillPromptError.KEY_INVALIDATED) },
+        onOtherError = { AutofillVaultWriteResult.Failure(AutofillPromptError.UPDATE_FAILED) },
+    ) {
         val existing = repository.entry(entryId)
-            ?: return AutofillVaultWriteResult.Failure(AutofillPromptError.ENTRY_NOT_FOUND)
+            ?: return@withVaultAuthRetry AutofillVaultWriteResult.Failure(AutofillPromptError.ENTRY_NOT_FOUND)
         if (!policy.entryMatchesOrigin(existing.site, origin)) {
-            return AutofillVaultWriteResult.Failure(AutofillPromptError.ORIGIN_NOT_ELIGIBLE)
+            return@withVaultAuthRetry AutofillVaultWriteResult.Failure(AutofillPromptError.ORIGIN_NOT_ELIGIBLE)
         }
         repository.upsertEntry(
             existing.copy(password = password, updatedAtEpochMillis = nowEpochMillis),
         )
         AutofillVaultWriteResult.Success(entryId)
-    } catch (_: Exception) {
-        AutofillVaultWriteResult.Failure(AutofillPromptError.UPDATE_FAILED)
     }
+
+    private suspend fun <T> withVaultAuthRetry(
+        onAuthFail: () -> T,
+        onKeyInvalidated: () -> T,
+        onOtherError: (Exception) -> T,
+        block: suspend () -> T,
+    ): T {
+        var retried = false
+        while (true) {
+            try {
+                return block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                when {
+                    failure.isAuthRequired() -> {
+                        if (retried) return onAuthFail()
+                        retried = true
+                        val reauth = lockManager.reauthenticate()
+                        if (reauth !is VaultLockResult.Unlocked && reauth != VaultLockResult.Success) {
+                            return onAuthFail()
+                        }
+                    }
+                    failure.isKeyInvalidated() -> return onKeyInvalidated()
+                    else -> return onOtherError(failure)
+                }
+            }
+        }
+    }
+
+    private fun Throwable.isAuthRequired(): Boolean =
+        this is SecretKeyAuthRequiredException ||
+            (this is VaultCryptoException && reason == VaultCryptoFailureReason.AUTH_REQUIRED)
+
+    private fun Throwable.isKeyInvalidated(): Boolean =
+        this is SecretKeyInvalidatedException ||
+            (this is VaultCryptoException && reason == VaultCryptoFailureReason.KEY_INVALIDATED)
 }
 
 /**

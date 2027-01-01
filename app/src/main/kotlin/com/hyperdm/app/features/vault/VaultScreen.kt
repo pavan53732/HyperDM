@@ -267,6 +267,16 @@ fun VaultScreen(
         )
     }
 
+    if (uiState.keyInvalidated) {
+        VaultConfirmDialog(
+            title = stringResource(R.string.vault_key_invalidated_title),
+            body = stringResource(R.string.vault_key_invalidated_body),
+            confirmLabel = stringResource(R.string.vault_key_invalidated_reset_action),
+            onConfirm = { viewModel.confirmResetInvalidatedVault() },
+            onDismiss = { viewModel.dismissKeyInvalidatedDialog() },
+        )
+    }
+
     if (uiState.canAccessEntries) {
         if (showExportCsvConfirm) {
             VaultConfirmDialog(
@@ -572,6 +582,16 @@ private fun VaultListScreen(
                     null
                 },
             )
+            if (!state.isDeviceBound) {
+                Text(
+                    text = stringResource(R.string.vault_not_device_bound_banner),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+            }
             VaultFilterRow(state = state, viewModel = viewModel)
             when (state.contentPhase) {
                 VaultContentPhase.LOADING -> VaultLoadingScreen()

@@ -159,6 +159,9 @@ class MainActivity : ComponentActivity() {
     lateinit var vaultLockManager: VaultLockManager
 
     @Inject
+    lateinit var vaultKeyHealthPort: com.hyperdm.app.features.vault.AndroidVaultKeyHealthPort
+
+    @Inject
     lateinit var vaultBiometricAuthenticator: AndroidBiometricAuthenticator
 
     @Inject
@@ -256,6 +259,7 @@ class MainActivity : ComponentActivity() {
                     userscriptStoragePort = userscriptStoragePort,
                     passwordVaultRepository = passwordVaultRepository,
                     vaultLockManager = vaultLockManager,
+                    vaultKeyHealthPort = vaultKeyHealthPort,
                     showOnboarding = showOnboarding,
                     secureWindowPort = SecureWindowPort { secure ->
                         if (secure) {

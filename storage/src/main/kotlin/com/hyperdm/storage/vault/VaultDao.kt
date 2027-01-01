@@ -125,4 +125,21 @@ abstract class VaultDao {
         if (existing.isNotEmpty()) updateFolderForEntries(existing, folderId)
         return existing
     }
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun upsertEntries(entries: List<VaultEntryEntity>)
+
+    /** Removes all vault entries. Intended only for explicit user-confirmed key-invalidation recovery. */
+    @Query("DELETE FROM vault_entries")
+    abstract suspend fun clearAllEntries(): Int
+
+    /**
+     * Atomically replaces all stored vault entries with [entries] (used by transactional key
+     * rotation so old ciphertexts remain readable if rotation is interrupted before commit).
+     */
+    @Transaction
+    open suspend fun replaceAllEntries(entries: List<VaultEntryEntity>) {
+        if (entries.isNotEmpty()) upsertEntries(entries)
+    }
 }
+

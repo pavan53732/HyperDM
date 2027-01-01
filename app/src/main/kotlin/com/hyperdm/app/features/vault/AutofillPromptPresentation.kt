@@ -195,6 +195,7 @@ private fun errorMessageFor(error: AutofillPromptError): Int = when (error) {
     AutofillPromptError.VAULT_LOCKED -> R.string.autofill_prompt_error_vault_locked
     AutofillPromptError.LOOKUP_FAILED -> R.string.autofill_prompt_error_lookup_failed
     AutofillPromptError.SAVE_FAILED -> R.string.autofill_prompt_error_save_failed
+    AutofillPromptError.KEY_INVALIDATED -> R.string.autofill_prompt_error_key_invalidated
     AutofillPromptError.UPDATE_FAILED -> R.string.autofill_prompt_error_update_failed
     AutofillPromptError.ENTRY_NOT_FOUND -> R.string.autofill_prompt_error_entry_not_found
     AutofillPromptError.ORIGIN_NOT_ELIGIBLE -> R.string.autofill_prompt_error_origin_not_eligible

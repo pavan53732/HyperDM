@@ -201,7 +201,16 @@
     <string name="vault_error_wrong_password_or_corrupt">Wrong password, or the backup is damaged.</string>
     <string name="vault_error_unsupported_format">This format can\'t be exported.</string>
     <string name="vault_error_crypto_unavailable">Encryption isn\'t available on this device.</string>
+    <string name="vault_error_auth_required">Authentication required. Verify your identity to continue.</string>
+    <string name="vault_error_key_invalidated">Vault key invalidated by a biometric or lock-screen change.</string>
     <string name="vault_error_transfer_failed">The operation couldn\'t be completed.</string>
+    <string name="autofill_prompt_error_key_invalidated">Vault key was invalidated by a biometric change. Open the vault to recover.</string>
+    <string name="vault_editor_error_auth_required">Authentication required to save this login.</string>
+    <string name="vault_editor_error_key_invalidated">Vault key invalidated by a biometric change. Recovery required.</string>
+    <string name="vault_not_device_bound_banner">Not device-bound: no screen lock detected, so the vault key is not bound to device authentication.</string>
+    <string name="vault_key_invalidated_title">Vault key invalidated</string>
+    <string name="vault_key_invalidated_body">Your vault encryption key was invalidated by a biometric or lock-screen change. Existing encrypted logins can no longer be decrypted. Resetting the vault will permanently delete all stored logins and generate a new key.</string>
+    <string name="vault_key_invalidated_reset_action">Reset vault &amp; re-enroll</string>
     <!-- Captain integration: settings hub entry (W13-06). -->
     <string name="vault_settings_subtitle">Saved logins kept on this device, password generator and encrypted backup</string>
     <string name="vault_settings_keyword">passwords</string>

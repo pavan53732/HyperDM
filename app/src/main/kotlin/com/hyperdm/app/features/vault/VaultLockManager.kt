@@ -476,6 +476,49 @@ class VaultLockManager(
         }
     }
 
+    /**
+     * Re-authenticates the user via the biometric prompt to refresh an expired Keystore
+     * auth-bound key validity window (e.g. after `UserNotAuthenticatedException` / 300s expiry),
+     * even if the app-level vault session is already [VaultLockState.Unlocked].
+     *
+     * Respects active lockout before and after the prompt. Never clears vault data.
+     */
+    suspend fun reauthenticate(): VaultLockResult {
+        val authenticator = biometricAuthenticator
+        synchronized(this) {
+            val now = clock()
+            refreshLocked(now)
+            val current = config
+            if (current != null && isLockedOutLocked(current, now)) {
+                return VaultLockResult.LockedOut(current.lockoutUntilEpochMillis!!)
+            }
+            if (authenticator == null || !authenticator.isAvailable()) {
+                return VaultLockResult.BiometricUnavailable
+            }
+        }
+        val prompt = authenticator ?: return VaultLockResult.BiometricUnavailable
+        return when (prompt.authenticate()) {
+            BiometricResult.Succeeded -> synchronized(this) {
+                val now = clock()
+                refreshLocked(now)
+                val current = config
+                if (current != null && isLockedOutLocked(current, now)) {
+                    return VaultLockResult.LockedOut(current.lockoutUntilEpochMillis!!)
+                }
+                if (current != null && session == null) {
+                    val reset = current.copy(failedPinAttempts = 0, lockoutUntilEpochMillis = null, lockoutStage = 0)
+                    applyConfig(reset)
+                    session = Session(method = VaultUnlockMethod.BIOMETRIC, unlockedAtEpochMillis = now)
+                    publish()
+                }
+                VaultLockResult.Unlocked(VaultUnlockMethod.BIOMETRIC, now)
+            }
+            BiometricResult.Failed, BiometricResult.Error -> VaultLockResult.BiometricFailed
+            BiometricResult.Canceled -> VaultLockResult.BiometricCanceled
+            BiometricResult.Unavailable -> VaultLockResult.BiometricUnavailable
+        }
+    }
+
     private fun verifyPinLocked(pin: String, current: VaultLockConfig): Boolean {
         val salt = current.pinSaltBase64 ?: return false
         val hash = current.pinHashBase64 ?: return false

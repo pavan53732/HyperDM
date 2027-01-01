@@ -20,6 +20,10 @@ import com.hyperdm.core.vault.VaultRandomSource
 import com.hyperdm.core.vault.VaultSearch
 import com.hyperdm.core.vault.VaultSearchQuery
 import com.hyperdm.core.vault.VaultSortOrder
+import com.hyperdm.core.security.SecretKeyAuthRequiredException
+import com.hyperdm.core.security.SecretKeyInvalidatedException
+import com.hyperdm.storage.vault.VaultCryptoException
+import com.hyperdm.storage.vault.VaultCryptoFailureReason
 import com.hyperdm.storage.vault.VaultCsvFormat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -62,6 +66,7 @@ class VaultViewModel(
     private val randomSource: VaultRandomSource = SecureRandomSource,
     private val clock: () -> Long = System::currentTimeMillis,
     private val idGenerator: () -> String = { UUID.randomUUID().toString() },
+    private val keyHealth: VaultKeyHealthPort = object : VaultKeyHealthPort {},
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(VaultUiState())
@@ -85,6 +90,8 @@ class VaultViewModel(
     private val unlockFeedback = MutableStateFlow<VaultUnlockFeedback?>(null)
     private val message = MutableStateFlow<VaultMessage?>(null)
     private val transferBusy = MutableStateFlow(false)
+    private val isDeviceBound = MutableStateFlow(keyHealth.isDeviceAuthBound())
+    private val keyInvalidated = MutableStateFlow(false)
     private val lockUi = MutableStateFlow<VaultLockUiState>(VaultLockUiState.Loading)
 
     private var dataJob: Job? = null
@@ -92,6 +99,7 @@ class VaultViewModel(
     private var lastAccessible: Boolean? = null
     private var visibleIds: Set<String> = emptySet()
     private var messageSeq = 0L
+    private var loadAuthRetried = false
 
     init {
         observeLockSession()
@@ -250,9 +258,10 @@ class VaultViewModel(
                     repository.entries
                         .catch { failure ->
                             if (failure is CancellationException) throw failure
-                            onLoadFailed()
+                            handleLoadFailure(failure)
                         }
                         .collect { list ->
+                            loadAuthRetried = false
                             allEntries.value = list
                             contentPhase.value =
                                 if (list.isEmpty()) VaultContentPhase.EMPTY else VaultContentPhase.CONTENT
@@ -263,7 +272,7 @@ class VaultViewModel(
                     repository.folders
                         .catch { failure ->
                             if (failure is CancellationException) throw failure
-                            onLoadFailed()
+                            handleLoadFailure(failure)
                         }
                         .collect { list ->
                             folders.value = list
@@ -275,9 +284,62 @@ class VaultViewModel(
         rebuildState()
     }
 
+    private suspend fun handleLoadFailure(failure: Throwable) {
+        when {
+            failure.isKeyAuthRequired() -> {
+                if (!loadAuthRetried) {
+                    loadAuthRetried = true
+                    val reauth = lockSession.reauthenticate()
+                    if (reauth is VaultLockResult.Unlocked || reauth == VaultLockResult.Success) {
+                        dataJob?.cancel()
+                        dataJob = null
+                        startDataCollection()
+                        return
+                    }
+                }
+                postMessage(VaultMessage.Failure(VaultError.AUTH_REQUIRED))
+                onLoadFailed()
+            }
+            failure.isKeyInvalidated() -> {
+                keyInvalidated.value = true
+                postMessage(VaultMessage.Failure(VaultError.KEY_INVALIDATED))
+                onLoadFailed()
+            }
+            else -> onLoadFailed()
+        }
+    }
+
     private fun onLoadFailed() {
         contentPhase.value = VaultContentPhase.ERROR
         rebuildState()
+    }
+
+    fun dismissKeyInvalidatedDialog() {
+        keyInvalidated.value = false
+        rebuildState()
+    }
+
+    /**
+     * Executes an explicit, user-confirmed reset after permanent key invalidation. Never called
+     * automatically. Clears unreadable vault rows and the invalidated Keystore alias, then reloads.
+     */
+    fun confirmResetInvalidatedVault() {
+        viewModelScope.launch {
+            try {
+                keyHealth.resetInvalidatedVault()
+                keyInvalidated.value = false
+                isDeviceBound.value = keyHealth.isDeviceAuthBound()
+                loadAuthRetried = false
+                if (isAccessible(lockUi.value)) {
+                    retryLoad()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                postMessage(VaultMessage.Failure(VaultError.CRYPTO_UNAVAILABLE))
+            }
+            rebuildState()
+        }
     }
 
     private fun stopDataCollectionAndClearSecrets() {
@@ -516,13 +578,21 @@ class VaultViewModel(
         rebuildState()
         viewModelScope.launch {
             try {
-                repository.upsertEntry(entry)
+                runWithAuthRetryOnce { repository.upsertEntry(entry) }
                 editor.value = null
                 postMessage(VaultMessage.EntrySaved(title))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                editor.value = editor.value?.copy(isSaving = false, error = VaultEditorError.SAVE_FAILED)
+                val editorError = when {
+                    failure.isKeyAuthRequired() -> VaultEditorError.AUTH_REQUIRED
+                    failure.isKeyInvalidated() -> {
+                        keyInvalidated.value = true
+                        VaultEditorError.KEY_INVALIDATED
+                    }
+                    else -> VaultEditorError.SAVE_FAILED
+                }
+                editor.value = editor.value?.copy(isSaving = false, error = editorError)
             }
             rebuildState()
         }
@@ -718,13 +788,15 @@ class VaultViewModel(
         skippedCount: Int,
     ) {
         try {
-            folders.forEach { folder -> repository.upsertFolder(folder) }
-            entries.forEach { entry -> repository.upsertEntry(entry) }
+            runWithAuthRetryOnce {
+                folders.forEach { folder -> repository.upsertFolder(folder) }
+                entries.forEach { entry -> repository.upsertEntry(entry) }
+            }
             postMessage(VaultMessage.Imported(entries.size, skippedCount))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            postMessage(VaultMessage.Failure(VaultError.IMPORT_FAILED))
+            postMessage(VaultMessage.Failure(mapTransferError(failure, VaultError.IMPORT_FAILED)))
         }
     }
 
@@ -734,17 +806,57 @@ class VaultViewModel(
         rebuildState()
         viewModelScope.launch {
             try {
-                block()
+                runWithAuthRetryOnce(block)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                postMessage(VaultMessage.Failure(VaultError.TRANSFER_FAILED))
+                postMessage(VaultMessage.Failure(mapTransferError(failure, VaultError.TRANSFER_FAILED)))
             } finally {
                 transferBusy.value = false
                 rebuildState()
             }
         }
     }
+
+    private suspend fun <T> runWithAuthRetryOnce(block: suspend () -> T): T {
+        var retried = false
+        while (true) {
+            try {
+                return block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                if (failure.isKeyAuthRequired() && !retried) {
+                    retried = true
+                    val reauth = lockSession.reauthenticate()
+                    if (reauth is VaultLockResult.Unlocked || reauth == VaultLockResult.Success) {
+                        continue
+                    }
+                }
+                if (failure.isKeyInvalidated()) {
+                    keyInvalidated.value = true
+                }
+                throw failure
+            }
+        }
+    }
+
+    private fun mapTransferError(failure: Throwable, fallback: VaultError): VaultError = when {
+        failure.isKeyAuthRequired() -> VaultError.AUTH_REQUIRED
+        failure.isKeyInvalidated() -> {
+            keyInvalidated.value = true
+            VaultError.KEY_INVALIDATED
+        }
+        else -> fallback
+    }
+
+    private fun Throwable.isKeyAuthRequired(): Boolean =
+        this is SecretKeyAuthRequiredException ||
+            (this is VaultCryptoException && reason == VaultCryptoFailureReason.AUTH_REQUIRED)
+
+    private fun Throwable.isKeyInvalidated(): Boolean =
+        this is SecretKeyInvalidatedException ||
+            (this is VaultCryptoException && reason == VaultCryptoFailureReason.KEY_INVALIDATED)
 
     // Screen-level SAF failures (file picker read/write) reported back as non-secret messages.
     fun onTransferReadFailed() {
@@ -829,6 +941,8 @@ class VaultViewModel(
             message = message.value,
             messageId = messageSeq,
             transferBusy = transferBusy.value,
+            isDeviceBound = isDeviceBound.value,
+            keyInvalidated = keyInvalidated.value,
         )
     }
 
@@ -843,6 +957,7 @@ class VaultViewModel(
             transferPort: VaultTransferPort,
             clock: () -> Long = System::currentTimeMillis,
             idGenerator: () -> String = { UUID.randomUUID().toString() },
+            keyHealth: VaultKeyHealthPort = object : VaultKeyHealthPort {},
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 VaultViewModel(
@@ -851,6 +966,7 @@ class VaultViewModel(
                     transferPort = transferPort,
                     clock = clock,
                     idGenerator = idGenerator,
+                    keyHealth = keyHealth,
                 )
             }
         }

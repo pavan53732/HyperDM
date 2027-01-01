@@ -223,9 +223,15 @@ internal fun VaultEditorScreen(
                     )
                 }
             }
-            if (editor.error == VaultEditorError.SAVE_FAILED) {
+            val editorErrorRes = when (editor.error) {
+                VaultEditorError.SAVE_FAILED -> R.string.vault_editor_error_save_failed
+                VaultEditorError.AUTH_REQUIRED -> R.string.vault_editor_error_auth_required
+                VaultEditorError.KEY_INVALIDATED -> R.string.vault_editor_error_key_invalidated
+                else -> null
+            }
+            if (editorErrorRes != null) {
                 Text(
-                    text = stringResource(R.string.vault_editor_error_save_failed),
+                    text = stringResource(editorErrorRes),
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -655,6 +661,8 @@ internal fun vaultErrorText(error: VaultError): String = stringResource(
         VaultError.WRONG_PASSWORD_OR_CORRUPT -> R.string.vault_error_wrong_password_or_corrupt
         VaultError.UNSUPPORTED_FORMAT -> R.string.vault_error_unsupported_format
         VaultError.CRYPTO_UNAVAILABLE -> R.string.vault_error_crypto_unavailable
+        VaultError.AUTH_REQUIRED -> R.string.vault_error_auth_required
+        VaultError.KEY_INVALIDATED -> R.string.vault_error_key_invalidated
         VaultError.TRANSFER_FAILED -> R.string.vault_error_transfer_failed
     },
 )

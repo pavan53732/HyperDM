@@ -37,6 +37,28 @@ interface VaultLockSession {
     fun unlockWithPin(pin: String): VaultLockResult
 
     suspend fun unlockWithBiometric(): VaultLockResult
+
+    /**
+     * Refreshes an expired Keystore user-auth window via biometric/device credential prompt
+     * without requiring the app-level vault session to be locked first.
+     */
+    suspend fun reauthenticate(): VaultLockResult = unlockWithBiometric()
+}
+
+/**
+ * Reports whether the vault Keystore key is bound to device authentication and handles explicit
+ * user-confirmed reset after permanent key invalidation (never called automatically).
+ */
+interface VaultKeyHealthPort {
+    /** True when the active vault key requires device authentication (false on no-lockscreen fallback). */
+    fun isDeviceAuthBound(): Boolean = true
+
+    /**
+     * Permanently deletes all unreadable vault rows and the invalidated Keystore alias so a new
+     * key can be created. Must only be invoked after an explicit user confirmation warning about
+     * permanent data loss.
+     */
+    suspend fun resetInvalidatedVault() {}
 }
 
 /** Adapter binding [VaultLockSession] to the production [VaultLockManager]. */
@@ -56,6 +78,8 @@ class VaultLockManagerSession(
     override fun unlockWithPin(pin: String): VaultLockResult = manager.unlockWithPin(pin)
 
     override suspend fun unlockWithBiometric(): VaultLockResult = manager.unlockWithBiometric()
+
+    override suspend fun reauthenticate(): VaultLockResult = manager.reauthenticate()
 }
 
 /**

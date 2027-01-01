@@ -33,6 +33,8 @@ data class VaultUiState(
     val message: VaultMessage? = null,
     val messageId: Long = 0L,
     val transferBusy: Boolean = false,
+    val isDeviceBound: Boolean = true,
+    val keyInvalidated: Boolean = false,
 ) {
     /** True while the lock screen must be shown. */
     val isLocked: Boolean get() = lock is VaultLockUiState.Locked
@@ -129,6 +131,8 @@ enum class VaultBiometricIssue {
 enum class VaultEditorError {
     SITE_REQUIRED,
     SAVE_FAILED,
+    AUTH_REQUIRED,
+    KEY_INVALIDATED,
 }
 
 /** Generator settings the panel edits; always safe to convert with [VaultGeneratorSettings.toConfig]. */
@@ -247,6 +251,8 @@ enum class VaultError {
     WRONG_PASSWORD_OR_CORRUPT,
     UNSUPPORTED_FORMAT,
     CRYPTO_UNAVAILABLE,
+    AUTH_REQUIRED,
+    KEY_INVALIDATED,
     TRANSFER_FAILED,
 }
 

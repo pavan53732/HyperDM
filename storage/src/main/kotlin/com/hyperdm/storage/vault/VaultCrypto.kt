@@ -1,6 +1,8 @@
 package com.hyperdm.storage.vault
 
 import com.hyperdm.core.security.SecretCipher
+import com.hyperdm.core.security.SecretKeyAuthRequiredException
+import com.hyperdm.core.security.SecretKeyInvalidatedException
 
 /** Identifies the secret-bearing vault entry field a crypto failure happened on. Never a value. */
 enum class VaultSecretField {
@@ -15,13 +17,19 @@ enum class VaultCryptoFailureReason {
     ENCRYPT_FAILED,
 
     /**
-     * Stored ciphertext could not be decrypted (wrong/invalidated Keystore key, tampering,
-     * truncation). No partial plaintext is ever returned.
+     * Stored ciphertext could not be decrypted (wrong key, tampering, truncation).
+     * No partial plaintext is ever returned.
      */
     DECRYPT_FAILED,
 
     /** Stored row is structurally invalid (for example blank id/site) and cannot become a model. */
     MALFORMED_RECORD,
+
+    /** Auth-bound Keystore key requires fresh user authentication (300s window expired). */
+    AUTH_REQUIRED,
+
+    /** Keystore key was permanently invalidated by a biometric/lock-screen change. */
+    KEY_INVALIDATED,
 }
 
 /**
@@ -61,6 +69,8 @@ class VaultCryptoException(
                     VaultCryptoFailureReason.ENCRYPT_FAILED -> "encryption failed"
                     VaultCryptoFailureReason.DECRYPT_FAILED -> "ciphertext could not be decrypted"
                     VaultCryptoFailureReason.MALFORMED_RECORD -> "record is malformed"
+                    VaultCryptoFailureReason.AUTH_REQUIRED -> "user authentication required"
+                    VaultCryptoFailureReason.KEY_INVALIDATED -> "key permanently invalidated"
                 },
             )
             field?.let { append(" (field=").append(it.name).append(')') }
@@ -83,6 +93,10 @@ internal object VaultCrypto {
         field: VaultSecretField,
     ): String = try {
         cipher.encrypt(plaintext)
+    } catch (_: SecretKeyAuthRequiredException) {
+        throw VaultCryptoException(VaultCryptoFailureReason.AUTH_REQUIRED, entryId, field)
+    } catch (_: SecretKeyInvalidatedException) {
+        throw VaultCryptoException(VaultCryptoFailureReason.KEY_INVALIDATED, entryId, field)
     } catch (_: Exception) {
         throw VaultCryptoException(VaultCryptoFailureReason.ENCRYPT_FAILED, entryId, field)
     }
@@ -94,6 +108,10 @@ internal object VaultCrypto {
         field: VaultSecretField,
     ): String = try {
         cipher.decrypt(ciphertext)
+    } catch (_: SecretKeyAuthRequiredException) {
+        throw VaultCryptoException(VaultCryptoFailureReason.AUTH_REQUIRED, entryId, field)
+    } catch (_: SecretKeyInvalidatedException) {
+        throw VaultCryptoException(VaultCryptoFailureReason.KEY_INVALIDATED, entryId, field)
     } catch (_: Exception) {
         throw VaultCryptoException(VaultCryptoFailureReason.DECRYPT_FAILED, entryId, field)
     }
