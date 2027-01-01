@@ -71,7 +71,7 @@ class HomepageViewModel @Inject constructor(
     fun refreshRecentHistory() {
         viewModelScope.launch(Dispatchers.IO) {
             _recentHistory.value = runCatching {
-                historyPersistence.loadAll()
+                historyPersistence.loadAllSuspend()
                     .sortedByDescending { it.visitedAtEpochMs }
                     .take(RECENT_HISTORY_LIMIT)
             }.getOrDefault(emptyList())
@@ -85,7 +85,7 @@ class HomepageViewModel @Inject constructor(
     fun refreshBookmarks() {
         viewModelScope.launch(Dispatchers.IO) {
             _bookmarks.value = runCatching {
-                bookmarkPersistence.loadAll().sortedByDescending { it.savedAtEpochMs }
+                bookmarkPersistence.loadAllSuspend().sortedByDescending { it.savedAtEpochMs }
             }.getOrDefault(emptyList())
         }
     }

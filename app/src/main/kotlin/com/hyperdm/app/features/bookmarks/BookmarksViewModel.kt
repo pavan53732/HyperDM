@@ -79,7 +79,7 @@ class BookmarksViewModel @Inject constructor(
     suspend fun reload() = withContext(Dispatchers.IO) { reloadInternal() }
 
     private suspend fun reloadInternal() {
-        val bookmarks = runCatching { persistence.loadAll() }.getOrDefault(emptyList())
+        val bookmarks = runCatching { persistence.loadAllSuspend() }.getOrDefault(emptyList())
         val folders = runCatching { treeStore.loadFolders() }.getOrDefault(emptyList())
         val placements = runCatching { treeStore.loadPlacements() }.getOrDefault(emptyMap())
         val prefs = runCatching { treeStore.loadPreferences() }.getOrDefault(BookmarkUiPreferences())
@@ -408,7 +408,7 @@ class BookmarksViewModel @Inject constructor(
     }
 
     suspend fun buildExport(format: BookmarkExportFormat): String = withContext(Dispatchers.IO) {
-        val bookmarks = persistence.loadAll()
+        val bookmarks = persistence.loadAllSuspend()
         val folders = treeStore.loadFolders()
         val placements = treeStore.loadPlacements()
         when (format) {
@@ -440,7 +440,7 @@ class BookmarksViewModel @Inject constructor(
             return parent
         }
 
-        val knownByUrl = persistence.loadAll().associateBy { it.sourceUrl }.toMutableMap()
+        val knownByUrl = persistence.loadAllSuspend().associateBy { it.sourceUrl }.toMutableMap()
         for (item in parsed.items) {
             val folderId = resolveFolderId(item.folderPath)
             val existing = knownByUrl[item.url]

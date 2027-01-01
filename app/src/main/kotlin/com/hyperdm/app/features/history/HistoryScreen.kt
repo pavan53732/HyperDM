@@ -94,7 +94,7 @@ internal class HistoryViewModel @Inject constructor(
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            _history.value = persistence.loadAll().sortedWith(
+            _history.value = persistence.loadAllSuspend().sortedWith(
                 compareByDescending<HistoryEntry> { it.visitedAtEpochMs }.thenByDescending { it.id },
             )
         }

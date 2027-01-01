@@ -156,7 +156,7 @@ class BackupViewModel @Inject constructor(
     private suspend fun buildBackupBytes(password: String?): BackupBuildResult = withContext(Dispatchers.IO) {
         val categories = _ui.value.selectedCategories
         val bookmarks = if (BackupCategory.BOOKMARKS in categories) {
-            runCatching { bookmarkPersistence.loadAll() }.getOrDefault(emptyList())
+            runCatching { bookmarkPersistence.loadAllSuspend() }.getOrDefault(emptyList())
         } else {
             emptyList()
         }
@@ -186,7 +186,7 @@ class BackupViewModel @Inject constructor(
             emptyList()
         }
         val historyRecords = if (BackupCategory.HISTORY in categories) {
-            runCatching { historyPersistence.loadAll() }.getOrDefault(emptyList()).map { h ->
+            runCatching { historyPersistence.loadAllSuspend() }.getOrDefault(emptyList()).map { h ->
                 HistoryRecord(
                     id = h.id, tabId = h.tabId, title = h.title, url = h.sourceUrl,
                     urlLabel = h.urlLabel, visitedAtEpochMs = h.visitedAtEpochMs,
