@@ -5,6 +5,11 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -75,6 +80,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,6 +93,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -126,6 +133,7 @@ import com.hyperdm.app.downloads.MediaPreview
 import com.hyperdm.app.downloads.VideoReadyBanner
 import com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin
 import com.hyperdm.app.ui.ScreenPrivacyController
+import com.hyperdm.app.ui.components.rememberHyperHaptics
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.browser.chrome.BrowserMenuState
 import com.hyperdm.browser.chrome.EdgeGestureContext
@@ -152,6 +160,18 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withTimeoutOrNull
 import org.mozilla.geckoview.GeckoView
+
+/** Scroll distance, in pixels, that tucks the top chrome away. */
+private const val CHROME_HIDE_SCROLL_DELTA = 48
+
+/** Scroll distance, in pixels, that brings the tucked-away top chrome back. */
+private const val CHROME_SHOW_SCROLL_DELTA = 24
+
+/** Height of the top-edge strip that listens for a pull-to-refresh drag. */
+private val PULL_TO_REFRESH_EDGE_HEIGHT = 24.dp
+
+/** Downward drag distance, in dp, that commits a pull-to-refresh. */
+private val PULL_TO_REFRESH_THRESHOLD = 72.dp
 
 /**
  * The browsing surface: the adaptive toolbar and its chrome around the active GeckoView.
@@ -315,6 +335,12 @@ fun BrowserScreen(
     val previewFactory = previewSource?.let { viewModel.previewDataSourceFactory(it) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
+    // Top chrome auto-hide: scrolling down tucks the toolbar away, scrolling back up restores it.
+    var chromeCollapsed by remember { mutableStateOf(false) }
+    var lastChromeScrollY by remember { mutableIntStateOf(0) }
+    // Live pull-to-refresh drag distance, in pixels; zero when no pull is in progress.
+    var pullDistance by remember { mutableFloatStateOf(0f) }
+    val haptics = rememberHyperHaptics()
     var menuStripState by remember { mutableStateOf(MenuStripState()) }
     // The overflow menu's expanded state is hoisted so the right-edge gesture opens that same menu.
     val browserMenuExpanded = remember { mutableStateOf(false) }
@@ -496,6 +522,25 @@ fun BrowserScreen(
                 scrollY = scrollY,
                 hideOnScroll = shellPreferences.hideMenuStripOnScroll,
             )
+        }
+    }
+    // Editing the address, finding in page, loading a page or sitting on the start page always
+    // keeps the top chrome on screen, whatever the last scroll direction was.
+    LaunchedEffect(selected?.url, selected?.state, findOpen, addressFocused) {
+        val startPage = selected?.url.isNullOrBlank()
+        if (startPage || findOpen || addressFocused || selected?.state == TabLoadState.LOADING) {
+            chromeCollapsed = false
+        }
+    }
+    // GeckoView scrolls in its compositor, so the session's scrollY flow is the authoritative
+    // signal for the auto-hide; the View-level listener below is only a best-effort extra.
+    LaunchedEffect(scrollY) {
+        val dy = scrollY - lastChromeScrollY
+        lastChromeScrollY = scrollY
+        if (dy > CHROME_HIDE_SCROLL_DELTA) {
+            chromeCollapsed = true
+        } else if (dy < -CHROME_SHOW_SCROLL_DELTA || scrollY <= 0) {
+            chromeCollapsed = false
         }
     }
     LaunchedEffect(Unit) {
@@ -736,7 +781,15 @@ fun BrowserScreen(
             if (!layout.isBottom) {
                 // Kept as a stable slot so hiding it never re-creates the sibling web content
                 // (and with it the keyed GeckoView attachment to the current session).
-                ChromeSlot(visible = !fullscreen) { toolbarContent() }
+                ChromeSlot(visible = !fullscreen) {
+                    AnimatedVisibility(
+                        visible = !chromeCollapsed,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        toolbarContent()
+                    }
+                }
             }
             ChromeSlot(visible = !fullscreen) {
                 Column(Modifier.fillMaxWidth()) {
@@ -855,6 +908,16 @@ fun BrowserScreen(
                                             AutofillSurface.BROWSER_CONTENT,
                                         )
                                     view.setAutofillEnabled(true)
+                                    // Best-effort auto-hide signal; GeckoView scrolls in its
+                                    // compositor, so the session scrollY flow above is primary.
+                                    view.setOnScrollChangeListener { _, _, y, _, oldY ->
+                                        val dy = y - oldY
+                                        if (dy > CHROME_HIDE_SCROLL_DELTA) {
+                                            chromeCollapsed = true
+                                        } else if (dy < -CHROME_SHOW_SCROLL_DELTA || y <= 0) {
+                                            chromeCollapsed = false
+                                        }
+                                    }
                                 }
                             },
                             modifier = Modifier.fillMaxSize(),
@@ -1017,6 +1080,70 @@ fun BrowserScreen(
                             )
                         },
                 )
+                // Lightweight pull-to-refresh: a short downward drag from the top of the page
+                // while it is scrolled to the very top reloads it. It is disabled in fullscreen,
+                // where the same edge gesture reveals the hidden menu strip instead.
+                if (!fullscreen) {
+                    val pullThresholdPx = with(LocalDensity.current) {
+                        PULL_TO_REFRESH_THRESHOLD.toPx()
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(PULL_TO_REFRESH_EDGE_HEIGHT)
+                            .pointerInput(scrollY, page?.url) {
+                                if (scrollY > 0) return@pointerInput
+                                var total = 0f
+                                detectVerticalDragGestures(
+                                    onDragStart = {
+                                        total = 0f
+                                        pullDistance = 0f
+                                    },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        total = (total + dragAmount).coerceAtLeast(0f)
+                                        pullDistance = total
+                                    },
+                                    onDragEnd = {
+                                        if (total >= pullThresholdPx) {
+                                            haptics.tick()
+                                            viewModel.reload()
+                                        }
+                                        total = 0f
+                                        pullDistance = 0f
+                                    },
+                                    onDragCancel = {
+                                        total = 0f
+                                        pullDistance = 0f
+                                    },
+                                )
+                            },
+                    )
+                    if (pullDistance > 0f) {
+                        val pullProgress = (pullDistance / pullThresholdPx).coerceIn(0f, 1f)
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 8.dp)
+                                .graphicsLayer {
+                                    alpha = pullProgress
+                                    scaleX = 0.6f + 0.4f * pullProgress
+                                    scaleY = scaleX
+                                },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                            tonalElevation = 2.dp,
+                        ) {
+                            Icon(
+                                Icons.Filled.Refresh,
+                                contentDescription = stringResource(R.string.browser_reload),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(8.dp).size(20.dp),
+                            )
+                        }
+                    }
+                }
                 if (fullscreen) {
                     if (menuStripState.visible) {
                         FullscreenMenuStrip(

@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -75,6 +78,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,6 +91,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -128,6 +133,7 @@ import com.hyperdm.app.downloads.MediaPreview
 import com.hyperdm.app.downloads.VideoReadyBanner
 import com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin
 import com.hyperdm.app.ui.ScreenPrivacyController
+import com.hyperdm.app.ui.components.rememberHyperHaptics
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.browser.chrome.BrowserMenuState
 import com.hyperdm.browser.chrome.EdgeGestureContext
@@ -149,6 +155,7 @@ import com.hyperdm.browser.session.PrivacyMode
 import com.hyperdm.browser.tabs.ClosedTab
 import com.hyperdm.browser.tabs.TabEvent
 import com.hyperdm.browser.tabs.TabLoadState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -251,6 +258,29 @@ internal fun BrowserToolbar(
     expandedState: MutableState<Boolean>,
     incognito: Boolean = false,
 ) {
+    val haptics = rememberHyperHaptics()
+    // The media badge pulses once whenever the captured-media count grows, and the first capture
+    // of a session also gets a confirm haptic so media found in a background tab is noticeable.
+    var previousMediaCount by remember { mutableIntStateOf(downloadCount) }
+    var mediaPulseTarget by remember { mutableFloatStateOf(1f) }
+    val mediaPulse by animateFloatAsState(
+        targetValue = mediaPulseTarget,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessLow,
+        ),
+        label = "mediaBadgePulse",
+    )
+    LaunchedEffect(downloadCount) {
+        val previous = previousMediaCount
+        previousMediaCount = downloadCount
+        if (downloadCount > previous) {
+            if (previous == 0) haptics.confirm()
+            mediaPulseTarget = MEDIA_BADGE_PULSE_SCALE
+            delay(MEDIA_BADGE_PULSE_HOLD_MS)
+            mediaPulseTarget = 1f
+        }
+    }
     Surface(
         modifier = Modifier.semantics { testTag = "browser_toolbar" },
         color = if (incognito) {
@@ -327,17 +357,26 @@ internal fun BrowserToolbar(
                                     onLongClick = onNewTab,
                                 )
                             }
-                            ToolbarIconButton(
-                                onClick = onDownload,
-                                icon = Icons.Filled.Download,
-                                contentDescription = if (captureAudioVideo) {
-                                    stringResource(R.string.browser_download_media, downloadCount)
-                                } else {
-                                    stringResource(R.string.browser_download_media_paused)
+                            // The pulse scales the whole button (icon plus badge) so the badge
+                            // itself keeps its Material sizing and semantics.
+                            Box(
+                                Modifier.graphicsLayer {
+                                    scaleX = mediaPulse
+                                    scaleY = mediaPulse
                                 },
-                                badgeCount = if (captureAudioVideo) downloadCount else 0,
-                                dimmed = !captureAudioVideo,
-                            )
+                            ) {
+                                ToolbarIconButton(
+                                    onClick = onDownload,
+                                    icon = Icons.Filled.Download,
+                                    contentDescription = if (captureAudioVideo) {
+                                        stringResource(R.string.browser_download_media, downloadCount)
+                                    } else {
+                                        stringResource(R.string.browser_download_media_paused)
+                                    },
+                                    badgeCount = if (captureAudioVideo) downloadCount else 0,
+                                    dimmed = !captureAudioVideo,
+                                )
+                            }
                             BrowserOverflowMenu(
                                 reloadEnabled = reloadEnabled,
                                 shareEnabled = currentUrl.isNotBlank(),
@@ -441,6 +480,7 @@ private fun BackHistoryButton(
     onSelectHistory: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val haptics = rememberHyperHaptics()
     val backLabel = stringResource(R.string.browser_back)
     Box {
         Box(
@@ -449,7 +489,10 @@ private fun BackHistoryButton(
                 .combinedClickable(
                     role = Role.Button,
                     onClick = { if (enabled) onBack() },
-                    onLongClick = { expanded = true },
+                    onLongClick = {
+                        haptics.confirm()
+                        expanded = true
+                    },
                 )
                 .semantics { contentDescription = backLabel },
             contentAlignment = Alignment.Center,
@@ -561,6 +604,7 @@ private fun ToolbarIconButton(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TabCountChip(count: Int, onClick: () -> Unit, onLongClick: () -> Unit) {
+    val haptics = rememberHyperHaptics()
     val chipDescription = stringResource(R.string.browser_tabs_count, count)
     Surface(
         shape = RoundedCornerShape(percent = 50),
@@ -571,7 +615,10 @@ private fun TabCountChip(count: Int, onClick: () -> Unit, onLongClick: () -> Uni
             .combinedClickable(
                 role = Role.Button,
                 onClick = onClick,
-                onLongClick = onLongClick,
+                onLongClick = {
+                    haptics.confirm()
+                    onLongClick()
+                },
             )
             .semantics { contentDescription = chipDescription },
     ) {
@@ -614,6 +661,7 @@ private fun AddressPill(
     onSwipeTab: (TabSwipeDirection) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = rememberHyperHaptics()
     val addressLabel = stringResource(R.string.browser_address_label)
     val shown = if (focused) address else UrlDisplayFormatter.format(currentUrl)
     val focusRequester = remember { FocusRequester() }
@@ -689,7 +737,10 @@ private fun AddressPill(
                                         swipeDx += dragAmount
                                     },
                                     onDragEnd = {
-                                        tabSwipeDirection(swipeDx)?.let(onSwipeTab)
+                                        tabSwipeDirection(swipeDx)?.let { direction ->
+                                            haptics.tick()
+                                            onSwipeTab(direction)
+                                        }
                                         swipeDx = 0f
                                     },
                                     onDragCancel = { swipeDx = 0f },
@@ -1109,3 +1160,9 @@ private const val EDGE_SWIPE_PX = 48f
 
 /** Maximum number of URLs listed in the Back long-press history menu. */
 private const val MAX_HISTORY_MENU_ENTRIES = 12
+
+/** Peak scale of the media badge pulse when the captured-media count grows. */
+private const val MEDIA_BADGE_PULSE_SCALE = 1.18f
+
+/** How long the media badge holds its peak scale before settling back to 1f. */
+private const val MEDIA_BADGE_PULSE_HOLD_MS = 160L
