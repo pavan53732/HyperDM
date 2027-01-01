@@ -118,6 +118,13 @@ Verify the latest cloud changes on the freshly installed build:
 4. **View page source** & **View page source with**: Verify **View page source** opens the searchable monospace source viewer, and **View page source with** opens Android's `Open with` chooser via `FileProvider`.
 5. **Print page**: Tap **Print page** in `⋮` menu and verify the Android `PrintManager` spooler opens with a preview.
 
+### E. Batch B Auth, Exit, Intents & Page Controls
+1. **Remember tabs & Exit Browser** vs **Exit Browser**: Tap **Remember tabs & Exit Browser** to return to Downloads with tabs preserved; tap **Exit Browser** to confirm `Confirm!` dialog (`Don't show this again` + `CANCEL` / `YES`) closes tabs when confirmed.
+2. **Open in App** & **Share link to browser**: Verify external app/browser choosers open (excluding HyperDM) or show a clear toast when no handler exists.
+3. **Add to Homescreen**: Verify `Add to Homescreen` dialog (`RESET` / `CANCEL` / `ADD`) requests pinning a launcher shortcut.
+4. **Login using external browser** & **Import cookies**: Verify `Copy script` / `TUTORIAL` / `OPEN` work, and **Import cookies** accepts pasted `name=value` or Netscape `cookies.txt` file and injects cookies into the active site.
+5. **Force video fullscreen** & **Force context menu (long press)**: Verify **Force video fullscreen** fullscreens a playing `<video>`, and **Force context menu** persists per site and restores long-press selection/context menu.
+
 ---
 
 ## 7. Required Evidence to Report

@@ -57,6 +57,48 @@
       'img,video,picture,canvas,svg{filter:invert(1) hue-rotate(180deg)!important;}';
   }
 
+  const forceContextMenuStyleId = 'hyperdm-force-context-menu';
+  function onForceContextMenu(evt) {
+    evt.stopPropagation();
+  }
+
+  function applyForceContextMenu(enabled) {
+    let style = document.getElementById(forceContextMenuStyleId);
+    if (enabled) {
+      document.addEventListener('contextmenu', onForceContextMenu, true);
+      if (!style) {
+        style = document.createElement('style');
+        style.id = forceContextMenuStyleId;
+        (document.head || document.documentElement).appendChild(style);
+      }
+      style.textContent =
+        '*{-webkit-touch-callout:default!important;user-select:text!important;-webkit-user-select:text!important;}';
+    } else {
+      document.removeEventListener('contextmenu', onForceContextMenu, true);
+      if (style) style.remove();
+    }
+  }
+
+  function forceVideoFullscreen() {
+    try {
+      const videos = [...document.querySelectorAll('video')];
+      const video = videos.find(v => !v.paused && !v.ended) || videos[0];
+      if (!video) return;
+      const request = video.requestFullscreen || video.webkitRequestFullscreen;
+      if (request) request.call(video);
+    } catch (_) {}
+  }
+
+  function importCookies(cookieLine) {
+    if (typeof cookieLine !== 'string' || !cookieLine) return;
+    cookieLine.split(/[;\n]/).forEach(part => {
+      const pair = part.trim();
+      if (!pair || pair.startsWith('#')) return;
+      if (pair.indexOf('=') <= 0) return;
+      document.cookie = pair + '; path=/';
+    });
+  }
+
   function requestCosmeticRules() {
     if (!documentQueue || documentQueue.disconnected) return;
     void documentQueue.request('cosmetic', {
@@ -66,6 +108,7 @@
       if (result.result && result.result.type === 'cosmetic-result') {
         applyRules(result.result);
         applyDarkMode(result.result.darkMode === true);
+        applyForceContextMenu(result.result.forceContextMenu === true);
       }
     });
   }
@@ -174,6 +217,9 @@
         if (!msg) return;
         if (msg.type === 'start-cosmetic-picker') startInteractivePicker();
         if (msg.type === 'dark-mode') applyDarkMode(msg.enabled === true);
+        if (msg.type === 'force-context-menu') applyForceContextMenu(msg.enabled === true);
+        if (msg.type === 'force-video-fullscreen') forceVideoFullscreen();
+        if (msg.type === 'import-cookies') importCookies(msg.cookie);
       });
     }
   } catch (_) {}

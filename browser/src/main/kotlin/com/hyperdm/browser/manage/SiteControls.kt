@@ -85,6 +85,7 @@ data class SiteControlState(
     val cookies: CookiesPolicy = CookiesPolicy.ACCEPT_ALL,
     val notifications: NotificationsPolicy = NotificationsPolicy.BLOCK,
     val darkModeEnabled: Boolean = false,
+    val forceContextMenu: Boolean = false,
 ) {
     val relaxed: Boolean get() = protectionLevel == ProtectionLevel.RELAXED
 }
@@ -168,6 +169,9 @@ class SiteControlStore(
 
     fun setDarkMode(site: SiteKey, enabled: Boolean): SiteControlState =
         update(site) { it.copy(darkModeEnabled = enabled) }
+
+    fun setForceContextMenu(site: SiteKey, enabled: Boolean): SiteControlState =
+        update(site) { it.copy(forceContextMenu = enabled) }
 
     fun setCookies(site: SiteKey, policy: CookiesPolicy): SiteControlState =
         update(site) { it.copy(cookies = policy) }

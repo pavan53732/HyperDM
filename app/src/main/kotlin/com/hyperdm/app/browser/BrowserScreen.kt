@@ -321,6 +321,16 @@ fun BrowserScreen(
     var findOpen by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var pageSourceHtml by remember { mutableStateOf<String?>(null) }
+    var showAddToHomescreenDialog by remember { mutableStateOf(false) }
+    var showLoginExternalDialog by remember { mutableStateOf(false) }
+    var showExitConfirmDialog by remember { mutableStateOf(false) }
+    var showImportCookiesDialog by remember { mutableStateOf(false) }
+    val uiPrefs = remember(context) {
+        context.getSharedPreferences("hyperdm_browser_ui", android.content.Context.MODE_PRIVATE)
+    }
+    var dontShowExitConfirm by remember {
+        mutableStateOf(uiPrefs.getBoolean("dont_show_exit_confirm", false))
+    }
     var showCloneDialog by remember { mutableStateOf(false) }
     var showRecentlyClosedDialog by remember { mutableStateOf(false) }
 
@@ -1391,6 +1401,29 @@ fun BrowserScreen(
             keyboard?.hide()
             fullscreen = true
         },
+        onRememberAndExit = { onOpenDownloads() },
+        onExitBrowser = {
+            if (dontShowExitConfirm) {
+                viewModel.closeAllTabs()
+                onOpenDownloads()
+            } else {
+                showExitConfirmDialog = true
+            }
+        },
+        onOpenInApp = {
+            val url = selected?.url.orEmpty()
+            if (url.isNotBlank()) BrowserPageTools.openInApp(context, url)
+        },
+        onLoginExternalBrowser = { showLoginExternalDialog = true },
+        onAddToHomescreen = { showAddToHomescreenDialog = true },
+        onShareToBrowser = {
+            val url = selected?.url.orEmpty()
+            if (url.isNotBlank()) BrowserPageTools.shareLinkToBrowser(context, url)
+        },
+        forceContextMenu = viewModel.isCurrentSiteForceContextMenu(selected?.url.orEmpty()),
+        onImportCookies = { showImportCookiesDialog = true },
+        onForceVideoFullscreen = { viewModel.forceVideoFullscreen() },
+        onToggleForceContextMenu = { viewModel.toggleSiteForceContextMenu() },
     )
 
     BrowserTabsDrawer(
@@ -1415,6 +1448,48 @@ fun BrowserScreen(
             title = selected?.title.orEmpty(),
             html = html,
             onDismiss = { pageSourceHtml = null },
+        )
+    }
+    if (showAddToHomescreenDialog) {
+        AddToHomescreenDialog(
+            defaultTitle = selected?.title.orEmpty(),
+            url = selected?.url.orEmpty(),
+            onDismiss = { showAddToHomescreenDialog = false },
+        )
+    }
+    if (showLoginExternalDialog) {
+        LoginExternalBrowserDialog(
+            url = selected?.url.orEmpty(),
+            onDismiss = { showLoginExternalDialog = false },
+        )
+    }
+    if (showExitConfirmDialog) {
+        ExitBrowserConfirmDialog(
+            onDismiss = { showExitConfirmDialog = false },
+            onConfirmExit = { dontShow ->
+                if (dontShow) {
+                    dontShowExitConfirm = true
+                    uiPrefs.edit().putBoolean("dont_show_exit_confirm", true).apply()
+                }
+                showExitConfirmDialog = false
+                viewModel.closeAllTabs()
+                onOpenDownloads()
+            },
+        )
+    }
+    if (showImportCookiesDialog) {
+        ImportCookiesDialog(
+            onDismiss = { showImportCookiesDialog = false },
+            onImport = { payload ->
+                val count = viewModel.importCookiesForCurrentSite(payload)
+                if (count > 0) {
+                    android.widget.Toast.makeText(
+                        context,
+                        R.string.browser_cookies_imported,
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            },
         )
     }
 }

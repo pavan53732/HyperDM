@@ -125,6 +125,39 @@ object BrowserExtensionPort {
         }
     }
 
+    /** Pushes per-site long-press context menu state to connected document ports for [site]. */
+    @Synchronized fun setForceContextMenu(site: SiteKey, enabled: Boolean) {
+        val msg = JSONObject().put("type", "force-context-menu").put("enabled", enabled)
+        ports.toList().forEach { candidate ->
+            val conn = connections[candidate]?.invoke() ?: return@forEach
+            if (conn.site() == site) {
+                runCatching { candidate.postMessage(msg) }.onFailure { disconnect(candidate) }
+            }
+        }
+    }
+
+    /** Asks connected document ports for [site] to fullscreen the active video element. */
+    @Synchronized fun forceVideoFullscreen(site: SiteKey) {
+        val msg = JSONObject().put("type", "force-video-fullscreen")
+        ports.toList().forEach { candidate ->
+            val conn = connections[candidate]?.invoke() ?: return@forEach
+            if (conn.site() == site) {
+                runCatching { candidate.postMessage(msg) }.onFailure { disconnect(candidate) }
+            }
+        }
+    }
+
+    /** Sends a cookie header / cookies.txt payload to connected document ports for [site]. */
+    @Synchronized fun importCookies(site: SiteKey, cookieLine: String) {
+        val msg = JSONObject().put("type", "import-cookies").put("cookie", cookieLine)
+        ports.toList().forEach { candidate ->
+            val conn = connections[candidate]?.invoke() ?: return@forEach
+            if (conn.site() == site) {
+                runCatching { candidate.postMessage(msg) }.onFailure { disconnect(candidate) }
+            }
+        }
+    }
+
     private fun onHideRule(message: JSONObject, port: WebExtension.Port) {
         val connection = connectionFor(port)?.takeIf { port.sender.session != null } ?: return
         val host = message.optString("host").trim().lowercase().removeSuffix(".")
@@ -196,9 +229,11 @@ object BrowserExtensionPort {
         val selectors = JSONArray()
         if (enabled) cosmeticsForHost(site.value).forEach { (selector, _) -> selectors.put(selector) }
         val darkMode = siteControls?.stateFor(site)?.darkModeEnabled == true
+        val forceContextMenu = siteControls?.stateFor(site)?.forceContextMenu == true
         reply(port, JSONObject().put("type", "cosmetic-result")
             .put("requestId", message.optString("requestId"))
             .put("darkMode", darkMode)
+            .put("forceContextMenu", forceContextMenu)
             .put("selectors", selectors))
     }
 

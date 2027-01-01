@@ -128,4 +128,30 @@
     <string name="browser_print_page">Print page</string>
     <string name="browser_dark_mode">Dark mode</string>
     <string name="browser_enable_javascript">Enable JavaScript</string>
+
+    <!-- Batch B1: exit, external app, homescreen, share -->
+    <string name="browser_remember_exit">Remember tabs &amp; Exit Browser</string>
+    <string name="browser_exit_browser">Exit Browser</string>
+    <string name="browser_exit_confirm_title">Confirm!</string>
+    <string name="browser_exit_confirm_message">Are you sure you want to close browser without saving open tabs?</string>
+    <string name="browser_dont_show_again">Don\'t show this again</string>
+    <string name="browser_yes">YES</string>
+    <string name="browser_open_in_app">Open in App</string>
+    <string name="browser_open_in_app_none">No external app available for this link</string>
+    <string name="browser_login_external_browser">Login using external browser</string>
+    <string name="browser_login_external_desc">Copy the cookie helper script, open this site in an external browser to sign in, then import cookies back into HyperDM.</string>
+    <string name="browser_copy_script">Copy script</string>
+    <string name="browser_script_copied">Script copied</string>
+    <string name="browser_tutorial">TUTORIAL</string>
+    <string name="browser_open">OPEN</string>
+    <string name="browser_add_to_homescreen">Add to Homescreen</string>
+    <string name="browser_reset">RESET</string>
+    <string name="browser_add">ADD</string>
+    <string name="browser_share_to_browser">Share link to browser</string>
+    <string name="browser_no_other_browser">No other browser found</string>
+    <string name="browser_import_cookies">Import cookies</string>
+    <string name="browser_import_cookies_hint">Paste cookie header (name=value; ...) or Netscape cookies.txt</string>
+    <string name="browser_cookies_imported">Cookies imported</string>
+    <string name="browser_force_video_fullscreen">Force video fullscreen</string>
+    <string name="browser_force_context_menu">Force context menu (long press) on %1$s</string>
 </resources>

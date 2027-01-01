@@ -925,6 +925,53 @@ class BrowserViewModel @Inject constructor(
         return nextEnabled
     }
 
+    fun isCurrentSiteForceContextMenu(url: String): Boolean {
+        if (url.isBlank()) return false
+        val site = SiteKey(DefaultSiteKeyProvider.siteKey(url))
+        return siteControls.stateFor(site).forceContextMenu
+    }
+
+    fun toggleSiteForceContextMenu(): Boolean {
+        val url = _selectedEngine.value?.session?.state?.value?.url.orEmpty()
+        if (url.isBlank()) return false
+        val site = SiteKey(DefaultSiteKeyProvider.siteKey(url))
+        val next = !siteControls.stateFor(site).forceContextMenu
+        siteControls.setForceContextMenu(site, next)
+        com.hyperdm.browser.protection.BrowserExtensionPort.setForceContextMenu(site, next)
+        return next
+    }
+
+    fun forceVideoFullscreen() {
+        val url = _selectedEngine.value?.session?.state?.value?.url.orEmpty()
+        if (url.isBlank()) return
+        val site = SiteKey(DefaultSiteKeyProvider.siteKey(url))
+        com.hyperdm.browser.protection.BrowserExtensionPort.forceVideoFullscreen(site)
+    }
+
+    fun importCookiesForCurrentSite(rawPayload: String): Int {
+        val url = _selectedEngine.value?.session?.state?.value?.url.orEmpty()
+        if (url.isBlank() || rawPayload.isBlank()) return 0
+        val site = SiteKey(DefaultSiteKeyProvider.siteKey(url))
+        val pairs = rawPayload.lineSequence()
+            .flatMap { line ->
+                val trimmed = line.trim()
+                when {
+                    trimmed.isEmpty() || trimmed.startsWith("#") -> emptySequence()
+                    '\t' in trimmed -> {
+                        val cols = trimmed.split('\t')
+                        if (cols.size >= 7 && cols[5].isNotBlank()) sequenceOf("${cols[5]}=${cols[6]}")
+                        else emptySequence()
+                    }
+                    else -> trimmed.split(';').asSequence().map { it.trim() }
+                }
+            }
+            .filter { '=' in it && it.substringBefore('=').isNotBlank() }
+            .toList()
+        if (pairs.isEmpty()) return 0
+        com.hyperdm.browser.protection.BrowserExtensionPort.importCookies(site, pairs.joinToString("; "))
+        return pairs.size
+    }
+
     /** Loads one entry from the Back long-press URL stack in the selected tab. */
     fun goToHistoryUrl(url: String) {
         if (url.isBlank()) return

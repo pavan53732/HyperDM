@@ -2,10 +2,13 @@ package com.hyperdm.app.browser
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,6 +25,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -44,6 +50,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.hyperdm.app.R
 import com.hyperdm.browser.tabs.FindInPageState
 import java.io.File
@@ -165,7 +174,262 @@ internal fun PageSourceDialog(
     }
 }
 
+@Composable
+internal fun AddToHomescreenDialog(
+    defaultTitle: String,
+    url: String,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var title by remember(defaultTitle) { mutableStateOf(defaultTitle) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.browser_add_to_homescreen)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text(stringResource(R.string.start_shortcut_name)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = url,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val label = title.ifBlank { defaultTitle.ifBlank { url } }
+                    val shortcut = ShortcutInfoCompat.Builder(context, "homescreen_${url.hashCode()}")
+                        .setShortLabel(label)
+                        .setLongLabel(label)
+                        .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
+                        .setIntent(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            },
+                        )
+                        .build()
+                    runCatching { ShortcutManagerCompat.requestPinShortcut(context, shortcut, null) }
+                    onDismiss()
+                },
+            ) {
+                Text(stringResource(R.string.browser_add))
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { title = defaultTitle }) {
+                    Text(stringResource(R.string.browser_reset))
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.start_cancel))
+                }
+            }
+        },
+    )
+}
+
+@Composable
+internal fun LoginExternalBrowserDialog(
+    url: String,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var showTutorial by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.browser_login_external_browser)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.browser_login_external_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                TextButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(COOKIE_HELPER_SCRIPT))
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.browser_script_copied),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                ) {
+                    Text(stringResource(R.string.browser_copy_script))
+                }
+                TextButton(onClick = { showTutorial = !showTutorial }) {
+                    Text(stringResource(R.string.browser_tutorial))
+                }
+                if (showTutorial) {
+                    Text(
+                        text = stringResource(R.string.browser_login_external_desc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    BrowserPageTools.shareLinkToBrowser(context, url)
+                    onDismiss()
+                },
+            ) {
+                Text(stringResource(R.string.browser_open))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.start_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun ExitBrowserConfirmDialog(
+    onDismiss: () -> Unit,
+    onConfirmExit: (dontShowAgain: Boolean) -> Unit,
+) {
+    var dontShowAgain by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.browser_exit_confirm_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.browser_exit_confirm_message))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = dontShowAgain,
+                        onCheckedChange = { dontShowAgain = it },
+                    )
+                    Text(stringResource(R.string.browser_dont_show_again))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirmExit(dontShowAgain) }) {
+                Text(stringResource(R.string.browser_yes))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.start_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun ImportCookiesDialog(
+    onDismiss: () -> Unit,
+    onImport: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    var text by remember { mutableStateOf("") }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val loaded = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    input.readNBytes(256 * 1024).toString(Charsets.UTF_8)
+                }
+            }.getOrNull()
+            if (!loaded.isNullOrBlank()) {
+                text = loaded
+            }
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.browser_import_cookies)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    placeholder = { Text(stringResource(R.string.browser_import_cookies_hint)) },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(onClick = { picker.launch(arrayOf("text/plain", "*/*")) }) {
+                    Text(stringResource(R.string.import_filters))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (text.isNotBlank()) onImport(text)
+                    onDismiss()
+                },
+                enabled = text.isNotBlank(),
+            ) {
+                Text(stringResource(R.string.browser_add))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.start_cancel))
+            }
+        },
+    )
+}
+
+private const val COOKIE_HELPER_SCRIPT = "javascript:navigator.clipboard.writeText(document.cookie)"
+
 internal object BrowserPageTools {
+    fun openInApp(context: Context, url: String): Boolean {
+        val uri = Uri.parse(url)
+        val intent = Intent(Intent.ACTION_VIEW, uri)
+        val handlers = context.packageManager
+            .queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            .filter { it.activityInfo.packageName != context.packageName }
+        if (handlers.isEmpty()) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.browser_open_in_app_none),
+                Toast.LENGTH_SHORT,
+            ).show()
+            return false
+        }
+        val chooser = Intent.createChooser(intent, context.getString(R.string.browser_open_in_app))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(chooser)
+        return true
+    }
+
+    fun shareLinkToBrowser(context: Context, url: String): Boolean {
+        val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
+        val browsers = context.packageManager
+            .queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)
+            .filter { it.activityInfo.packageName != context.packageName }
+        if (browsers.isEmpty()) {
+            Toast.makeText(
+                context,
+                context.getString(R.string.browser_no_other_browser),
+                Toast.LENGTH_SHORT,
+            ).show()
+            return false
+        }
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        val chooser = Intent.createChooser(intent, context.getString(R.string.browser_share_to_browser))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(chooser)
+        return true
+    }
+
     fun openSourceWith(context: Context, html: String): Boolean {
         return runCatching {
             val dir = File(context.cacheDir, "shared_source").apply { mkdirs() }

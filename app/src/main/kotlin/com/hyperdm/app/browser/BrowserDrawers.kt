@@ -178,6 +178,16 @@ internal fun BrowserOverflowPanel(
     onOpenRecentlyClosed: () -> Unit,
     onOpenScheduler: () -> Unit,
     onToggleFullscreen: () -> Unit,
+    onRememberAndExit: () -> Unit = {},
+    onExitBrowser: () -> Unit = {},
+    onOpenInApp: () -> Unit = {},
+    onLoginExternalBrowser: () -> Unit = {},
+    onAddToHomescreen: () -> Unit = {},
+    onShareToBrowser: () -> Unit = {},
+    forceContextMenu: Boolean = false,
+    onImportCookies: () -> Unit = {},
+    onForceVideoFullscreen: () -> Unit = {},
+    onToggleForceContextMenu: () -> Unit = {},
 ) {
     if (visible) {
         BackHandler(onBack = onDismiss)
@@ -282,6 +292,52 @@ internal fun BrowserOverflowPanel(
                             item {
                                 PanelActionRow(Icons.Filled.VisibilityOff, stringResource(R.string.browser_new_incognito_tab)) {
                                     onDismiss(); onNewIncognitoTab()
+                                }
+                            }
+                            item {
+                                PanelActionRow(Icons.Filled.Save, stringResource(R.string.browser_remember_exit)) {
+                                    onDismiss(); onRememberAndExit()
+                                }
+                            }
+                            item {
+                                PanelActionRow(Icons.Filled.PowerSettingsNew, stringResource(R.string.browser_exit_browser)) {
+                                    onDismiss(); onExitBrowser()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.OpenInNew,
+                                    stringResource(R.string.browser_open_in_app),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onOpenInApp()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.Key,
+                                    stringResource(R.string.browser_login_external_browser),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onLoginExternalBrowser()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.AddToHomeScreen,
+                                    stringResource(R.string.browser_add_to_homescreen),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onAddToHomescreen()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.Share,
+                                    stringResource(R.string.browser_share_to_browser),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onShareToBrowser()
                                 }
                             }
                             item {
@@ -533,6 +589,40 @@ internal fun BrowserOverflowPanel(
                                     enabled = currentUrl.isNotBlank(),
                                 ) {
                                     onDismiss(); onOpenReader()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.Key,
+                                    stringResource(R.string.browser_import_cookies),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onImportCookies()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.Fullscreen,
+                                    stringResource(R.string.browser_force_video_fullscreen),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onForceVideoFullscreen()
+                                }
+                            }
+                            item {
+                                val hostLabel = remember(currentUrl) {
+                                    runCatching { android.net.Uri.parse(currentUrl).host }
+                                        .getOrNull()
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: "this website"
+                                }
+                                PanelToggleRow(
+                                    icon = Icons.Filled.Menu,
+                                    label = stringResource(R.string.browser_force_context_menu, hostLabel),
+                                    checked = forceContextMenu,
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onToggleForceContextMenu()
                                 }
                             }
                             item {
