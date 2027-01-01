@@ -2,6 +2,7 @@ package com.hyperdm.app.features.pageresources
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,12 +19,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -34,6 +39,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -46,15 +52,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hyperdm.app.R
 import com.hyperdm.app.ui.components.hyperGlassCard
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.app.ui.theme.data
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * One display-ready row of the page-resources sheet.
@@ -72,6 +84,12 @@ data class PageResourceRow(
     val label: String,
     val value: String,
     val kind: Kind,
+    /** Wall-clock time the request was observed, or 0 when the caller has no timestamp. */
+    val timestampMs: Long = 0L,
+    /** Resource category reported by the engine (e.g. `script`, `image`), or blank. */
+    val resourceType: String = "",
+    /** Short, already-redacted reason text (e.g. a filter rule name), or blank. */
+    val detail: String = "",
 ) {
     enum class Kind { INFO, ALLOWED, BLOCKED, REDIRECTED }
 }
@@ -121,6 +139,58 @@ private fun PageResourceRow.hasAnyToken(tokens: List<String>): Boolean {
     return tokens.any { haystack.contains(it) }
 }
 
+/** Ordering choices for the row list; [NEWEST] is the default because it reads as a log. */
+private enum class ResourceSort(val label: String) {
+    NEWEST("Newest"),
+    BLOCKED_FIRST("Blocked first"),
+    HOST("Host"),
+    TYPE("Type"),
+}
+
+/** One entry of the rendered list: either a host group header or a resource row. */
+private sealed interface ResourceListItem {
+    data class Header(val host: String, val count: Int) : ResourceListItem
+    data class Row(val row: PageResourceRow) : ResourceListItem
+}
+
+/** Stable, total ordering for [sort]; rows without a timestamp sort last under [ResourceSort.NEWEST]. */
+private fun List<PageResourceRow>.sortedFor(sort: ResourceSort): List<PageResourceRow> = when (sort) {
+    ResourceSort.NEWEST -> sortedByDescending { it.timestampMs }
+    ResourceSort.BLOCKED_FIRST -> sortedWith(
+        compareBy<PageResourceRow> { if (it.kind == PageResourceRow.Kind.BLOCKED) 0 else 1 }
+            .thenByDescending { it.timestampMs },
+    )
+    ResourceSort.HOST -> sortedWith(
+        compareBy<PageResourceRow, String>(String.CASE_INSENSITIVE_ORDER) { it.value },
+    )
+    ResourceSort.TYPE -> sortedWith(
+        compareBy<PageResourceRow, String>(String.CASE_INSENSITIVE_ORDER) {
+            it.resourceType.ifBlank { it.label }
+        },
+    )
+}
+
+/** Human wording for a [PageResourceRow.Kind], spelling out that it is a filter verdict. */
+private fun decisionText(kind: PageResourceRow.Kind): String = when (kind) {
+    PageResourceRow.Kind.ALLOWED -> "Allowed by filter"
+    PageResourceRow.Kind.BLOCKED -> "Blocked by filter"
+    PageResourceRow.Kind.REDIRECTED -> "Redirected"
+    PageResourceRow.Kind.INFO -> "Informational"
+}
+
+/**
+ * Builds the clipboard summary. Only [PageResourceRow.label] and `.value` are used, and both are
+ * already-redacted display text, so no raw URL or query string can reach the clipboard.
+ */
+private fun buildExportSummary(rows: List<PageResourceRow>): String {
+    val header = "HyperDM page resources (${rows.size})"
+    val lines = rows.map { row ->
+        val type = row.resourceType.ifBlank { "-" }
+        "${row.kind.name} | $type | ${row.label} | ${row.value}"
+    }
+    return (listOf(header) + lines).joinToString("\n")
+}
+
 /**
  * Page resources: what HyperDM actually knows about the current tab, shown as label/value rows.
  *
@@ -146,11 +216,32 @@ fun PageResourcesScreen(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(ResourceFilter.ALL) }
+    var sort by rememberSaveable { mutableStateOf(ResourceSort.NEWEST) }
+    var groupByHost by rememberSaveable { mutableStateOf(false) }
+    var detailRow by remember { mutableStateOf<PageResourceRow?>(null) }
+
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
 
     val allowedCount = remember(rows) { rows.count { it.kind == PageResourceRow.Kind.ALLOWED } }
     val blockedCount = remember(rows) { rows.count { it.kind == PageResourceRow.Kind.BLOCKED } }
-    val visibleRows = remember(rows, query, filter) {
-        rows.filter { it.matchesQuery(query) && it.matchesFilter(filter) }
+    val visibleItems = remember(rows, query, filter, sort, groupByHost) {
+        val filtered = rows
+            .filter { it.matchesQuery(query) && it.matchesFilter(filter) }
+            .sortedFor(sort)
+        if (!groupByHost) {
+            filtered.map { ResourceListItem.Row(it) }
+        } else {
+            filtered
+                .groupBy { it.value.ifBlank { "Unknown host" } }
+                .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+                .flatMap { (host, group) ->
+                    buildList {
+                        add(ResourceListItem.Header(host, group.size))
+                        group.forEach { add(ResourceListItem.Row(it)) }
+                    }
+                }
+        }
     }
 
     Scaffold(
@@ -175,6 +266,25 @@ fun PageResourcesScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.resources_back),
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(buildExportSummary(rows)))
+                            Toast.makeText(
+                                context,
+                                "Copied ${rows.size} resource rows",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                        enabled = rows.isNotEmpty(),
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = "Copy resource summary",
                         )
                     }
                 },
@@ -206,7 +316,15 @@ fun PageResourcesScreen(
             item(key = "resources-filters") {
                 ResourceFilterStrip(selected = filter, onSelect = { filter = it })
             }
-            if (visibleRows.isEmpty()) {
+            item(key = "resources-sort") {
+                ResourceSortStrip(
+                    selected = sort,
+                    groupByHost = groupByHost,
+                    onSelect = { sort = it },
+                    onToggleGroup = { groupByHost = !groupByHost },
+                )
+            }
+            if (visibleItems.isEmpty()) {
                 item(key = "resources-empty") {
                     Text(
                         text = if (rows.isEmpty()) {
@@ -222,15 +340,26 @@ fun PageResourcesScreen(
                     )
                 }
             } else {
-                items(visibleRows) { row -> ResourceRow(row) }
+                items(visibleItems) { item ->
+                    when (item) {
+                        is ResourceListItem.Header ->
+                            ResourceGroupHeader(host = item.host, count = item.count)
+                        is ResourceListItem.Row ->
+                            ResourceRow(row = item.row, onClick = { detailRow = item.row })
+                    }
+                }
             }
         }
+    }
+
+    detailRow?.let { row ->
+        ResourceDetailDialog(row = row, onDismiss = { detailRow = null })
     }
 }
 
 /** One semantic-colored label/value row, merged into a single accessibility item. */
 @Composable
-private fun ResourceRow(row: PageResourceRow) {
+private fun ResourceRow(row: PageResourceRow, onClick: () -> Unit) {
     val accent = when (row.kind) {
         PageResourceRow.Kind.ALLOWED -> HyperDMSemanticColors.allowed
         PageResourceRow.Kind.BLOCKED -> HyperDMSemanticColors.blocked
@@ -241,6 +370,7 @@ private fun ResourceRow(row: PageResourceRow) {
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
+            .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription = "${row.label}, ${row.value}"
             }
@@ -270,7 +400,117 @@ private fun ResourceRow(row: PageResourceRow) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        if (row.timestampMs > 0L) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = formatTimestamp(row.timestampMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
     }
+}
+
+/** Host group header shown when "Group by host" is on. */
+@Composable
+private fun ResourceGroupHeader(host: String, count: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, top = 8.dp, bottom = 2.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "$host, $count resources"
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = host,
+            style = MaterialTheme.typography.labelLarge,
+            color = HyperDMSemanticColors.electricBlue,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = count.toString(),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Full detail for one row. Every value shown here is already-redacted display text; the dialog
+ * never resolves or prints a raw URL.
+ */
+@Composable
+private fun ResourceDetailDialog(row: PageResourceRow, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = row.label,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DetailLine(label = "Label", value = row.label)
+                DetailLine(label = "Host", value = row.value.ifBlank { "-" })
+                DetailLine(label = "Decision", value = decisionText(row.kind))
+                DetailLine(
+                    label = "Resource type",
+                    value = row.resourceType.ifBlank { "-" },
+                )
+                if (row.timestampMs > 0L) {
+                    DetailLine(label = "Timestamp", value = formatTimestamp(row.timestampMs))
+                }
+                DetailLine(label = "Detail / reason", value = row.detail.ifBlank { "-" })
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Decision is the filter verdict for this request. Transport-level " +
+                        "outcomes (DNS, TLS, timeouts) are reported separately and are not " +
+                        "filter decisions.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+/** One label/value pair inside [ResourceDetailDialog]. */
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+/** Formats an epoch-millis timestamp for display; callers guard against 0. */
+@Composable
+private fun formatTimestamp(timestampMs: Long): String {
+    val formatter = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
+    return remember(timestampMs) { formatter.format(Date(timestampMs)) }
 }
 
 /**
@@ -409,6 +649,79 @@ private fun ResourceSearchField(query: String, onQueryChange: (String) -> Unit) 
             cursorColor = HyperDMSemanticColors.hyperPurple,
         ),
     )
+}
+
+/** Sort-mode chips plus the "Group by host" toggle, below the filter strip. */
+@Composable
+private fun ResourceSortStrip(
+    selected: ResourceSort,
+    groupByHost: Boolean,
+    onSelect: (ResourceSort) -> Unit,
+    onToggleGroup: () -> Unit,
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(vertical = 2.dp),
+    ) {
+        items(ResourceSort.entries) { entry ->
+            val isSelected = entry == selected
+            FilterChip(
+                selected = isSelected,
+                onClick = { onSelect(entry) },
+                shape = RoundedCornerShape(50),
+                label = {
+                    Text(
+                        text = entry.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                    )
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isSelected) {
+                        HyperDMSemanticColors.electricBlue.copy(alpha = 0.6f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f)
+                    },
+                ),
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = HyperDMSemanticColors.surfaceCard,
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    selectedContainerColor = HyperDMSemanticColors.electricBlue.copy(alpha = 0.22f),
+                    selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                ),
+            )
+        }
+        item(key = "group-by-host") {
+            FilterChip(
+                selected = groupByHost,
+                onClick = onToggleGroup,
+                shape = RoundedCornerShape(50),
+                label = {
+                    Text(
+                        text = "Group by host",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                    )
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (groupByHost) {
+                        HyperDMSemanticColors.hyperPurple.copy(alpha = 0.6f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f)
+                    },
+                ),
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = HyperDMSemanticColors.surfaceCard,
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    selectedContainerColor = HyperDMSemanticColors.hyperPurple.copy(alpha = 0.22f),
+                    selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                ),
+            )
+        }
+    }
 }
 
 /** Horizontally scrolling chip strip; one chip per [ResourceFilter]. */

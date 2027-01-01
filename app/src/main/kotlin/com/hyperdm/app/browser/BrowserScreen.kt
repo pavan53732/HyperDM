@@ -199,7 +199,7 @@ fun BrowserScreen(
         url: String,
         origin: DownloadEditorOrigin,
         tabId: String?,
-        documentId: String?,
+        documentId: String?
     ) -> Unit = { _, _, _, _ -> },
     onAutofillPromptVisibilityChanged: (Boolean) -> Unit = {},
 ) {
@@ -635,6 +635,9 @@ fun BrowserScreen(
                                         } else {
                                             com.hyperdm.app.features.pageresources.PageResourceRow.Kind.BLOCKED
                                         },
+                                        timestampMs = res.timestamp,
+                                        resourceType = res.resourceType,
+                                        detail = res.reason?.name.orEmpty(),
                                     ),
                                 )
                             }
@@ -1270,6 +1273,9 @@ fun BrowserScreen(
                                 } else {
                                     com.hyperdm.app.features.pageresources.PageResourceRow.Kind.BLOCKED
                                 },
+                                timestampMs = res.timestamp,
+                                resourceType = res.resourceType,
+                                detail = res.reason?.name.orEmpty(),
                             ),
                         )
                     }

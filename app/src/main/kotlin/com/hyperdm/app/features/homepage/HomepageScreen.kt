@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -92,7 +93,10 @@ import com.hyperdm.app.features.linkgrabber.LinkUrlParser
 import com.hyperdm.app.ui.components.hyperGlassCard
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.browser.manage.Bookmark
+import com.hyperdm.browser.manage.HistoryEntry
 import com.hyperdm.browser.search.SearchEngineCatalog
+import com.hyperdm.downloads.DownloadJob
+import com.hyperdm.downloads.DownloadState
 
 /**
  * Homepage / Start Page (2.3.1–2.3.5, 2.3.9): editable/reorderable shortcuts up to 100, website
@@ -127,6 +131,10 @@ fun HomepageScreen(
     val shortcuts by viewModel.shortcuts.collectAsStateWithLifecycle()
     val simpleHomepage by viewModel.simpleHomepage.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+    val recentDownloads by viewModel.recentDownloads.collectAsStateWithLifecycle()
+    val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) { viewModel.refreshRecentHistory() }
 
     var query by rememberSaveable { mutableStateOf("") }
     var editMode by rememberSaveable { mutableStateOf(false) }
@@ -363,6 +371,19 @@ fun HomepageScreen(
                         }
                         item(key = "add-shortcut-tile") {
                             AddShortcutTile(onClick = { showAddDialog = true })
+                        }
+                        if (!editMode && recentHistory.isNotEmpty()) {
+                            item(key = "continue-browsing", span = { GridItemSpan(maxLineSpan) }) {
+                                ContinueBrowsingCard(
+                                    entries = recentHistory,
+                                    onOpenUrl = onOpenUrl,
+                                )
+                            }
+                        }
+                        if (!editMode && recentDownloads.isNotEmpty()) {
+                            item(key = "recent-downloads", span = { GridItemSpan(maxLineSpan) }) {
+                                RecentDownloadsCard(jobs = recentDownloads)
+                            }
                         }
                     }
                 } else {
@@ -703,6 +724,122 @@ private fun AddShortcutTile(onClick: () -> Unit) {
                 textAlign = TextAlign.Center,
             )
         }
+    }
+}
+
+/** Shared AMOLED-midnight card shell for the homepage widgets. */
+@Composable
+private fun HomepageWidgetCard(title: String, content: @Composable () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = HyperDMSemanticColors.surfaceCard,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, HyperDMSemanticColors.hyperPurple.copy(alpha = 0.18f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = HyperDMSemanticColors.electricBlue,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+private fun ContinueBrowsingCard(
+    entries: List<HistoryEntry>,
+    onOpenUrl: (String) -> Unit,
+) {
+    HomepageWidgetCard(title = stringResource(R.string.wave9_homepage_continue_browsing)) {
+        entries.forEach { entry ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onOpenUrl(entry.sourceUrl) }
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = entry.title.ifBlank { entry.urlLabel },
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = entry.urlLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentDownloadsCard(jobs: List<DownloadJob>) {
+    HomepageWidgetCard(title = stringResource(R.string.wave9_homepage_recent_downloads)) {
+        jobs.forEach { job ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = job.fileName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                DownloadStateBadge(state = job.state)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadStateBadge(state: DownloadState) {
+    val color = when (state) {
+        DownloadState.COMPLETED -> HyperDMSemanticColors.success
+        DownloadState.FAILED,
+        DownloadState.ACTION_REQUIRED,
+        DownloadState.CANCELLED,
+        -> HyperDMSemanticColors.warning
+        else -> HyperDMSemanticColors.electricBlue
+    }
+    val label = stringResource(
+        when (state) {
+            DownloadState.QUEUED -> R.string.wave9_homepage_dl_state_queued
+            DownloadState.HELD -> R.string.wave9_homepage_dl_state_held
+            DownloadState.RUNNING -> R.string.wave9_homepage_dl_state_running
+            DownloadState.PAUSED -> R.string.wave9_homepage_dl_state_paused
+            DownloadState.RETRY_PENDING -> R.string.wave9_homepage_dl_state_retry_pending
+            DownloadState.FINALIZING -> R.string.wave9_homepage_dl_state_finalizing
+            DownloadState.COMPLETED -> R.string.wave9_homepage_dl_state_completed
+            DownloadState.FAILED -> R.string.wave9_homepage_dl_state_failed
+            DownloadState.ACTION_REQUIRED -> R.string.wave9_homepage_dl_state_action_required
+            DownloadState.CANCELLED -> R.string.wave9_homepage_dl_state_cancelled
+        },
+    )
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = color.copy(alpha = 0.16f),
+        contentColor = color,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+        )
     }
 }
 

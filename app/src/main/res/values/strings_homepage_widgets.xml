@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wave9_homepage_continue_browsing">Continue browsing</string>
+    <string name="wave9_homepage_recent_downloads">Recent downloads</string>
+    <string name="wave9_homepage_dl_state_queued">Queued</string>
+    <string name="wave9_homepage_dl_state_held">Held</string>
+    <string name="wave9_homepage_dl_state_running">Downloading</string>
+    <string name="wave9_homepage_dl_state_paused">Paused</string>
+    <string name="wave9_homepage_dl_state_retry_pending">Retrying</string>
+    <string name="wave9_homepage_dl_state_finalizing">Finishing</string>
+    <string name="wave9_homepage_dl_state_completed">Completed</string>
+    <string name="wave9_homepage_dl_state_failed">Failed</string>
+    <string name="wave9_homepage_dl_state_action_required">Action needed</string>
+    <string name="wave9_homepage_dl_state_cancelled">Cancelled</string>
+</resources>

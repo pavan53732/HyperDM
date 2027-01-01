@@ -9,8 +9,12 @@ import androidx.lifecycle.viewModelScope
 import com.hyperdm.app.features.linkgrabber.LinkUrlParser
 import com.hyperdm.browser.manage.Bookmark
 import com.hyperdm.browser.manage.BookmarkPersistence
+import com.hyperdm.browser.manage.HistoryEntry
+import com.hyperdm.browser.manage.HistoryPersistence
 import com.hyperdm.core.network.HttpClient
 import com.hyperdm.core.network.RequestContext
+import com.hyperdm.downloads.DownloadJob
+import com.hyperdm.downloads.DownloadJobRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,6 +35,8 @@ class HomepageViewModel @Inject constructor(
     @ApplicationContext context: Context,
     private val bookmarkPersistence: BookmarkPersistence,
     private val httpClient: HttpClient,
+    private val downloadJobRepository: DownloadJobRepository,
+    private val historyPersistence: HistoryPersistence,
 ) : ViewModel() {
 
     private val store = HomepageStore(context)
@@ -42,11 +49,33 @@ class HomepageViewModel @Inject constructor(
     private val _bookmarks = MutableStateFlow<List<Bookmark>>(emptyList())
     val bookmarks: StateFlow<List<Bookmark>> = _bookmarks.asStateFlow()
 
+    /** The three most recently touched transfers, newest first. */
+    val recentDownloads: StateFlow<List<DownloadJob>> = downloadJobRepository.observeAll()
+        .map { jobs -> jobs.sortedByDescending { it.updatedAt }.take(RECENT_DOWNLOAD_LIMIT) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _recentHistory = MutableStateFlow<List<HistoryEntry>>(emptyList())
+
+    /** The four most recent committed visits, newest first. */
+    val recentHistory: StateFlow<List<HistoryEntry>> = _recentHistory.asStateFlow()
+
     private val iconCache = LruCache<String, Bitmap>(24)
 
     init {
         viewModelScope.launch { HomepageStore.revision.collect { reloadShortcuts() } }
         refreshBookmarks()
+        refreshRecentHistory()
+    }
+
+    /** Re-reads the persisted history off the main thread; safe to call on every resume. */
+    fun refreshRecentHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _recentHistory.value = runCatching {
+                historyPersistence.loadAll()
+                    .sortedByDescending { it.visitedAtEpochMs }
+                    .take(RECENT_HISTORY_LIMIT)
+            }.getOrDefault(emptyList())
+        }
     }
 
     fun reloadShortcuts() {
@@ -176,6 +205,11 @@ class HomepageViewModel @Inject constructor(
         }.getOrNull()
         if (bmp != null) iconCache.put(url, bmp)
         bmp
+    }
+
+    private companion object {
+        const val RECENT_DOWNLOAD_LIMIT = 3
+        const val RECENT_HISTORY_LIMIT = 4
     }
 
     private object LinkFileNameHost {
