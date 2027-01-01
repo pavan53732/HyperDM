@@ -74,6 +74,27 @@ data class TabLimits(
         require(maxLiveSessions >= 1) { "at least the selected tab must be resident" }
         require(loadTimeoutMs > 0) { "loadTimeoutMs must be positive" }
     }
+
+    companion object {
+        /**
+         * Picks renderer/load bounds from the device's physical RAM.
+         *
+         * A Gecko content process costs tens of megabytes, so the resident-renderer cap is the
+         * number that has to track RAM: a 4 GB device can only afford the selected tab plus one
+         * neighbour, while a 12 GB+ device can keep a full strip warm. [isLowRam] (Android's
+         * `ActivityManager.isLowRamDevice`) wins over the raw figure because such builds also
+         * reserve less heap per process.
+         *
+         * Only the two memory-sensitive bounds are derived; the tab cap, load deadline and queue
+         * slack keep their defaults.
+         */
+        fun forDeviceRamMb(totalRamMb: Long, isLowRam: Boolean = false): TabLimits = when {
+            isLowRam || totalRamMb <= 4096L -> TabLimits(maxLiveSessions = 2, maxLoading = 2)
+            totalRamMb <= 8192L -> TabLimits(maxLiveSessions = 4, maxLoading = 3)
+            totalRamMb <= 12288L -> TabLimits(maxLiveSessions = 8, maxLoading = 4)
+            else -> TabLimits(maxLiveSessions = 14, maxLoading = 6)
+        }
+    }
 }
 
 /** Result of one burst request. */
@@ -118,6 +139,22 @@ interface TabEngine {
 
     /** Applies the tab's desktop-mode override (null = follow site/global preference). */
     fun setDesktopMode(desktop: Boolean?) {}
+
+    /**
+     * Marks this tab as the foreground (active) session.
+     *
+     * The single-active-video guard calls this with `false` when another tab takes focus, so a
+     * background tab can stop competing for audio/video. Engines that cannot throttle keep the
+     * default no-op.
+     */
+    fun setSessionActive(active: Boolean) {}
+
+    /**
+     * Stops page media playback for a tab that just lost focus.
+     *
+     * Called by the single-active-video guard; engines without a media API keep the no-op.
+     */
+    fun pauseMediaPlayback() {}
 
     /** Current in-page find match counts for the active tab. */
     val findResults: Flow<FindInPageState> get() = kotlinx.coroutines.flow.emptyFlow()
@@ -166,4 +203,13 @@ fun interface TabEngineFactory {
 
     /** Open Gecko sessions (leased plus idle), or -1 when the factory cannot report it. */
     fun sessionCount(): Int = -1
+
+    /**
+     * Closes idle pooled sessions until at most [keepAtMost] remain.
+     *
+     * Leased sessions are never touched. Returns the number of sessions actually closed, so a
+     * memory-pressure caller can report what it reclaimed. Factories without a pool keep the
+     * default of closing nothing.
+     */
+    fun drainPool(keepAtMost: Int = 0): Int = 0
 }

@@ -37,6 +37,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  *  - Work scheduled for a closed tab is cancelled and its result is never applied (a closed id is
  *    checked again when the load finishes).
  *  - Private tabs are in-memory only; [TabRegistry] excludes them from persistence.
+ *  - Only one tab plays media at a time: a tab that loses focus is deactivated and its media
+ *    paused, unless it is registered as a background-play (Background Play / PiP) tab.
  *
  * [scope] must dispatch asynchronously (e.g. `Dispatchers.Main`, a standard test dispatcher):
  * the scheduler can start a load synchronously from inside a manager lock, and an immediate
@@ -61,6 +63,15 @@ class TabManager(
     private var selectedId: String? = null
     private var nextTabNumber = 1L
     private var saveJob: Job? = null
+
+    /**
+     * Tabs allowed to keep playing media while they are not selected (Background Play / PiP).
+     *
+     * Guarded by [backgroundPlayLock] rather than [mutex] because [setBackgroundPlayActive] is a
+     * plain (non-suspending) call from the UI layer.
+     */
+    private val backgroundPlayLock = Any()
+    private val backgroundPlayTabIds = LinkedHashSet<String>()
 
     private val scheduler = TabScheduler(
         maxConcurrent = limits.maxLoading,
@@ -208,6 +219,15 @@ class TabManager(
             previous?.let { old ->
                 scheduler.reprioritize(old, Priority.NORMAL)
                 records[old]?.let { records[old] = it.copy(selected = false) }
+                // Single-active-video guard: the tab that just lost focus stops competing for
+                // audio/video, unless it is explicitly allowed to keep playing in the background
+                // (Background Play / picture-in-picture).
+                if (!isBackgroundPlayLocked(old)) {
+                    engines[old]?.let { engine ->
+                        runCatching { engine.setSessionActive(false) }
+                        runCatching { engine.pauseMediaPlayback() }
+                    }
+                }
             }
             records[tabId] = entry.copy(selected = true, lastActivityAtEpochMs = clock())
             scheduler.reprioritize(tabId, Priority.SELECTED)
@@ -238,6 +258,8 @@ class TabManager(
                     submitLoadLocked(tabId, Priority.SELECTED)
                 }
             }
+            // The tab that gained focus is the one allowed to play media.
+            engines[tabId]?.let { engine -> runCatching { engine.setSessionActive(true) } }
             publishLocked()
         }
     }
@@ -264,6 +286,7 @@ class TabManager(
                 scheduler.cancel(tabId)
                 releaseEngineLocked(tabId)
                 registry.remove(tabId)
+                setBackgroundPlayActive(tabId, false)
             }
             if (selectedId == null || !records.containsKey(selectedId)) {
                 selectedId = records.keys.firstOrNull()
@@ -288,6 +311,7 @@ class TabManager(
             }
             records.clear()
             selectedId = null
+            synchronized(backgroundPlayLock) { backgroundPlayTabIds.clear() }
             publishLocked()
         }
         if (closed.isNotEmpty()) {
@@ -391,6 +415,22 @@ class TabManager(
         }
     }
 
+    /**
+     * Marks [tabId] as allowed to keep playing media while it is not the selected tab
+     * (Background Play / picture-in-picture).
+     *
+     * The single-active-video guard skips such tabs when focus moves away, and [trimMemory]
+     * keeps their renderer resident.
+     */
+    fun setBackgroundPlayActive(tabId: String, active: Boolean) {
+        synchronized(backgroundPlayLock) {
+            if (active) backgroundPlayTabIds.add(tabId) else backgroundPlayTabIds.remove(tabId)
+        }
+    }
+
+    /** True when [tabId] may keep playing media in the background. */
+    fun isBackgroundPlayActive(tabId: String): Boolean = isBackgroundPlayLocked(tabId)
+
     /** Reloads one tab's page; a suspended tab is queued to load again. */
     suspend fun reload(tabId: String) {
         mutex.withLock {
@@ -442,6 +482,47 @@ class TabManager(
             }
             publishLocked()
         }
+    }
+
+    /**
+     * Reclaims memory under pressure.
+     *
+     * Every live tab is suspended except the selected one and any tab registered through
+     * [setBackgroundPlayActive] (a Background Play / PiP tab must keep its renderer). An
+     * in-flight load for a non-kept tab is preempted; its own cleanup re-queues it, so the
+     * page is not lost. Idle pooled renderers are then drained, keeping one when the pressure
+     * is not critical so the next selection does not pay a full renderer start.
+     *
+     * @param critical true when the system reported critical pressure: drain the pool completely.
+     * @return the number of suspended tabs plus the number of drained pooled sessions.
+     */
+    suspend fun trimMemory(critical: Boolean): Int {
+        var suspended = 0
+        mutex.withLock {
+            val keep = HashSet<String>()
+            selectedId?.let { keep.add(it) }
+            keep.addAll(backgroundPlaySnapshotLocked())
+            for (id in engines.keys.toList()) {
+                if (id in keep) continue
+                val entry = records[id] ?: continue
+                when (entry.state) {
+                    TabLoadState.LOADED -> {
+                        suspendLocked(id)
+                        suspended++
+                    }
+                    TabLoadState.LOADING -> {
+                        // Preemption re-queues the load; the scheduler bounds the retry.
+                        preemptLocked(id)
+                        suspended++
+                    }
+                    else -> Unit
+                }
+            }
+            if (suspended > 0) publishLocked()
+        }
+        // Closing sessions is an engine call: never do it while holding the manager lock.
+        val drained = engineFactory.drainPool(keepAtMost = if (critical) 0 else 1)
+        return suspended + drained
     }
 
     /** Live engine for [tabId], when one exists (the UI attaches the selected tab's session). */
@@ -617,6 +698,9 @@ class TabManager(
             engine.setDesktopMode(entry.desktopMode)
             records[tabId] = entry.copy(live = true)
         }
+        // A freshly leased renderer is only the foreground session when it is the selected tab;
+        // a background tab must not start playing over the tab the user is looking at.
+        runCatching { engine.setSessionActive(tabId == selectedId) }
         _rendererGeneration.value = _rendererGeneration.value + 1
         return true
     }
@@ -732,6 +816,12 @@ class TabManager(
         }
         if (clamped == snapshot.size) records[tabId] = entry
     }
+
+    private fun isBackgroundPlayLocked(tabId: String): Boolean =
+        synchronized(backgroundPlayLock) { backgroundPlayTabIds.contains(tabId) }
+
+    private fun backgroundPlaySnapshotLocked(): Set<String> =
+        synchronized(backgroundPlayLock) { backgroundPlayTabIds.toSet() }
 
     private fun scheduleSave() {
         saveJob?.cancel()

@@ -1,0 +1,256 @@
+package com.hyperdm.browser.tabs
+
+import com.hyperdm.browser.session.TabMetadata
+import com.hyperdm.browser.session.TabStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * JVM tests for the RAM-adaptive tab limits, the pool drain used by memory trimming, and the
+ * single-active-video guard.
+ *
+ * The manager is driven on the test dispatcher's background scope: its renderer watchers
+ * collect engine state forever, so they must not keep the test from completing.
+ */
+class TabLimitsAndPoolTest {
+
+    // ------------------------------------------------------------------ RAM-adaptive limits
+
+    @Test
+    fun lowRamDeviceGetsTheSmallestBudget() {
+        val limits = TabLimits.forDeviceRamMb(totalRamMb = 16_384L, isLowRam = true)
+        assertEquals(2, limits.maxLiveSessions)
+        assertEquals(2, limits.maxLoading)
+    }
+
+    @Test
+    fun threeGigabyteDeviceGetsTheSmallestBudget() {
+        val limits = TabLimits.forDeviceRamMb(totalRamMb = 3_072L)
+        assertEquals(2, limits.maxLiveSessions)
+        assertEquals(2, limits.maxLoading)
+    }
+
+    @Test
+    fun fourGigabyteDeviceStaysInTheSmallestTier() {
+        val limits = TabLimits.forDeviceRamMb(totalRamMb = 4_096L)
+        assertEquals(2, limits.maxLiveSessions)
+        assertEquals(2, limits.maxLoading)
+    }
+
+    @Test
+    fun sixGigabyteDeviceGetsTheSecondTier() {
+        val limits = TabLimits.forDeviceRamMb(totalRamMb = 6_144L)
+        assertEquals(4, limits.maxLiveSessions)
+        assertEquals(3, limits.maxLoading)
+    }
+
+    @Test
+    fun eightGigabyteDeviceStaysInTheSecondTier() {
+        val limits = TabLimits.forDeviceRamMb(totalRamMb = 8_192L)
+        assertEquals(4, limits.maxLiveSessions)
+        assertEquals(3, limits.maxLoading)
+    }
+
+    @Test
+    fun twelveGigabyteDeviceGetsTheThirdTier() {
+        val limits = TabLimits.forDeviceRamMb(totalRamMb = 12_288L)
+        assertEquals(8, limits.maxLiveSessions)
+        assertEquals(4, limits.maxLoading)
+    }
+
+    @Test
+    fun sixteenGigabyteDeviceGetsTheLargestTier() {
+        val limits = TabLimits.forDeviceRamMb(totalRamMb = 16_384L)
+        assertEquals(14, limits.maxLiveSessions)
+        assertEquals(6, limits.maxLoading)
+    }
+
+    @Test
+    fun twentyFourGigabyteDeviceGetsTheLargestTier() {
+        val limits = TabLimits.forDeviceRamMb(totalRamMb = 24_576L)
+        assertEquals(14, limits.maxLiveSessions)
+        assertEquals(6, limits.maxLoading)
+    }
+
+    @Test
+    fun ramTiersKeepTheNonMemoryDefaults() {
+        val limits = TabLimits.forDeviceRamMb(totalRamMb = 6_144L)
+        assertEquals(TabLimits().maxTabs, limits.maxTabs)
+        assertEquals(TabLimits().loadTimeoutMs, limits.loadTimeoutMs)
+        assertEquals(TabLimits().maxQueued, limits.maxQueued)
+    }
+
+    // ------------------------------------------------------------------------- pool draining
+
+    @Test
+    fun trimMemoryDrainsThePoolAccordingToSeverity() = runTest {
+        val factory = RecordingEngineFactory()
+        val manager = TabManager(
+            engineFactory = factory,
+            tabStore = FakeTabStore(),
+            scope = backgroundScope,
+        )
+        manager.openTabs(listOf("https://example.test/a", "https://example.test/b"))
+        advanceUntilIdle()
+
+        val suspended = manager.trimMemory(critical = true)
+        assertEquals(listOf(0), factory.drainKeepAtMost)
+        // One non-selected live tab suspended; the fake pool reports nothing drained.
+        assertEquals(1, suspended)
+
+        manager.trimMemory(critical = false)
+        assertEquals(listOf(0, 1), factory.drainKeepAtMost)
+    }
+
+    @Test
+    fun trimMemoryKeepsTheSelectedTabLive() = runTest {
+        val factory = RecordingEngineFactory()
+        val manager = TabManager(
+            engineFactory = factory,
+            tabStore = FakeTabStore(),
+            scope = backgroundScope,
+        )
+        val ids = manager.openTabs(listOf("https://example.test/a", "https://example.test/b"))
+            .acceptedIds
+        advanceUntilIdle()
+
+        manager.trimMemory(critical = true)
+        advanceUntilIdle()
+
+        val selected = manager.selected.value
+        assertEquals(ids[0], selected?.tabId)
+        assertTrue(selected?.live == true)
+        assertFalse(manager.entries.value.first { it.tabId == ids[1] }.live)
+    }
+
+    // ------------------------------------------------------------- single-active-video guard
+
+    @Test
+    fun switchingTabsDeactivatesAndPausesThePreviousTab() = runTest {
+        val factory = RecordingEngineFactory()
+        val manager = TabManager(
+            engineFactory = factory,
+            tabStore = FakeTabStore(),
+            scope = backgroundScope,
+        )
+        val ids = manager.openTabs(listOf("https://example.test/a", "https://example.test/b"))
+            .acceptedIds
+        advanceUntilIdle()
+        val first = factory.engineFor(ids[0])
+        val second = factory.engineFor(ids[1])
+
+        manager.select(ids[1])
+        advanceUntilIdle()
+
+        assertTrue(first.calls.contains("active=false"))
+        assertTrue(first.calls.contains("pause"))
+        assertTrue(second.calls.contains("active=true"))
+    }
+
+    @Test
+    fun backgroundPlayTabKeepsPlayingWhenFocusMoves() = runTest {
+        val factory = RecordingEngineFactory()
+        val manager = TabManager(
+            engineFactory = factory,
+            tabStore = FakeTabStore(),
+            scope = backgroundScope,
+        )
+        val ids = manager.openTabs(listOf("https://example.test/a", "https://example.test/b"))
+            .acceptedIds
+        advanceUntilIdle()
+        val first = factory.engineFor(ids[0])
+
+        manager.setBackgroundPlayActive(ids[0], true)
+        manager.select(ids[1])
+        advanceUntilIdle()
+
+        assertFalse(first.calls.contains("active=false"))
+        assertFalse(first.calls.contains("pause"))
+    }
+
+    @Test
+    fun backgroundPlayTabSurvivesMemoryTrim() = runTest {
+        val factory = RecordingEngineFactory()
+        val manager = TabManager(
+            engineFactory = factory,
+            tabStore = FakeTabStore(),
+            scope = backgroundScope,
+        )
+        val ids = manager.openTabs(listOf("https://example.test/a", "https://example.test/b"))
+            .acceptedIds
+        advanceUntilIdle()
+
+        manager.setBackgroundPlayActive(ids[1], true)
+        manager.trimMemory(critical = true)
+        advanceUntilIdle()
+
+        assertTrue(manager.entries.value.first { it.tabId == ids[1] }.live)
+    }
+}
+
+/** Engine that records the guard calls the manager makes. */
+private class RecordingEngine : TabEngine {
+    private val _state = MutableStateFlow(TabEngineState(finished = true, progress = 100))
+    override val state: Flow<TabEngineState> = _state
+
+    val calls = mutableListOf<String>()
+
+    override suspend fun load(url: String) {
+        calls += "load"
+    }
+
+    override fun goBack() = Unit
+
+    override fun goForward() = Unit
+
+    override fun reload() = Unit
+
+    override fun close() {
+        calls += "close"
+    }
+
+    override fun setSessionActive(active: Boolean) {
+        calls += "active=$active"
+    }
+
+    override fun pauseMediaPlayback() {
+        calls += "pause"
+    }
+}
+
+/** Factory that hands out [RecordingEngine]s and records pool drains. */
+private class RecordingEngineFactory : TabEngineFactory {
+    private val byTab = LinkedHashMap<String, RecordingEngine>()
+
+    /** `keepAtMost` of every [drainPool] call, in order. */
+    val drainKeepAtMost = mutableListOf<Int>()
+
+    override fun create(tabId: String, isPrivate: Boolean): TabEngine =
+        RecordingEngine().also { byTab[tabId] = it }
+
+    override fun sessionCount(): Int = byTab.size
+
+    override fun drainPool(keepAtMost: Int): Int {
+        drainKeepAtMost += keepAtMost
+        return 0
+    }
+
+    fun engineFor(tabId: String): RecordingEngine = byTab.getValue(tabId)
+}
+
+/** In-memory [TabStore]; the manager only needs the two persistence calls. */
+private class FakeTabStore : TabStore {
+    val saved = mutableListOf<List<TabMetadata>>()
+
+    override suspend fun loadOrdinaryTabs(): List<TabMetadata> = emptyList()
+
+    override suspend fun saveOrdinaryTabs(tabs: List<TabMetadata>) {
+        saved += tabs
+    }
+}

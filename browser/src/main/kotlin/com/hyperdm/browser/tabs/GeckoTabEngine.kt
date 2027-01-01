@@ -52,10 +52,34 @@ class GeckoTabEngine internal constructor(
     @Volatile
     private var active = false
 
+    /** True while this tab is the foreground session (see [setSessionActive]). */
+    @Volatile
+    private var sessionActive = false
+
+    /**
+     * True when this engine muted the session itself for the single-active-video guard, so
+     * reactivation can undo exactly that mute and not a user-requested one.
+     */
+    @Volatile
+    private var mutedByGuard = false
+
     private val forwarders: List<Job> = listOf(
         scope.launch {
             session.state.collect { state ->
-                if (active || state.crashed) _state.value = state.toEngineState()
+                if (!active && !state.crashed) return@collect
+                val previous = _state.value
+                _state.value = if (state.crashed) {
+                    // A crashed renderer reports no document. Keep the last known URL and title so
+                    // the tab stays identifiable and reloadable instead of going blank, and keep
+                    // `crashed` set so the manager can surface the failure and offer a retry.
+                    state.toEngineState().copy(
+                        url = state.url.ifBlank { previous.url },
+                        title = state.title.ifBlank { previous.title },
+                        crashed = true,
+                    )
+                } else {
+                    state.toEngineState()
+                }
             }
         },
         scope.launch {
@@ -74,7 +98,12 @@ class GeckoTabEngine internal constructor(
 
     override fun reload() = session.reload()
 
-    override fun setMuted(muted: Boolean) = session.setMuted(muted)
+    override fun setMuted(muted: Boolean) {
+        // An explicit mute request supersedes the guard's temporary mute, so reactivation must
+        // not undo it.
+        mutedByGuard = false
+        session.setMuted(muted)
+    }
 
     override fun setDesktopMode(desktop: Boolean?) = session.setDesktopOverride(desktop)
     override val findResults: Flow<FindInPageState> get() = session.findResults
@@ -83,6 +112,45 @@ class GeckoTabEngine internal constructor(
     override fun findPrevious() = session.findPrevious()
     override fun clearFind() = session.clearFind()
     override fun setJavascriptEnabled(enabled: Boolean) = session.setJavascriptEnabled(enabled)
+
+    /**
+     * Marks this tab as the foreground session.
+     *
+     * [GeckoBrowserSession] does not surface `GeckoSession.setActive` yet, so the only lever
+     * available here is the mute bridge: a tab that loses focus is muted so its audio does not
+     * compete with the foreground tab. When `GeckoSession.setActive` is exposed, call it here
+     * instead of muting. Reactivation undoes a guard mute so the tab's own mute state wins again.
+     */
+    override fun setSessionActive(active: Boolean) {
+        if (sessionActive == active) return
+        sessionActive = active
+        if (active) {
+            if (mutedByGuard) {
+                mutedByGuard = false
+                runCatching { session.setMuted(false) }
+            }
+        } else {
+            muteForGuard()
+        }
+    }
+
+    /**
+     * Stops this tab's media when another tab takes focus.
+     *
+     * There is no media-pause API on [GeckoBrowserSession] yet, so muting the session is the
+     * available way to silence a background tab; the mute is remembered so [setSessionActive]
+     * can undo it.
+     */
+    override fun pauseMediaPlayback() {
+        muteForGuard()
+    }
+
+    private fun muteForGuard() {
+        // Never claim a mute the user already asked for: only remember our own.
+        if (session.muted.value) return
+        mutedByGuard = true
+        runCatching { session.setMuted(true) }
+    }
 
     /** Idempotent: returns the renderer to the pool exactly once. */
     override fun close() {
@@ -161,6 +229,30 @@ class GeckoTabEngineFactory(
 
     /** Open Gecko sessions: leased plus idle pooled ones. */
     override fun sessionCount(): Int = synchronized(lock) { open.size }
+
+    /**
+     * Closes idle pooled sessions until at most [keepAtMost] remain.
+     *
+     * Only sessions sitting in the idle queue are candidates: a leased session belongs to a live
+     * tab and is never closed here. Sessions are removed from the bookkeeping under the lock and
+     * closed outside it, because `GeckoSession.close()` is a main-thread engine call that must not
+     * run while the factory lock is held.
+     */
+    override fun drainPool(keepAtMost: Int): Int {
+        val keep = keepAtMost.coerceAtLeast(0)
+        val drained = ArrayList<GeckoBrowserSession>()
+        synchronized(lock) {
+            while (idle.size > keep) {
+                val session = idle.removeLast()
+                pooled.remove(session)
+                open.remove(session)
+                created--
+                drained += session
+            }
+        }
+        drained.forEach { session -> runCatching { session.close() } }
+        return drained.size
+    }
 
     private fun release(session: GeckoBrowserSession) {
         if (session.isPrivate) {
