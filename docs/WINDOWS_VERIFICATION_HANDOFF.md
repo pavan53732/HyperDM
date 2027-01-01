@@ -103,6 +103,14 @@ Verify the latest cloud changes on the freshly installed build:
    - Verify toggling one source's switch does **not** flip other sources.
    - With `Use hosts entry to block entire website` enabled, add a test host rule (`0.0.0.0 ads.example.test` in Manual rules), rebuild, and verify both subresource requests and top-level navigation to `ads.example.test` are blocked via `HyperDMBrowser`.
 
+### C. 51%-width 3-Dot Menu Panel & 50%-width Tabs Drawer
+1. Tap `⋮` in the browser toolbar (or swipe from the right edge) and confirm a **51%-width right-anchored full-height panel** slides in with a dark scrim behind it.
+2. Confirm the **pinned 6-icon header toolbar** (`Back / Forward / Star / Reload / Gear / Grid`) stays pinned while the `LazyColumn` list scrolls underneath, and tapping **Grid** closes the menu and opens the **Tabs drawer**.
+3. Tap the **tab-count chip** (or swipe from the left edge) and confirm a **50%-width left-anchored Tabs drawer** slides in with:
+   - Header: hamburger (`≡` → full Tab Switcher), **`Tabs`** title, and search icon (inline tab filter)
+   - Ordinal tab rows (`1.`, `2.`...) with active tab highlight and `✕` close button
+   - Bottom 5-icon bar: **Power** (close all) / **Back** / **Home** / **Forward** / **+** (new tab).
+
 ---
 
 ## 7. Required Evidence to Report

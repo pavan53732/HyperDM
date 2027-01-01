@@ -188,6 +188,12 @@ fun BrowserScreen(
     onOpenReader: (String) -> Unit = {},
     onOpenPrivacy: () -> Unit = {},
     onManageFilters: () -> Unit = {},
+    onOpenVault: () -> Unit = {},
+    onOpenSiteControls: () -> Unit = {},
+    onOpenUserscripts: () -> Unit = {},
+    onOpenBrowserSettings: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
     onOpenLinkEditor: (
         url: String,
         origin: DownloadEditorOrigin,
@@ -310,6 +316,7 @@ fun BrowserScreen(
     var menuStripState by remember { mutableStateOf(MenuStripState()) }
     // The overflow menu's expanded state is hoisted so the right-edge gesture opens that same menu.
     val browserMenuExpanded = remember { mutableStateOf(false) }
+    val tabsDrawerOpen = remember { mutableStateOf(false) }
     var showCloneDialog by remember { mutableStateOf(false) }
     var showRecentlyClosedDialog by remember { mutableStateOf(false) }
 
@@ -556,7 +563,7 @@ fun BrowserScreen(
                 desktopSite = desktopSite,
                 hasTabLinks = tabs.any { it.url.isNotBlank() },
                 hasRecentlyClosed = recentlyClosed.isNotEmpty(),
-                onOpenTabs = onOpenTabs,
+                onOpenTabs = { tabsDrawerOpen.value = true },
                 onNewTab = { viewModel.newTab(privateTab = false) },
                 onNewIncognitoTab = { viewModel.newTab(privateTab = true) },
                 onOpenDownloads = onOpenDownloads,
@@ -850,7 +857,7 @@ fun BrowserScreen(
                     when (effect) {
                         EdgeGestureEffect.RevealMenuStrip ->
                             menuStripState = MenuStripController.reveal(menuStripState)
-                        EdgeGestureEffect.OpenTabs -> onOpenTabs()
+                        EdgeGestureEffect.OpenTabs -> tabsDrawerOpen.value = true
                         is EdgeGestureEffect.OpenBrowserMenu -> {
                             focusManager.clearFocus()
                             browserMenuExpanded.value = effect.menu.open
@@ -959,7 +966,7 @@ fun BrowserScreen(
                             onForward = { viewModel.goForward() },
                             onHome = { viewModel.goHome() },
                             onReload = { viewModel.reload() },
-                            onOpenTabs = onOpenTabs,
+                            onOpenTabs = { tabsDrawerOpen.value = true },
                             onExit = { fullscreen = false },
                         )
                     } else {
@@ -1115,6 +1122,223 @@ fun BrowserScreen(
         onDismiss = viewModel::dismissAutofillPrompt,
         onToggleNeverPrompt = viewModel::setAutofillNeverPromptSelected,
         onNeverPromptForSite = viewModel::neverPromptAutofillForSite,
+    )
+
+    val drawerScope = androidx.compose.runtime.rememberCoroutineScope()
+    val drawerClipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    BrowserOverflowPanel(
+        visible = browserMenuExpanded.value,
+        onDismiss = { browserMenuExpanded.value = false },
+        backEnabled = page?.canGoBack == true,
+        forwardEnabled = page?.canGoForward == true,
+        reloadEnabled = !page?.url.isNullOrBlank(),
+        shareEnabled = !selected?.url.isNullOrBlank(),
+        currentUrl = selected?.url.orEmpty(),
+        currentTitle = selected?.title.orEmpty(),
+        selectedMuted = selected?.muted == true,
+        cloudflareDetected = com.hyperdm.browser.chrome.CloudflareHelper.isCloudflareChallenge(
+            com.hyperdm.browser.chrome.CloudflarePageInput(
+                title = page?.title.orEmpty(),
+                url = page?.url.orEmpty(),
+            ),
+        ),
+        cloudflareFix = cloudflareFix,
+        desktopSite = desktopSite,
+        hasTabLinks = tabs.any { it.url.isNotBlank() },
+        hasRecentlyClosed = recentlyClosed.isNotEmpty(),
+        captureAudioVideo = captureSettings.captureEnabled &&
+            !viewModel.isSiteCapturePaused(selected?.url.orEmpty()),
+        blockAdsEnabled = blockAdsEnabled,
+        activeFilterSourceCount = activeFilterSourceCount,
+        adblockerDisabledOnSite = viewModel.isAdblockerDisabledOnSite(selected?.url.orEmpty()) ||
+            protection?.relaxed == true,
+        onBack = { viewModel.goBack() },
+        onForward = { viewModel.goForward() },
+        onReload = { viewModel.reload() },
+        onOpenTabsDrawer = { tabsDrawerOpen.value = true },
+        onNewTab = { viewModel.newTab(privateTab = false) },
+        onNewIncognitoTab = { viewModel.newTab(privateTab = true) },
+        onOpenDownloads = onOpenDownloads,
+        onOpenVault = onOpenVault,
+        onOpenPrivacy = onOpenPrivacy,
+        onToggleBlockAds = { viewModel.toggleBlockAds() },
+        onToggleDisableAdblockerOnSite = { viewModel.toggleDisableAdblockerOnSite() },
+        onHideElement = { viewModel.startHideElementPicker() },
+        onToggleCaptureAudioVideo = {
+            val enabled = viewModel.toggleCaptureAudioVideo()
+            android.widget.Toast.makeText(
+                context,
+                if (enabled) R.string.browser_capture_enabled_toast else R.string.browser_capture_paused_toast,
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        },
+        onOpenPageResources = {
+            val pageUrl = selected?.url ?: ""
+            val host = pageUrl.takeIf { it.isNotBlank() }
+                ?.let { com.hyperdm.core.network.UrlRedaction.hostLabel(it) }
+            val rows = buildList {
+                host?.let {
+                    add(
+                        com.hyperdm.app.features.pageresources.PageResourceRow(
+                            label = "Page", value = it,
+                            kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.INFO,
+                        ),
+                    )
+                }
+                add(
+                    com.hyperdm.app.features.pageresources.PageResourceRow(
+                        label = "Security",
+                        value = if (pageUrl.startsWith("https://", ignoreCase = true)) "HTTPS" else "Not secure",
+                        kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.INFO,
+                    ),
+                )
+                protection?.recentBlocks?.take(20)?.forEach { event ->
+                    add(
+                        com.hyperdm.app.features.pageresources.PageResourceRow(
+                            label = event.reason.name,
+                            value = event.destinationHost,
+                            kind = com.hyperdm.app.features.pageresources.PageResourceRow.Kind.BLOCKED,
+                        ),
+                    )
+                }
+            }
+            PendingPageResources.set(rows)
+            onOpenPageResources()
+        },
+        onTranslatePage = {
+            if (translateViewModel.ui.value.phase == TranslateBarPhase.TRANSLATED) {
+                translateViewModel.showOriginal()
+            } else {
+                translateViewModel.translate()
+            }
+        },
+        onOpenQr = onOpenQr,
+        onCloneTab = { showCloneDialog = true },
+        onOpenLinkGrabber = {
+            com.hyperdm.app.features.linkgrabber.PendingLinkGrabberLaunch.set(
+                com.hyperdm.app.features.linkgrabber.GrabberLaunchRequest.fromTabs(
+                    listOf(
+                        Triple(
+                            selected?.url.orEmpty(),
+                            selected?.title.orEmpty(),
+                            sheetState.videos.flatMap { g -> g.qualities.map { it.url } },
+                        ),
+                    ),
+                ),
+            )
+            onOpenLinkGrabber()
+        },
+        onOpenHistory = onOpenHistory,
+        onOpenClipboardLinks = onOpenClipboardLinks,
+        onOpenClearData = onOpenClearData,
+        onOpenPlayer = onOpenPlayer,
+        onSavePage = {
+            val url = selected?.url.orEmpty()
+            val title = selected?.title.orEmpty()
+            drawerScope.launch {
+                val html = com.hyperdm.app.features.savedpages.PageArchiveFetcher.fetchHtml(url)
+                if (html == null) {
+                    android.widget.Toast.makeText(
+                        context,
+                        R.string.wave8_sp_save_failed,
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    com.hyperdm.app.features.savedpages.PendingSavedPage.set(
+                        com.hyperdm.app.features.savedpages.PendingSavedPageRequest(
+                            title = title,
+                            url = url,
+                            html = html,
+                            asPdf = false,
+                        ),
+                    )
+                    onOpenSavedPages()
+                }
+            }
+        },
+        onSavePagePdf = {
+            val url = selected?.url.orEmpty()
+            val title = selected?.title.orEmpty()
+            drawerScope.launch {
+                val html = com.hyperdm.app.features.savedpages.PageArchiveFetcher.fetchHtml(url)
+                if (html == null) {
+                    android.widget.Toast.makeText(
+                        context,
+                        R.string.wave8_sp_save_failed,
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    com.hyperdm.app.features.savedpages.PendingSavedPage.set(
+                        com.hyperdm.app.features.savedpages.PendingSavedPageRequest(
+                            title = title,
+                            url = url,
+                            html = html,
+                            asPdf = true,
+                        ),
+                    )
+                    onOpenSavedPages()
+                }
+            }
+        },
+        onOpenSavedPages = onOpenSavedPages,
+        onCopyLink = {
+            val url = selected?.url.orEmpty()
+            if (url.isNotBlank()) {
+                drawerClipboard.setText(androidx.compose.ui.text.AnnotatedString(url))
+                android.widget.Toast.makeText(
+                    context,
+                    R.string.browser_copy_link_toast,
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+        },
+        onCopyAllTabLinks = { viewModel.copyAllTabLinks() },
+        onOpenBookmarks = onOpenBookmarks,
+        onSharePage = { sharePage() },
+        onToggleDesktopSite = { viewModel.toggleSiteDesktopMode() },
+        onAddToShortcuts = {
+            com.hyperdm.app.features.homepage.BrowserShortcutActions.addToShortcutsWithFeedback(
+                context,
+                selected?.title.orEmpty(),
+                selected?.url.orEmpty(),
+            )
+        },
+        onOpenReader = { selected?.tabId?.takeIf { it.isNotBlank() }?.let(onOpenReader) },
+        onManageFilters = onManageFilters,
+        onOpenSiteControls = onOpenSiteControls,
+        onOpenUserscripts = onOpenUserscripts,
+        onOpenBrowserSettings = onOpenBrowserSettings,
+        onOpenSettings = onOpenSettings,
+        onOpenAbout = onOpenAbout,
+        onProtection = { viewModel.openProtectionPanel() },
+        onToggleMute = { viewModel.toggleSelectedTabMuted() },
+        onFixCloudflare = {
+            viewModel.fixCloudflare(selected?.title.orEmpty(), selected?.url.orEmpty())
+        },
+        onOpenRecentlyClosed = { showRecentlyClosedDialog = true },
+        onOpenScheduler = onOpenScheduler,
+        onToggleFullscreen = {
+            focusManager.clearFocus()
+            keyboard?.hide()
+            fullscreen = true
+        },
+    )
+
+    BrowserTabsDrawer(
+        visible = tabsDrawerOpen.value,
+        tabs = tabs,
+        selectedTabId = selected?.tabId,
+        backEnabled = page?.canGoBack == true,
+        forwardEnabled = page?.canGoForward == true,
+        onDismiss = { tabsDrawerOpen.value = false },
+        onSelectTab = { viewModel.selectTab(it) },
+        onCloseTab = { viewModel.closeTab(it) },
+        onCloseAllTabs = { viewModel.closeAllTabs() },
+        onBack = { viewModel.goBack() },
+        onHome = { viewModel.goHome() },
+        onForward = { viewModel.goForward() },
+        onNewTab = { viewModel.newTab(privateTab = false) },
+        onOpenFullTabSwitcher = onOpenTabs,
     )
 }
 
@@ -1725,10 +1949,7 @@ private fun BrowserOverflowMenu(
     onHideElement: () -> Unit = {},
     expandedState: MutableState<Boolean>,
 ) {
-    var expanded by expandedState
-    var pendingNavigation by remember { mutableStateOf<(() -> Unit)?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(cloudflareFix.notDetected) {
         if (cloudflareFix.notDetected) {
             android.widget.Toast.makeText(
@@ -1738,306 +1959,10 @@ private fun BrowserOverflowMenu(
             ).show()
         }
     }
-    // Run navigation after the popup window has dismissed; navigating in the same frame
-    // as the menu click can stall the NavHost transition until the next input event.
-    LaunchedEffect(expanded) {
-        if (!expanded) {
-            val action = pendingNavigation
-            pendingNavigation = null
-            if (action != null) {
-                // Let the menu popup window finish dismissing and the activity window regain
-                // focus; navigating earlier can leave the NavHost transition visually stalled.
-                kotlinx.coroutines.delay(350)
-                action()
-            }
-        }
-    }
-    Box {
-        ToolbarIconButton(
-            onClick = { expanded = true },
-            icon = Icons.Filled.MoreVert,
-            contentDescription = stringResource(R.string.browser_more_options),
-        )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            OverflowItem(stringResource(R.string.browser_new_tab)) {
-                expanded = false
-                onNewTab()
-            }
-            OverflowItem(stringResource(R.string.browser_new_incognito_tab)) {
-                expanded = false
-                onNewIncognitoTab()
-            }
-            // Below TAB_CHIP_MIN_WIDTH the tab action lives here; keep it near the top so it
-            // stays reachable without scrolling a long overflow menu.
-            if (showTabsItem) {
-                OverflowItem(stringResource(R.string.browser_tabs_count, tabCount)) {
-                    expanded = false
-                    onOpenTabs()
-                }
-            }
-            OverflowItem(stringResource(R.string.browser_open_downloads)) {
-                expanded = false
-                onOpenDownloads()
-            }
-            OverflowItem(stringResource(R.string.browser_bookmarks)) {
-                expanded = false
-                onOpenBookmarks()
-            }
-            OverflowItem(stringResource(R.string.browser_history)) {
-                expanded = false
-                onOpenHistory()
-            }
-            OverflowItem(stringResource(R.string.browser_scheduler)) {
-                expanded = false
-                onOpenScheduler()
-            }
-            OverflowItem(stringResource(R.string.browser_clipboard_links)) {
-                expanded = false
-                onOpenClipboardLinks()
-            }
-            OverflowToggleItem(
-                label = stringResource(R.string.browser_block_ads),
-                checked = blockAdsEnabled,
-                badgeCount = activeFilterSourceCount,
-            ) {
-                expanded = false
-                onToggleBlockAds()
-            }
-            OverflowToggleItem(
-                label = stringResource(R.string.browser_disable_adblocker_site),
-                checked = adblockerDisabledOnSite,
-                enabled = currentUrl.isNotBlank(),
-            ) {
-                expanded = false
-                onToggleDisableAdblockerOnSite()
-            }
-            OverflowItem(
-                stringResource(R.string.browser_hide_element),
-                enabled = currentUrl.isNotBlank(),
-            ) {
-                expanded = false
-                onHideElement()
-            }
-            OverflowToggleItem(
-                label = stringResource(R.string.browser_capture_audio_video),
-                checked = captureAudioVideo,
-            ) {
-                expanded = false
-                onToggleCaptureAudioVideo()
-            }
-            OverflowItem(stringResource(R.string.browser_page_resources)) {
-                expanded = false
-                onOpenPageResources()
-            }
-            OverflowItem(
-                stringResource(R.string.browser_add_to_shortcuts),
-                enabled = currentUrl.isNotBlank(),
-            ) {
-                expanded = false
-                com.hyperdm.app.features.homepage.BrowserShortcutActions.addToShortcutsWithFeedback(
-                    context,
-                    currentTitle,
-                    currentUrl,
-                )
-            }
-            OverflowItem(
-                stringResource(R.string.wave9_grabber_title),
-                enabled = currentUrl.isNotBlank(),
-            ) {
-                expanded = false
-                pendingNavigation = {
-                    com.hyperdm.app.features.linkgrabber.PendingLinkGrabberLaunch.set(
-                        com.hyperdm.app.features.linkgrabber.GrabberLaunchRequest.fromTabs(
-                            listOf(Triple(currentUrl, currentTitle, capturedLinks)),
-                        ),
-                    )
-                    onOpenLinkGrabber()
-                }
-            }
-            OverflowItem(
-                stringResource(R.string.browser_save_page),
-                enabled = currentUrl.isNotBlank(),
-            ) {
-                expanded = false
-                scope.launch {
-                    val html = com.hyperdm.app.features.savedpages.PageArchiveFetcher.fetchHtml(currentUrl)
-                    if (html == null) {
-                        android.widget.Toast.makeText(
-                            context,
-                            R.string.wave8_sp_save_failed,
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
-                        return@launch
-                    }
-                    pendingNavigation = {
-                        com.hyperdm.app.features.savedpages.PendingSavedPage.set(
-                            com.hyperdm.app.features.savedpages.PendingSavedPageRequest(
-                                title = currentTitle,
-                                url = currentUrl,
-                                html = html,
-                                asPdf = false,
-                            ),
-                        )
-                        onOpenSavedPages()
-                    }
-                }
-            }
-            OverflowItem(
-                stringResource(R.string.browser_save_page_pdf),
-                enabled = currentUrl.isNotBlank(),
-            ) {
-                expanded = false
-                scope.launch {
-                    val html = com.hyperdm.app.features.savedpages.PageArchiveFetcher.fetchHtml(currentUrl)
-                    if (html == null) {
-                        android.widget.Toast.makeText(
-                            context,
-                            R.string.wave8_sp_save_failed,
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
-                        return@launch
-                    }
-                    pendingNavigation = {
-                        com.hyperdm.app.features.savedpages.PendingSavedPage.set(
-                            com.hyperdm.app.features.savedpages.PendingSavedPageRequest(
-                                title = currentTitle,
-                                url = currentUrl,
-                                html = html,
-                                asPdf = true,
-                            ),
-                        )
-                        onOpenSavedPages()
-                    }
-                }
-            }
-            OverflowItem(stringResource(R.string.browser_scan_qr)) {
-                expanded = false
-                onOpenQr()
-            }
-            OverflowItem(stringResource(R.string.browser_clone_tab)) {
-                expanded = false
-                onCloneTab()
-            }
-            OverflowItem(
-                stringResource(
-                    if (selectedMuted) R.string.browser_unmute_tab else R.string.browser_mute_tab,
-                ),
-            ) {
-                expanded = false
-                onToggleMute()
-            }
-            if (cloudflareFix.waiting) {
-                OverflowItem(
-                    stringResource(R.string.cf_fix_reloading_in, cloudflareFix.secondsRemaining),
-                    enabled = false,
-                ) {}
-            } else if (cloudflareFix.giveUp) {
-                OverflowItem(stringResource(R.string.cf_fix_give_up), enabled = false) {}
-            } else if (cloudflareDetected) {
-                OverflowItem(stringResource(R.string.cf_fix_action)) {
-                    expanded = false
-                    onFixCloudflare()
-                }
-            }
-            OverflowItem(
-                stringResource(
-                    if (desktopSite) R.string.browser_mobile_site else R.string.browser_desktop_site,
-                ),
-                enabled = currentUrl.isNotBlank(),
-            ) {
-                expanded = false
-                onToggleDesktopSite()
-            }
-            OverflowItem(stringResource(R.string.browser_copy_all_links), enabled = hasTabLinks) {
-                expanded = false
-                onCopyAllTabLinks()
-            }
-            OverflowItem(
-                stringResource(R.string.browser_recently_closed),
-                enabled = hasRecentlyClosed,
-            ) {
-                expanded = false
-                onOpenRecentlyClosed()
-            }
-            OverflowItem(stringResource(R.string.browser_clear_browsing_data)) {
-                expanded = false
-                onOpenClearData()
-            }
-            OverflowItem(stringResource(R.string.browser_translate_page), enabled = currentUrl.isNotBlank()) {
-                expanded = false
-                onTranslatePage(currentUrl)
-            }
-            OverflowItem(stringResource(R.string.w14_reader_open), enabled = currentUrl.isNotBlank()) {
-                expanded = false
-                onOpenReader()
-            }
-            OverflowItem(stringResource(R.string.browser_video_overlay), enabled = currentUrl.isNotBlank()) {
-                expanded = false
-                onOpenPlayer(currentUrl)
-            }
-            OverflowItem(stringResource(R.string.browser_reload), enabled = reloadEnabled) {
-                expanded = false
-                onReload()
-            }
-            OverflowItem(stringResource(R.string.browser_share_page), enabled = shareEnabled) {
-                expanded = false
-                onSharePage()
-            }
-            OverflowItem(stringResource(R.string.privacy_title)) {
-                expanded = false
-                onOpenPrivacy()
-            }
-            OverflowItem(stringResource(R.string.browser_manage_adblock_filters)) {
-                expanded = false
-                onManageFilters()
-            }
-            OverflowItem(stringResource(R.string.browser_site_protection)) {
-                expanded = false
-                onProtection()
-            }
-            OverflowItem(stringResource(R.string.browser_fullscreen)) {
-                expanded = false
-                onToggleFullscreen()
-            }
-        }
-    }
-}
-
-@Composable
-private fun OverflowItem(label: String, enabled: Boolean = true, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(label, style = MaterialTheme.typography.bodyMedium) },
-        onClick = onClick,
-        enabled = enabled,
-    )
-}
-
-@Composable
-private fun OverflowToggleItem(
-    label: String,
-    checked: Boolean,
-    enabled: Boolean = true,
-    badgeCount: Int = 0,
-    onToggle: () -> Unit,
-) {
-    DropdownMenuItem(
-        text = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f, fill = false))
-                if (badgeCount > 0) {
-                    Spacer(Modifier.width(6.dp))
-                    Badge { Text(badgeCount.toString()) }
-                }
-            }
-        },
-        trailingIcon = {
-            Checkbox(
-                checked = checked,
-                onCheckedChange = null,
-            )
-        },
-        onClick = onToggle,
-        enabled = enabled,
+    ToolbarIconButton(
+        onClick = { expandedState.value = true },
+        icon = Icons.Filled.MoreVert,
+        contentDescription = stringResource(R.string.browser_more_options),
     )
 }
 

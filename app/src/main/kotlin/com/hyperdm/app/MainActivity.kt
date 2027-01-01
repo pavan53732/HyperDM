@@ -471,6 +471,12 @@ private fun AppNav(
                     onOpenClearData = { navController.navigate(ROUTE_CLEAR_DATA) },
                     onOpenPrivacy = { openDetail("settings/privacy") },
                     onManageFilters = { openDetail("settings/filters") },
+                    onOpenVault = { navController.navigate(ROUTE_VAULT) },
+                    onOpenSiteControls = { navController.navigate(ROUTE_SITE_CONTROLS) },
+                    onOpenUserscripts = { navController.navigate(USERSCRIPT_MANAGER_ROUTE) },
+                    onOpenBrowserSettings = { navController.navigate(ROUTE_BROWSER_SETTINGS) },
+                    onOpenSettings = { go(ROUTE_SETTINGS) },
+                    onOpenAbout = { navController.navigate(ROUTE_ABOUT) },
                     onOpenLinkEditor = { url, origin, tabId, documentId ->
                         com.hyperdm.app.downloads.PendingEditorRequest.accept(url, origin, tabId, documentId)
                         go(ROUTE_DOWNLOADS)

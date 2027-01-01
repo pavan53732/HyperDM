@@ -115,4 +115,8 @@
     <string name="browser_disable_adblocker_site">Disable Adblocker on this website</string>
     <string name="browser_hide_element">Hide element</string>
     <string name="browser_manage_adblock_filters">Manage adblock hosts &amp; filters</string>
+    <string name="browser_copy_link">Copy link</string>
+    <string name="browser_copy_link_toast">Link copied</string>
+    <string name="tabs_drawer_title">Tabs</string>
+    <string name="tabs_search_hint">Search tabs</string>
 </resources>
