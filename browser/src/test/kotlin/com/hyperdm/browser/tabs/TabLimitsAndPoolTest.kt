@@ -25,6 +25,7 @@ class TabLimitsAndPoolTest {
     @Test
     fun lowRamDeviceGetsTheSmallestBudget() {
         val limits = TabLimits.forDeviceRamMb(totalRamMb = 16_384L, isLowRam = true)
+        assertEquals(1000, limits.maxTabs)
         assertEquals(2, limits.maxLiveSessions)
         assertEquals(2, limits.maxLoading)
     }
@@ -32,6 +33,7 @@ class TabLimitsAndPoolTest {
     @Test
     fun threeGigabyteDeviceGetsTheSmallestBudget() {
         val limits = TabLimits.forDeviceRamMb(totalRamMb = 3_072L)
+        assertEquals(1000, limits.maxTabs)
         assertEquals(2, limits.maxLiveSessions)
         assertEquals(2, limits.maxLoading)
     }
@@ -39,6 +41,7 @@ class TabLimitsAndPoolTest {
     @Test
     fun fourGigabyteDeviceStaysInTheSmallestTier() {
         val limits = TabLimits.forDeviceRamMb(totalRamMb = 4_096L)
+        assertEquals(1000, limits.maxTabs)
         assertEquals(2, limits.maxLiveSessions)
         assertEquals(2, limits.maxLoading)
     }
@@ -46,42 +49,46 @@ class TabLimitsAndPoolTest {
     @Test
     fun sixGigabyteDeviceGetsTheSecondTier() {
         val limits = TabLimits.forDeviceRamMb(totalRamMb = 6_144L)
-        assertEquals(4, limits.maxLiveSessions)
-        assertEquals(3, limits.maxLoading)
+        assertEquals(2500, limits.maxTabs)
+        assertEquals(6, limits.maxLiveSessions)
+        assertEquals(4, limits.maxLoading)
     }
 
     @Test
     fun eightGigabyteDeviceStaysInTheSecondTier() {
         val limits = TabLimits.forDeviceRamMb(totalRamMb = 8_192L)
-        assertEquals(4, limits.maxLiveSessions)
-        assertEquals(3, limits.maxLoading)
+        assertEquals(2500, limits.maxTabs)
+        assertEquals(6, limits.maxLiveSessions)
+        assertEquals(4, limits.maxLoading)
     }
 
     @Test
     fun twelveGigabyteDeviceGetsTheThirdTier() {
         val limits = TabLimits.forDeviceRamMb(totalRamMb = 12_288L)
-        assertEquals(8, limits.maxLiveSessions)
-        assertEquals(4, limits.maxLoading)
+        assertEquals(3500, limits.maxTabs)
+        assertEquals(10, limits.maxLiveSessions)
+        assertEquals(6, limits.maxLoading)
     }
 
     @Test
-    fun sixteenGigabyteDeviceGetsTheLargestTier() {
+    fun sixteenGigabyteDeviceGetsTheFourthTier() {
         val limits = TabLimits.forDeviceRamMb(totalRamMb = 16_384L)
-        assertEquals(14, limits.maxLiveSessions)
-        assertEquals(6, limits.maxLoading)
+        assertEquals(5000, limits.maxTabs)
+        assertEquals(16, limits.maxLiveSessions)
+        assertEquals(8, limits.maxLoading)
     }
 
     @Test
     fun twentyFourGigabyteDeviceGetsTheLargestTier() {
         val limits = TabLimits.forDeviceRamMb(totalRamMb = 24_576L)
-        assertEquals(14, limits.maxLiveSessions)
-        assertEquals(6, limits.maxLoading)
+        assertEquals(5000, limits.maxTabs)
+        assertEquals(24, limits.maxLiveSessions)
+        assertEquals(10, limits.maxLoading)
     }
 
     @Test
     fun ramTiersKeepTheNonMemoryDefaults() {
         val limits = TabLimits.forDeviceRamMb(totalRamMb = 6_144L)
-        assertEquals(TabLimits().maxTabs, limits.maxTabs)
         assertEquals(TabLimits().loadTimeoutMs, limits.loadTimeoutMs)
         assertEquals(TabLimits().maxQueued, limits.maxQueued)
     }

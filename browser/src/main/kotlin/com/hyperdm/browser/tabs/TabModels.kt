@@ -58,7 +58,7 @@ data class TabEntry(
 /** Resource bounds for the tab manager. Defaults are the conservative low-memory strategy. */
 data class TabLimits(
     /** Hard cap on accepted tab records. */
-    val maxTabs: Int = 1000,
+    val maxTabs: Int = 5000,
     /** Concurrent in-flight page loads. */
     val maxLoading: Int = 4,
     /** Resident Gecko renderers, including the selected tab. */
@@ -81,18 +81,25 @@ data class TabLimits(
          *
          * A Gecko content process costs tens of megabytes, so the resident-renderer cap is the
          * number that has to track RAM: a 4 GB device can only afford the selected tab plus one
-         * neighbour, while a 12 GB+ device can keep a full strip warm. [isLowRam] (Android's
+         * neighbour, while a 16 GB+ device can keep a full strip warm. [isLowRam] (Android's
          * `ActivityManager.isLowRamDevice`) wins over the raw figure because such builds also
          * reserve less heap per process.
          *
-         * Only the two memory-sensitive bounds are derived; the tab cap, load deadline and queue
-         * slack keep their defaults.
+         * The tab cap scales with RAM too, but only as a metadata bound: a suspended entry costs
+         * its strings, so flagship devices can hold a very large strip without resident cost.
+         * The load deadline and queue slack keep their defaults.
          */
         fun forDeviceRamMb(totalRamMb: Long, isLowRam: Boolean = false): TabLimits = when {
-            isLowRam || totalRamMb <= 4096L -> TabLimits(maxLiveSessions = 2, maxLoading = 2)
-            totalRamMb <= 8192L -> TabLimits(maxLiveSessions = 4, maxLoading = 3)
-            totalRamMb <= 12288L -> TabLimits(maxLiveSessions = 8, maxLoading = 4)
-            else -> TabLimits(maxLiveSessions = 14, maxLoading = 6)
+            isLowRam || totalRamMb <= 4096L ->
+                TabLimits(maxTabs = 1000, maxLiveSessions = 2, maxLoading = 2)
+            totalRamMb <= 8192L ->
+                TabLimits(maxTabs = 2500, maxLiveSessions = 6, maxLoading = 4)
+            totalRamMb <= 12288L ->
+                TabLimits(maxTabs = 3500, maxLiveSessions = 10, maxLoading = 6)
+            totalRamMb <= 16384L ->
+                TabLimits(maxTabs = 5000, maxLiveSessions = 16, maxLoading = 8)
+            else ->
+                TabLimits(maxTabs = 5000, maxLiveSessions = 24, maxLoading = 10)
         }
     }
 }

@@ -205,7 +205,7 @@ object BrowserModule {
      */
     @Provides
     @Singleton
-    fun mediaCatalogRegistry(): MediaCatalogRegistry = MediaCatalogRegistry(maxCatalogs = 64)
+    fun mediaCatalogRegistry(): MediaCatalogRegistry = MediaCatalogRegistry(maxCatalogs = 256)
 
     /**
      * Wave 2 durable tab store.
