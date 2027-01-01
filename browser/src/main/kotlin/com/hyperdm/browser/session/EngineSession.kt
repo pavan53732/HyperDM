@@ -18,6 +18,9 @@ interface EngineSession {
 
     fun reload()
 
+    /** Stops the in-flight page load, if any. Engines without a stop hook keep the no-op. */
+    fun stop() = Unit
+
     /** Releases engine-owned resources; the tab entry survives. */
     fun close()
 }

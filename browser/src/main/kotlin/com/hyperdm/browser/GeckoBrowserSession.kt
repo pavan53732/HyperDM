@@ -425,6 +425,10 @@ class GeckoBrowserSession(
         geckoSession.reload()
     }
 
+    override fun stop() {
+        geckoSession.stop()
+    }
+
     /**
      * Marks this session as the foreground/background Gecko session.
      *

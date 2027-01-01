@@ -139,6 +139,10 @@ interface TabEngine {
     fun goBack()
     fun goForward()
     fun reload()
+
+    /** Stops the in-flight page load, if any. Engines without a stop hook keep the no-op. */
+    fun stop() {}
+
     fun close()
 
     /** Applies the tab's mute state; engines without audio support keep the default no-op. */

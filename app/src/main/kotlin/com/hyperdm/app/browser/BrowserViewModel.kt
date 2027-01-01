@@ -332,6 +332,30 @@ class BrowserViewModel @Inject constructor(
     private val suggestClient = RemoteSuggestClient(suggestFetcher)
     private val addressResolver = AddressInputResolver()
 
+    /**
+     * Bounded LRU of remote auto-suggest responses keyed by (engineId, trimmed query).
+     *
+     * Backspacing or repeating a query reuses the previous response instead of issuing another
+     * request. Access order is maintained by the map itself; every access is guarded by
+     * [remoteSuggestCacheLock] because suggestions are read and written from coroutines.
+     */
+    private val remoteSuggestCacheLock = Any()
+    private val remoteSuggestCache =
+        LinkedHashMap<Pair<String, String>, List<String>>(32, 0.75f, true)
+
+    private fun cachedRemoteSuggestions(engineId: String, query: String): List<String>? =
+        synchronized(remoteSuggestCacheLock) { remoteSuggestCache[engineId to query] }
+
+    private fun cacheRemoteSuggestions(engineId: String, query: String, suggestions: List<String>) {
+        synchronized(remoteSuggestCacheLock) {
+            remoteSuggestCache[engineId to query] = suggestions
+            while (remoteSuggestCache.size > REMOTE_SUGGEST_CACHE_SIZE) {
+                val eldest = remoteSuggestCache.keys.firstOrNull() ?: break
+                remoteSuggestCache.remove(eldest)
+            }
+        }
+    }
+
     /** Limit and crash notifications for the UI. */
     val tabEvents: SharedFlow<TabEvent> = tabManager.events
 
@@ -893,12 +917,24 @@ class BrowserViewModel @Inject constructor(
         if (!settings.autoSuggest || trimmed.length < MIN_AUTO_SUGGEST_CHARS) return
         val profile = activeSearchProfile.value
         val engineId = settings.engineId
+        // A repeated or backspaced query is answered from the cache without a new request.
+        cachedRemoteSuggestions(engineId, trimmed)?.let { cached ->
+            lastRemoteSuggestions = cached
+            _addressSuggestions.value = suggestionEngine.suggestions(
+                query = query,
+                settings = settings,
+                index = localIndex,
+                remoteSuggestions = cached,
+            )
+            return
+        }
         suggestJob = viewModelScope.launch {
             delay(REMOTE_SUGGEST_DEBOUNCE_MS)
             val remote = suggestClient.suggest(engineId, trimmed)
             if (addressQuery != query || activeSearchProfile.value != profile) return@launch
             val latest = currentSearchSettings()
             if (!latest.autoSuggest || latest.engineId != engineId) return@launch
+            cacheRemoteSuggestions(engineId, trimmed, remote)
             lastRemoteSuggestions = remote
             _addressSuggestions.value = suggestionEngine.suggestions(
                 query = query,
@@ -1314,6 +1350,7 @@ class BrowserViewModel @Inject constructor(
     fun goBack() = selectedEngine.value?.goBack()
     fun goForward() = selectedEngine.value?.goForward()
     fun reload() = selectedEngine.value?.reload()
+    fun stopLoading() = selectedEngine.value?.stop()
 
     // ---------------------------------------------------------------- Cloudflare helper
 
@@ -2287,6 +2324,9 @@ class BrowserViewModel @Inject constructor(
 
         /** Shortest address-bar query sent to engine auto-suggest. */
         const val MIN_AUTO_SUGGEST_CHARS = 2
+
+        /** Entries kept in the in-memory remote auto-suggest LRU. */
+        const val REMOTE_SUGGEST_CACHE_SIZE = 32
 
         /** Bounded probes per observation batch; duplicates are suppressed by the store. */
         const val MAX_PROBES_PER_BATCH = 8

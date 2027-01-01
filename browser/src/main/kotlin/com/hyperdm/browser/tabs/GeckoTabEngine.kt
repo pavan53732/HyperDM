@@ -99,6 +99,8 @@ class GeckoTabEngine internal constructor(
 
     override fun reload() = session.reload()
 
+    override fun stop() = session.stop()
+
     override fun setMuted(muted: Boolean) {
         // An explicit mute request supersedes the guard's temporary mute, so reactivation must
         // not undo it.
@@ -198,7 +200,9 @@ class GeckoTabEngineFactory(
     private val lock = Any()
     private val idle = ArrayDeque<GeckoBrowserSession>()
     private val pooled = HashSet<GeckoBrowserSession>()
-    private val open = HashSet<GeckoBrowserSession>()
+
+    /** Every session this factory owns: leased, idle, private and overflow. */
+    private val openSessions = HashSet<GeckoBrowserSession>()
     private var created = 0
 
     override fun create(tabId: String, isPrivate: Boolean): TabEngine {
@@ -207,7 +211,7 @@ class GeckoTabEngineFactory(
             // for another private tab) would leak private storage across contexts. It is closed
             // instead of reset to about:blank when released (see [release]).
             browser.createSession("private-$tabId", isPrivate = true).also {
-                synchronized(lock) { open.add(it) }
+                synchronized(lock) { openSessions.add(it) }
             }
         } else {
             synchronized(lock) {
@@ -215,13 +219,13 @@ class GeckoTabEngineFactory(
                     created++
                     browser.createSession("pool-$created").also {
                         pooled.add(it)
-                        open.add(it)
+                        openSessions.add(it)
                     }
                 } else {
                     null
                 }
             } ?: browser.createSession("overflow-$tabId").also {
-                synchronized(lock) { open.add(it) }
+                synchronized(lock) { openSessions.add(it) }
             }
         }
 
@@ -234,7 +238,7 @@ class GeckoTabEngineFactory(
     }
 
     /** Open Gecko sessions: leased plus idle pooled ones. */
-    override fun sessionCount(): Int = synchronized(lock) { open.size }
+    override fun sessionCount(): Int = synchronized(lock) { openSessions.size }
 
     /**
      * Closes idle pooled sessions until at most [keepAtMost] remain.
@@ -251,7 +255,7 @@ class GeckoTabEngineFactory(
             while (idle.size > keep) {
                 val session = idle.removeLast()
                 pooled.remove(session)
-                open.remove(session)
+                openSessions.remove(session)
                 created--
                 drained += session
             }
@@ -263,14 +267,14 @@ class GeckoTabEngineFactory(
     private fun release(session: GeckoBrowserSession) {
         if (session.isPrivate) {
             // Closing discards the private context and clears its storage; nothing is pooled.
-            synchronized(lock) { open.remove(session) }
+            synchronized(lock) { openSessions.remove(session) }
             session.close()
             return
         }
         if (session.state.value.crashed) {
             synchronized(lock) {
                 if (pooled.remove(session)) created--
-                open.remove(session)
+                openSessions.remove(session)
             }
             session.close()
             return
@@ -278,7 +282,7 @@ class GeckoTabEngineFactory(
         val isPooled = synchronized(lock) { pooled.contains(session) }
         if (!isPooled) {
             // An overflow renderer is not part of the pool budget; never let it idle forever.
-            synchronized(lock) { open.remove(session) }
+            synchronized(lock) { openSessions.remove(session) }
             session.close()
             return
         }

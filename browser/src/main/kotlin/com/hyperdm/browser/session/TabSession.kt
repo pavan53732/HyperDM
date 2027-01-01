@@ -102,6 +102,12 @@ class TabSession private constructor(
         touch()
     }
 
+    /** Forwards to the attached engine; no-op while no engine is attached. */
+    fun stop() {
+        _engine.value?.stop()
+        touch()
+    }
+
     // ------------------------------------------------------- engine lifecycle callbacks
 
     override fun onTopLevelNavigationStarted(url: String) {
