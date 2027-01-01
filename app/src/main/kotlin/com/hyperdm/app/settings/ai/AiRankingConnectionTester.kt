@@ -31,7 +31,10 @@ interface AiRankingTester {
  * own request.
  */
 class AiRankingConnectionTester(
-    private val caller: AiEndpointCaller = DefaultAiEndpointCaller(HttpClient()),
+    private val caller: AiEndpointCaller = DefaultAiEndpointCaller(
+        client = HttpClient(blockPrivateAddresses = true),
+        localAiClient = HttpClient(blockPrivateAddresses = false),
+    ),
     private val parser: RankingParser = RankParser::parse,
     private val bodyBuilder: (modelId: String) -> String = ::defaultRequestBody,
     private val candidateIds: List<String> = SYNTHETIC_CANDIDATE_IDS,
@@ -152,17 +155,31 @@ typealias RankingParser = (content: String, candidateIds: List<String>) -> List<
  */
 class DefaultAiEndpointCaller(
     private val client: HttpClient,
+    private val localAiClient: HttpClient? = null,
 ) : AiRankingConnectionTester.AiEndpointCaller {
 
     override suspend fun call(
         request: AiRankingConnectionTester.AiEndpointRequest,
     ): AiRankingConnectionTester.AiEndpointResponse {
         val ctx = RequestContext(url = request.url, headers = request.headers)
-        val result = client.postJson(ctx, request.body, maxBytes = MAX_RESPONSE_BYTES)
+        val effectiveClient = if (localAiClient != null && isLoopbackEndpoint(request.url)) {
+            localAiClient
+        } else {
+            client
+        }
+        val result = effectiveClient.postJson(ctx, request.body, maxBytes = MAX_RESPONSE_BYTES)
         return AiRankingConnectionTester.AiEndpointResponse(
             code = result.code,
             body = result.bytes?.toString(Charsets.UTF_8).orEmpty(),
         )
+    }
+
+    private fun isLoopbackEndpoint(rawUrl: String): Boolean {
+        val host = runCatching { URI(rawUrl).host }.getOrNull()?.trim()?.removePrefix("[")?.removeSuffix("]")
+            ?: return false
+        return host.equals("localhost", ignoreCase = true) ||
+            host == "127.0.0.1" ||
+            host == "::1"
     }
 
     private companion object {

@@ -54,7 +54,16 @@ class HttpClient(
         .build()
 
     private fun OkHttpClient.Builder.applyAddressPolicy(blockPrivate: Boolean): OkHttpClient.Builder =
-        if (blockPrivate) dns(PublicOnlyDns) else this
+        if (blockPrivate) {
+            dns(PublicOnlyDns)
+                .addInterceptor { chain ->
+                    val request = chain.request()
+                    PublicOnlyDns.rejectIfPrivateLiteral(request.url.host)
+                    chain.proceed(request)
+                }
+        } else {
+            this
+        }
 
     private fun OkHttpClient.Builder.credentialScope(): OkHttpClient.Builder = addNetworkInterceptor { chain ->
         val request = chain.request()
@@ -203,17 +212,46 @@ class HttpClient(
  * link-local metadata endpoint. Installed only when [HttpClient] is built with
  * `blockPrivateAddresses = true`.
  */
-internal object PublicOnlyDns : Dns {
+object PublicOnlyDns : Dns {
 
     override fun lookup(hostname: String): List<InetAddress> {
         val addresses = Dns.SYSTEM.lookup(hostname)
+        return validateAddresses(hostname, addresses)
+    }
+
+    /** Throws [UnknownHostException] if any resolved address is non-public. */
+    fun validateAddresses(hostname: String, addresses: List<InetAddress>): List<InetAddress> {
         if (addresses.any { !it.isPublicAddress() }) {
             throw UnknownHostException("$hostname resolves to a non-public address")
         }
         return addresses
     }
 
-    private fun InetAddress.isPublicAddress(): Boolean {
+    /**
+     * Rejects raw IPv4/IPv6 literal hosts that point to loopback, private, link-local, or
+     * unique-local ranges before OkHttp sends a request (OkHttp may bypass [Dns.lookup] for
+     * IP literals, including on HTTP 3xx redirects).
+     */
+    fun rejectIfPrivateLiteral(host: String) {
+        val stripped = host.trim().removePrefix("[").removeSuffix("]")
+        if (stripped.equals("localhost", ignoreCase = true)) {
+            throw UnknownHostException("$host resolves to a non-public address")
+        }
+        if (isIpLiteral(stripped)) {
+            val addr = InetAddress.getByName(stripped)
+            if (!addr.isPublicAddress()) {
+                throw UnknownHostException("$host resolves to a non-public address")
+            }
+        }
+    }
+
+    private fun isIpLiteral(host: String): Boolean {
+        if (host.contains(':')) return true
+        val parts = host.split('.')
+        return parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }
+    }
+
+    internal fun InetAddress.isPublicAddress(): Boolean {
         if (isLoopbackAddress || isSiteLocalAddress || isLinkLocalAddress ||
             isAnyLocalAddress || isMulticastAddress
         ) {

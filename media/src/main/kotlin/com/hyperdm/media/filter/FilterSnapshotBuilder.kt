@@ -17,7 +17,14 @@ interface SubscriptionReceiver {
 }
 
 class HttpSubscriptionReceiver(
-    private val client: OkHttpClient = OkHttpClient(),
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .dns(com.hyperdm.core.network.PublicOnlyDns)
+        .addInterceptor { chain ->
+            val request = chain.request()
+            com.hyperdm.core.network.PublicOnlyDns.rejectIfPrivateLiteral(request.url.host)
+            chain.proceed(request)
+        }
+        .build(),
 ) : SubscriptionReceiver {
     override suspend fun receive(source: FilterSubscription): String = withContext(Dispatchers.IO) {
         val uri = source.uri.removePrefix("loadurl:")

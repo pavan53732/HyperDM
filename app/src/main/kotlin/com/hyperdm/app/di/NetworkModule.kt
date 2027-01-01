@@ -35,7 +35,8 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun suggestFetcher(http: HttpClient): SuggestFetcher = HttpSuggestFetcher(http)
+    fun suggestFetcher(): SuggestFetcher =
+        HttpSuggestFetcher(HttpClient(blockPrivateAddresses = true))
 
     @Provides
     @Singleton
@@ -53,6 +54,10 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun aiRankingTester(http: HttpClient): AiRankingTester =
-        AiRankingConnectionTester(caller = DefaultAiEndpointCaller(http))
+    fun aiRankingTester(http: HttpClient): AiRankingTester = AiRankingConnectionTester(
+        caller = DefaultAiEndpointCaller(
+            client = HttpClient(blockPrivateAddresses = true),
+            localAiClient = http,
+        ),
+    )
 }
