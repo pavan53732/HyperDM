@@ -26,6 +26,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *   preserved by `UserscriptMigration.MIGRATION_6_7` (additive `CREATE TABLE/INDEX IF NOT EXISTS`).
  * - 8: adds the encrypted vault tables `vault_entries` and `vault_folders`; earlier tables are
  *   preserved by `VaultMigration.MIGRATION_7_8` (additive `CREATE TABLE/INDEX IF NOT EXISTS` only).
+ * - 9: adds the Wave 1 tab persistence tables `tab_records` and `tab_media_cache`; earlier
+ *   tables are preserved by [MIGRATION_8_9] (additive `CREATE TABLE/INDEX IF NOT EXISTS` only,
+ *   no destructive fallback).
  */
 @Database(
     entities = [
@@ -45,8 +48,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         com.hyperdm.storage.userscript.UserscriptLogEntity::class,
         com.hyperdm.storage.vault.VaultEntryEntity::class,
         com.hyperdm.storage.vault.VaultFolderEntity::class,
+        com.hyperdm.storage.tabs.TabRecordEntity::class,
+        com.hyperdm.storage.tabs.TabMediaCacheEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class HyperDatabase : RoomDatabase() {
@@ -67,6 +72,8 @@ abstract class HyperDatabase : RoomDatabase() {
     abstract fun userscriptDao(): com.hyperdm.storage.userscript.UserscriptDao
 
     abstract fun vaultDao(): com.hyperdm.storage.vault.VaultDao
+
+    abstract fun tabPersistenceDao(): com.hyperdm.storage.tabs.TabPersistenceDao
 
     companion object {
 
@@ -164,11 +171,14 @@ abstract class HyperDatabase : RoomDatabase() {
         /** Adds the Wave 13 encrypted password-vault tables (additive only, v7 -> v8). */
         val MIGRATION_7_8: Migration = com.hyperdm.storage.vault.VaultMigration.MIGRATION_7_8
 
+        /** Adds the Wave 1 tab persistence tables (additive only, v8 -> v9). */
+        val MIGRATION_8_9: Migration = com.hyperdm.storage.tabs.TabPersistenceMigration.MIGRATION_8_9
+
         fun create(context: Context): HyperDatabase =
             Room.databaseBuilder(context.applicationContext, HyperDatabase::class.java, "hyperdm.db")
                 .addMigrations(
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                    MIGRATION_6_7, MIGRATION_7_8,
+                    MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
                 )
                 .build()
     }

@@ -1,0 +1,66 @@
+package com.hyperdm.storage.tabs
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Data access for the Wave 1 tab persistence tables: `tab_records` and `tab_media_cache`.
+ *
+ * Only ordinary tab metadata is ever written here; private tabs are filtered out by
+ * [RoomTabStore] before they reach this DAO.
+ */
+@Dao
+interface TabPersistenceDao {
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTab(row: TabRecordEntity)
+
+    @Query("DELETE FROM tab_records WHERE tabId = :tabId")
+    suspend fun deleteTab(tabId: String)
+
+    @Query("SELECT * FROM tab_records ORDER BY position ASC, lastAccessedAtEpochMs DESC")
+    suspend fun getAllTabsOrdered(): List<TabRecordEntity>
+
+    @Query("DELETE FROM tab_records")
+    suspend fun clearAllTabs()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTabs(rows: List<TabRecordEntity>)
+
+    /**
+     * Replaces the whole ordinary-tab snapshot atomically.
+     *
+     * Used by [RoomTabStore.saveOrdinaryTabs] so a restore never leaves a half-written
+     * tab strip behind.
+     */
+    @Transaction
+    suspend fun replaceOrdinaryTabs(rows: List<TabRecordEntity>) {
+        clearAllTabs()
+        insertTabs(rows)
+    }
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMedia(row: TabMediaCacheEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAllMedia(rows: List<TabMediaCacheEntity>)
+
+    @Query("SELECT * FROM tab_media_cache WHERE tabId = :tabId ORDER BY capturedAtMs DESC")
+    suspend fun getMediaForTab(tabId: String): List<TabMediaCacheEntity>
+
+    @Query("SELECT COUNT(*) FROM tab_media_cache WHERE tabId = :tabId")
+    suspend fun countMediaForTab(tabId: String): Int
+
+    @Query("SELECT COUNT(*) FROM tab_media_cache WHERE tabId = :tabId")
+    fun observeMediaCountForTab(tabId: String): Flow<Int>
+
+    @Query("DELETE FROM tab_media_cache WHERE tabId = :tabId")
+    suspend fun deleteMediaForTab(tabId: String)
+
+    @Query("SELECT DISTINCT tabId FROM tab_media_cache")
+    suspend fun getTabIdsWithMedia(): List<String>
+}
