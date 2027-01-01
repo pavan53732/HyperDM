@@ -26,7 +26,15 @@ object GeckoRuntimeProvider {
                 val settings = GeckoRuntimeSettings.Builder()
                     .consoleOutput(BuildConfig.DEBUG)
                     .contentBlocking(contentBlocking)
-                    .allowInsecureConnections(GeckoRuntimeSettings.HTTPS_ONLY)
+                    // Debug builds talk to the local HTTP fixture server (127.0.0.1), which
+                    // HTTPS-only mode would block; release builds keep HTTPS-only.
+                    .allowInsecureConnections(
+                        if (BuildConfig.DEBUG) {
+                            GeckoRuntimeSettings.ALLOW_ALL
+                        } else {
+                            GeckoRuntimeSettings.HTTPS_ONLY
+                        },
+                    )
                     .also { GeckoDnsConfigurator.apply(it, BrowserPrivacyPreferencesStore(context).dnsConfiguration()) }
                     .build()
                 GeckoRuntime.create(context.applicationContext, settings).also { runtime = it }
