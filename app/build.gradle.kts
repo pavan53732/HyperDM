@@ -35,9 +35,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Deliberately no signingConfig: signing material is not available in this
-            // repository, so assembleRelease produces an UNSIGNED APK. Sign it out of band
-            // with a keystore kept outside the repo before distributing it.
+            // Uses env-var-backed signingConfig when HYPERDM_KEYSTORE_* are provided in CI/local env;
+            // otherwise produces an unsigned APK/AAB so no signing material lives in the repo.
+            signingConfig = signingConfigs.findByName("release")
         }
         // The debug build type is left at its defaults (no minification), so the debug
         // build is unchanged by these release settings.
@@ -63,11 +63,30 @@ android {
         }
     }
 
+    signingConfigs {
+        val keystorePath = System.getenv("HYPERDM_KEYSTORE_PATH")
+        val keystorePassword = System.getenv("HYPERDM_KEYSTORE_PASSWORD")
+        val keyAlias = System.getenv("HYPERDM_KEY_ALIAS")
+        val keyPassword = System.getenv("HYPERDM_KEY_PASSWORD")
+        if (!keystorePath.isNullOrBlank() &&
+            !keystorePassword.isNullOrBlank() &&
+            !keyAlias.isNullOrBlank() &&
+            !keyPassword.isNullOrBlank()
+        ) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = keystorePassword
+                this.keyAlias = keyAlias
+                this.keyPassword = keyPassword
+            }
+        }
+    }
+
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a")
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
             isUniversalApk = false
         }
     }
