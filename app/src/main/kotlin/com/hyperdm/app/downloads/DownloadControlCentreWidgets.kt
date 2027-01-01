@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hyperdm.app.R
 import com.hyperdm.app.ui.MotionMediumDurationMillis
 import com.hyperdm.app.ui.MotionShortDurationMillis
 import com.hyperdm.app.ui.MotionStandardEasing
@@ -440,12 +442,13 @@ internal fun SegmentMapBar(
     val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
     val frontierColor = if (active) ElectricBlue else HyperDMSemanticColors.warning
     val shape = RoundedCornerShape(2.dp)
+    val segmentMapDescription = stringResource(R.string.downloads_segment_map_cd, completed, count)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(4.dp)
             .semantics {
-                contentDescription = "Segment map: $completed of $count segments complete"
+                contentDescription = segmentMapDescription
             },
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {

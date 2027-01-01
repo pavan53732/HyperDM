@@ -870,4 +870,5 @@
     <string name="w10_intent_confirm_message">Download %1$d file(s) from %2$s?</string>
     <string name="w10_intent_confirm_cancel">Cancel</string>
     <string name="w10_intent_confirm_download">Download</string>
+    <string name="downloads_segment_map_cd">Segment map: %1$d of %2$d segments complete</string>
 </resources>
