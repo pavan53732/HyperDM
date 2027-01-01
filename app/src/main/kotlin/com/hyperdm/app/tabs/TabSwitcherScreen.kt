@@ -1,7 +1,20 @@
 package com.hyperdm.app.tabs
 
+import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +33,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -30,6 +47,7 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
@@ -37,6 +55,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Warning
@@ -95,6 +114,10 @@ import com.hyperdm.app.R
 import com.hyperdm.app.ui.ListItemFadeInSpec
 import com.hyperdm.app.ui.ListItemFadeOutSpec
 import com.hyperdm.app.ui.ListItemPlacementSpec
+import com.hyperdm.app.ui.MotionAccelerateEasing
+import com.hyperdm.app.ui.MotionMediumDurationMillis
+import com.hyperdm.app.ui.MotionShortDurationMillis
+import com.hyperdm.app.ui.MotionStandardEasing
 import com.hyperdm.app.ui.SummaryResizeSpec
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.app.ui.theme.data
@@ -111,9 +134,15 @@ import kotlin.math.abs
  * Only [TabEntry] metadata is rendered: rows never hold a document, bitmap, listener, or file
  * descriptor, and the LazyColumn composes just the visible window, so 1,000 tabs stay cheap.
  *
- * Each entry is a card with a leading state avatar, title/host, a right-aligned state badge and
- * close action, and an accent border on the selected tab. The summary strip derives its counts
- * from the same list and the title shows the current tab's position out of the total.
+ * In the compact list each entry is a card with a leading state avatar, title/host, a
+ * right-aligned state badge and close action, and an accent border on the selected tab; in the
+ * grid each entry is a [TabPreviewCard]. The summary strip derives its counts from the same list
+ * and the title shows the current tab's position out of the total.
+ *
+ * Two layouts share the same filtered list: a two-column [TabPreviewCard] grid (the default) and
+ * the compact row list, toggled from the top bar. Selection mode always uses the row list, since
+ * the preview card has no checkbox, and drag-reorder is only offered there because the card's
+ * swipe-to-close gesture would cancel a long-press drag.
  *
  * Actions: the FAB opens a new tab (ordinary or private), the overflow menu holds "Select tabs"
  * (multi-select mode, where rows toggle checkboxes and "Close selected" confirms before closing
@@ -132,7 +161,12 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    val reducedMotion = rememberReducedMotion()
     var query by rememberSaveable { mutableStateOf("") }
+    // Grid is the default; the top-bar toggle switches to the compact list. Saved so a
+    // configuration change does not flip the user's choice.
+    var gridView by rememberSaveable { mutableStateOf(true) }
 
     var selectionMode by rememberSaveable { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(emptySet<String>()) }
@@ -143,6 +177,18 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
     var menuExpanded by remember { mutableStateOf(false) }
     var draggingId by remember { mutableStateOf<String?>(null) }
     var dragDelta by remember { mutableFloatStateOf(0f) }
+
+    // Ids that appeared since the previous tab-list emission. Only these play the insert
+    // animation, so scrolling a long session never replays it. The set starts pre-seeded with
+    // the tabs already present, so a restore does not animate the whole session in.
+    val seenTabIds = remember { tabs.mapTo(HashSet(tabs.size)) { it.tabId } }
+    var newlyAddedIds by remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(tabs) {
+        val current = tabs.mapTo(HashSet(tabs.size)) { it.tabId }
+        newlyAddedIds = current - seenTabIds
+        seenTabIds.clear()
+        seenTabIds.addAll(current)
+    }
 
     fun exitSelection() {
         selectionMode = false
@@ -162,6 +208,9 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
     val selectedPosition = remember(tabs, selectedTabId) {
         tabs.indexOfFirst { it.tabId == selectedTabId }.let { if (it < 0) 0 else it + 1 }
     }
+    // Selection mode always uses the row list: the preview card has no checkbox, and the bulk
+    // actions must stay reachable.
+    val useGrid = gridView && !selectionMode
 
     LaunchedEffect(Unit) {
         viewModel.tabEvents.collect { event ->
@@ -183,6 +232,7 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = HyperDMSemanticColors.midnightCanvas,
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -228,6 +278,24 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                             Text(stringResource(R.string.tabs_cancel))
                         }
                     } else {
+                        if (tabs.isNotEmpty()) {
+                            IconButton(onClick = { gridView = !gridView }) {
+                                Icon(
+                                    imageVector = if (gridView) {
+                                        Icons.Filled.ViewList
+                                    } else {
+                                        Icons.Filled.GridView
+                                    },
+                                    contentDescription = stringResource(
+                                        if (gridView) {
+                                            R.string.tabs_view_list
+                                        } else {
+                                            R.string.tabs_view_grid
+                                        },
+                                    ),
+                                )
+                            }
+                        }
                         Box {
                             IconButton(onClick = { menuExpanded = true }) {
                                 Icon(
@@ -282,7 +350,43 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
             )
         },
         floatingActionButton = {
-            if (!selectionMode) {
+            // Spring scale + fade so the FAB pops in when selection mode ends. With system
+            // animations off the visibility change is instant instead of snapping mid-spring.
+            AnimatedVisibility(
+                visible = !selectionMode,
+                enter = if (reducedMotion) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(
+                        animationSpec = tween(
+                            durationMillis = MotionMediumDurationMillis,
+                            easing = MotionStandardEasing,
+                        ),
+                    ) + scaleIn(
+                        initialScale = 0.8f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    )
+                },
+                exit = if (reducedMotion) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(
+                        animationSpec = tween(
+                            durationMillis = MotionShortDurationMillis,
+                            easing = MotionAccelerateEasing,
+                        ),
+                    ) + scaleOut(
+                        targetScale = 0.8f,
+                        animationSpec = tween(
+                            durationMillis = MotionShortDurationMillis,
+                            easing = MotionAccelerateEasing,
+                        ),
+                    )
+                },
+            ) {
                 FloatingActionButton(onClick = { showNewTabDialog = true }) {
                     Icon(
                         Icons.Filled.Add,
@@ -301,7 +405,12 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
             }
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(HyperDMSemanticColors.midnightCanvas)
+                .padding(padding),
+        ) {
             if (tabs.isNotEmpty()) {
                 TabsSummary(tabs)
             }
@@ -342,6 +451,49 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                         modifier = Modifier.padding(horizontal = 24.dp),
                     )
                 }
+            } else if (useGrid) {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Fixed(2),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(
+                        items = visibleTabs,
+                        key = { it.tabId },
+                        contentType = { "tab" },
+                    ) { tab ->
+                        // Same item animator as the list, so a close or reorder settles the grid
+                        // the same way; the insert spring is layered on top of it.
+                        val appear = rememberInsertProgress(
+                            isNew = tab.tabId in newlyAddedIds,
+                            reducedMotion = reducedMotion,
+                        )
+                        TabPreviewCard(
+                            tab = tab,
+                            selected = tab.tabId == selectedTabId,
+                            mediaCount = tabMediaCounts[tab.tabId] ?: 0,
+                            onClick = {
+                                viewModel.selectTab(tab.tabId)
+                                onBack()
+                            },
+                            onClose = { viewModel.closeTab(tab.tabId) },
+                            modifier = Modifier
+                                .animateItem(
+                                    fadeInSpec = ListItemFadeInSpec,
+                                    placementSpec = ListItemPlacementSpec,
+                                    fadeOutSpec = ListItemFadeOutSpec,
+                                )
+                                .graphicsLayer {
+                                    alpha = appear
+                                    scaleX = 0.92f + 0.08f * appear
+                                    scaleY = 0.92f + 0.08f * appear
+                                },
+                        )
+                    }
+                }
             } else {
                 LazyColumn(
                     state = listState,
@@ -355,6 +507,10 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                         contentType = { "tab" },
                     ) { tab ->
                         val dragging = draggingId == tab.tabId
+                        val appear = rememberInsertProgress(
+                            isNew = tab.tabId in newlyAddedIds,
+                            reducedMotion = reducedMotion,
+                        )
                         TabRow(
                             // Keyed rows animate appearance/removal/moves inside the LazyColumn's
                             // own item animator; only composed (visible) rows hold animation state.
@@ -367,6 +523,9 @@ fun TabSwitcherScreen(viewModel: TabsViewModel, onBack: () -> Unit) {
                                 .zIndex(if (dragging) 2f else 0f)
                                 .graphicsLayer {
                                     translationY = if (dragging) dragDelta else 0f
+                                    alpha = appear
+                                    scaleX = 0.94f + 0.06f * appear
+                                    scaleY = 0.94f + 0.06f * appear
                                 },
                             tab = tab,
                             isSelected = tab.tabId == selectedTabId,
@@ -549,6 +708,51 @@ private fun dropTargetVisualIndex(
         }
     }
     return bestIndex
+}
+
+/**
+ * Insert animation progress for one item: 0 when the tab just appeared, 1 once it has settled.
+ *
+ * Only ids the screen-level diff reports as new animate, so scrolling a long session never
+ * replays the effect. With reduced motion the item is placed at its final size immediately.
+ */
+@Composable
+private fun rememberInsertProgress(isNew: Boolean, reducedMotion: Boolean): Float {
+    val progress = remember { Animatable(if (isNew && !reducedMotion) 0f else 1f) }
+    LaunchedEffect(isNew, reducedMotion) {
+        if (isNew && !reducedMotion) {
+            progress.snapTo(0f)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
+        } else {
+            progress.snapTo(1f)
+        }
+    }
+    return progress.value
+}
+
+/**
+ * True when the system asks for reduced motion (animator duration scale is 0).
+ *
+ * Compose already scales every [androidx.compose.animation.core.AnimationSpec] duration by that
+ * scale, so this only suppresses the insert and FAB springs, which would otherwise snap between
+ * two sizes instead of easing.
+ */
+@Composable
+private fun rememberReducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) == 0f
+    }
 }
 
 /**

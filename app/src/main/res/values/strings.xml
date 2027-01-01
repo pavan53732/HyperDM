@@ -218,4 +218,8 @@
 
     <string name="capture_invalid">Check filter ranges or regex</string>
 
+    <!-- Tab switcher view toggle -->
+    <string name="tabs_view_grid">Switch to grid view</string>
+    <string name="tabs_view_list">Switch to compact list view</string>
+
 </resources>
