@@ -111,6 +111,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hyperdm.app.features.mediaplayer.PlayerPip
 import com.hyperdm.app.features.vault.AutofillCompatHelper
 import com.hyperdm.app.features.vault.AutofillPromptSheet
 import com.hyperdm.app.features.vault.AutofillSurface
@@ -1445,8 +1446,12 @@ fun BrowserScreen(
         onBookmarkAllTabs = { showBookmarkAllTabsDialog = true },
         onReadAloud = { selected?.tabId?.takeIf { it.isNotBlank() }?.let(onOpenReader) },
         onEnterPip = {
-            val url = selected?.url.orEmpty()
-            if (url.isNotBlank()) onOpenPlayer(url)
+            val activity = context as? Activity
+            val entered = activity != null && PlayerPip.enter(activity, 16, 9)
+            if (!entered) {
+                val url = selected?.url.orEmpty()
+                if (url.isNotBlank()) onOpenPlayer(url)
+            }
         },
         onBackgroundPlay = {
             val url = selected?.url.orEmpty()

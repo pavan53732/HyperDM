@@ -132,6 +132,10 @@ Verify the latest cloud changes on the freshly installed build:
 4. **Connect custom DNS**: Verify `Custom DNS settings` pre-fills Cloudflare (`1.1.1.1` / `2606:4700:4700::1111`), `Enable custom DNS`, and `Disconnect custom DNS when app closes`, and persists DoH mode.
 5. **Read webpage aloud**, **Enter picture-in-picture**, **Background play**: Verify each launches cleanly from the 3-dot panel.
 
+### G. Batch D Exact 1–51 Menu Order & Native PiP
+1. **1–51 Menu Order**: Scroll the `⋮` 3-dot panel from top to bottom and verify all 51 items appear in the exact 1DM+ sequence (`New Tab` → `Switch to Incognito` → `Open Downloads` → `Password manager` → `Secured DNS` → `Remember tabs & Exit` → `Exit` → ... → `Manage adblock hosts & filters` → `Site settings` → `Userscripts` → `Settings` → `About`), followed by the HyperDM live utilities.
+2. **Native Picture-in-Picture**: Tap **Enter picture-in-picture** on a tab with `MainActivity` supporting PiP and confirm `PlayerPip.enter(activity, 16, 9)` enters system PiP (or falls back to the overlay player when PiP is unavailable).
+
 ---
 
 ## 7. Required Evidence to Report

@@ -300,52 +300,6 @@ internal fun BrowserOverflowPanel(
                                 }
                             }
                             item {
-                                PanelActionRow(Icons.Filled.Save, stringResource(R.string.browser_remember_exit)) {
-                                    onDismiss(); onRememberAndExit()
-                                }
-                            }
-                            item {
-                                PanelActionRow(Icons.Filled.PowerSettingsNew, stringResource(R.string.browser_exit_browser)) {
-                                    onDismiss(); onExitBrowser()
-                                }
-                            }
-                            item {
-                                PanelActionRow(
-                                    Icons.Filled.OpenInNew,
-                                    stringResource(R.string.browser_open_in_app),
-                                    enabled = currentUrl.isNotBlank(),
-                                ) {
-                                    onDismiss(); onOpenInApp()
-                                }
-                            }
-                            item {
-                                PanelActionRow(
-                                    Icons.Filled.Key,
-                                    stringResource(R.string.browser_login_external_browser),
-                                    enabled = currentUrl.isNotBlank(),
-                                ) {
-                                    onDismiss(); onLoginExternalBrowser()
-                                }
-                            }
-                            item {
-                                PanelActionRow(
-                                    Icons.Filled.AddToHomeScreen,
-                                    stringResource(R.string.browser_add_to_homescreen),
-                                    enabled = currentUrl.isNotBlank(),
-                                ) {
-                                    onDismiss(); onAddToHomescreen()
-                                }
-                            }
-                            item {
-                                PanelActionRow(
-                                    Icons.Filled.Share,
-                                    stringResource(R.string.browser_share_to_browser),
-                                    enabled = currentUrl.isNotBlank(),
-                                ) {
-                                    onDismiss(); onShareToBrowser()
-                                }
-                            }
-                            item {
                                 PanelActionRow(Icons.Filled.Download, stringResource(R.string.browser_open_downloads)) {
                                     onDismiss(); onOpenDownloads()
                                 }
@@ -358,6 +312,16 @@ internal fun BrowserOverflowPanel(
                             item {
                                 PanelActionRow(Icons.Filled.Dns, stringResource(R.string.privacy_secured_dns)) {
                                     onDismiss(); onOpenPrivacy()
+                                }
+                            }
+                            item {
+                                PanelActionRow(Icons.Filled.Save, stringResource(R.string.browser_remember_exit)) {
+                                    onDismiss(); onRememberAndExit()
+                                }
+                            }
+                            item {
+                                PanelActionRow(Icons.Filled.PowerSettingsNew, stringResource(R.string.browser_exit_browser)) {
+                                    onDismiss(); onExitBrowser()
                                 }
                             }
                             item {
@@ -413,8 +377,35 @@ internal fun BrowserOverflowPanel(
                                 }
                             }
                             item {
+                                PanelActionRow(
+                                    Icons.Filled.OpenInNew,
+                                    stringResource(R.string.browser_open_in_app),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onOpenInApp()
+                                }
+                            }
+                            item {
                                 PanelActionRow(Icons.Filled.QrCodeScanner, stringResource(R.string.browser_scan_qr)) {
                                     onDismiss(); onOpenQr()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.Key,
+                                    stringResource(R.string.browser_import_cookies),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onImportCookies()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.Key,
+                                    stringResource(R.string.browser_login_external_browser),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onLoginExternalBrowser()
                                 }
                             }
                             item {
@@ -448,11 +439,38 @@ internal fun BrowserOverflowPanel(
                             }
                             item {
                                 PanelActionRow(
-                                    Icons.Filled.Movie,
-                                    stringResource(R.string.browser_video_overlay),
+                                    Icons.Filled.VolumeUp,
+                                    stringResource(R.string.browser_read_aloud),
                                     enabled = currentUrl.isNotBlank(),
                                 ) {
-                                    onDismiss(); onOpenPlayer(currentUrl)
+                                    onDismiss(); onReadAloud()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.Fullscreen,
+                                    stringResource(R.string.browser_force_video_fullscreen),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onForceVideoFullscreen()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.Fullscreen,
+                                    stringResource(R.string.browser_enter_pip),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onEnterPip()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.Movie,
+                                    stringResource(R.string.browser_background_play),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onBackgroundPlay()
                                 }
                             }
                             item {
@@ -533,6 +551,15 @@ internal fun BrowserOverflowPanel(
                                 }
                             }
                             item {
+                                PanelActionRow(
+                                    Icons.Filled.AddToHomeScreen,
+                                    stringResource(R.string.browser_add_to_homescreen),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onAddToHomescreen()
+                                }
+                            }
+                            item {
                                 PanelActionRow(Icons.Filled.Bookmarks, stringResource(R.string.browser_bookmarks)) {
                                     onDismiss(); onOpenBookmarks()
                                 }
@@ -544,6 +571,15 @@ internal fun BrowserOverflowPanel(
                                     enabled = shareEnabled,
                                 ) {
                                     onDismiss(); onSharePage()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.Share,
+                                    stringResource(R.string.browser_share_to_browser),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onShareToBrowser()
                                 }
                             }
                             item {
@@ -580,20 +616,20 @@ internal fun BrowserOverflowPanel(
                             }
                             item {
                                 PanelActionRow(
-                                    Icons.Filled.AddToHomeScreen,
-                                    stringResource(R.string.browser_add_to_shortcuts),
-                                    enabled = currentUrl.isNotBlank(),
-                                ) {
-                                    onDismiss(); onAddToShortcuts()
-                                }
-                            }
-                            item {
-                                PanelActionRow(
                                     Icons.Filled.StarBorder,
                                     stringResource(R.string.browser_add_bookmark),
                                     enabled = currentUrl.isNotBlank(),
                                 ) {
                                     onDismiss(); onAddBookmark()
+                                }
+                            }
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.AddToHomeScreen,
+                                    stringResource(R.string.browser_add_to_shortcuts),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onAddToShortcuts()
                                 }
                             }
                             item {
@@ -607,56 +643,11 @@ internal fun BrowserOverflowPanel(
                             }
                             item {
                                 PanelActionRow(
-                                    Icons.Filled.VolumeUp,
-                                    stringResource(R.string.browser_read_aloud),
-                                    enabled = currentUrl.isNotBlank(),
-                                ) {
-                                    onDismiss(); onReadAloud()
-                                }
-                            }
-                            item {
-                                PanelActionRow(
-                                    Icons.Filled.Fullscreen,
-                                    stringResource(R.string.browser_enter_pip),
-                                    enabled = currentUrl.isNotBlank(),
-                                ) {
-                                    onDismiss(); onEnterPip()
-                                }
-                            }
-                            item {
-                                PanelActionRow(
-                                    Icons.Filled.Movie,
-                                    stringResource(R.string.browser_background_play),
-                                    enabled = currentUrl.isNotBlank(),
-                                ) {
-                                    onDismiss(); onBackgroundPlay()
-                                }
-                            }
-                            item {
-                                PanelActionRow(
                                     Icons.AutoMirrored.Filled.MenuBook,
                                     stringResource(R.string.w14_reader_open),
                                     enabled = currentUrl.isNotBlank(),
                                 ) {
                                     onDismiss(); onOpenReader()
-                                }
-                            }
-                            item {
-                                PanelActionRow(
-                                    Icons.Filled.Key,
-                                    stringResource(R.string.browser_import_cookies),
-                                    enabled = currentUrl.isNotBlank(),
-                                ) {
-                                    onDismiss(); onImportCookies()
-                                }
-                            }
-                            item {
-                                PanelActionRow(
-                                    Icons.Filled.Fullscreen,
-                                    stringResource(R.string.browser_force_video_fullscreen),
-                                    enabled = currentUrl.isNotBlank(),
-                                ) {
-                                    onDismiss(); onForceVideoFullscreen()
                                 }
                             }
                             item {
@@ -701,6 +692,15 @@ internal fun BrowserOverflowPanel(
                                 }
                             }
                             // Additional HyperDM live utilities
+                            item {
+                                PanelActionRow(
+                                    Icons.Filled.Movie,
+                                    stringResource(R.string.browser_video_overlay),
+                                    enabled = currentUrl.isNotBlank(),
+                                ) {
+                                    onDismiss(); onOpenPlayer(currentUrl)
+                                }
+                            }
                             if (cloudflareFix.waiting) {
                                 item {
                                     PanelActionRow(
