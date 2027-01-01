@@ -25,6 +25,8 @@
     <string name="browser_clone_tab">Clone tab</string>
     <string name="browser_address_label">Address</string>
     <string name="browser_address_placeholder">Search or enter address</string>
+    <string name="browser_address_clear">Clear address</string>
+    <string name="browser_address_close_edit">Collapse address bar</string>
     <string name="browser_go_to_address">Go to address</string>
     <string name="browser_home">Home</string>
     <string name="browser_back_history">Back history</string>

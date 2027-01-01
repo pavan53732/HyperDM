@@ -598,6 +598,11 @@ fun BrowserScreen(
                     if (focused != addressFocused) {
                         addressFocused = focused
                         if (focused) {
+                            // Entering the bar with an empty field pre-fills the current URL so
+                            // the user can edit it instead of retyping it from scratch.
+                            if (address.isEmpty() && !selected?.url.isNullOrBlank()) {
+                                address = selected?.url ?: ""
+                            }
                             viewModel.onAddressQueryChanged(address)
                             viewModel.refreshLocalSuggestions()
                         } else {

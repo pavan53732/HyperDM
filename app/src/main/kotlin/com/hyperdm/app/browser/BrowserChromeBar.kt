@@ -5,9 +5,19 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -42,6 +52,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Home
@@ -90,6 +101,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -107,8 +119,10 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -314,7 +328,7 @@ internal fun BrowserToolbar(
             ) {
                 layout.slots.forEach { slot ->
                     when (slot) {
-                        ToolbarSlot.NAVIGATION -> {
+                        ToolbarSlot.NAVIGATION -> ToolbarSlotVisibility(visible = !focused) {
                             BackHistoryButton(
                                 enabled = backEnabled,
                                 history = history,
@@ -349,7 +363,7 @@ internal fun BrowserToolbar(
                                 modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                             )
                         }
-                        ToolbarSlot.ACTIONS -> {
+                        ToolbarSlot.ACTIONS -> ToolbarSlotVisibility(visible = !focused) {
                             if (showTabChip) {
                                 TabCountChip(
                                     count = tabCount,
@@ -555,6 +569,22 @@ private fun BackHistoryButton(
     }
 }
 
+/**
+ * Holds one toolbar slot in the layout tree while animating it in and out, so the address pill
+ * can grow to the full toolbar width while editing and the navigation and action clusters
+ * collapse away instead of vanishing abruptly.
+ */
+@Composable
+private fun ToolbarSlotVisibility(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(TOOLBAR_SLOT_EXPAND_MS)) + expandHorizontally(),
+        exit = fadeOut(tween(TOOLBAR_SLOT_COLLAPSE_MS)) + shrinkHorizontally(),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) { content() }
+    }
+}
+
 /** 48 dp icon action with white content on the brand toolbar. */
 @Composable
 private fun ToolbarIconButton(
@@ -663,32 +693,95 @@ private fun AddressPill(
 ) {
     val haptics = rememberHyperHaptics()
     val addressLabel = stringResource(R.string.browser_address_label)
-    val shown = if (focused) address else UrlDisplayFormatter.format(currentUrl)
+    val shown = UrlDisplayFormatter.format(currentUrl)
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var swipeDx by remember { mutableFloatStateOf(0f) }
+    // The editable text is a TextFieldValue so entering the bar can select the whole URL:
+    // typing then replaces it, while a tap still places the caret anywhere inside it.
+    var fieldValue by remember { mutableStateOf(TextFieldValue(address)) }
+    // Guards the mount race: a BasicTextField composed with focused = true reports
+    // isFocused = false on its first layout pass, before focusRequester.requestFocus()
+    // completes. Without this latch that transient false would immediately collapse the bar.
+    var hasGainedFocus by remember(focused) { mutableStateOf(false) }
     LaunchedEffect(focused) {
         if (focused) {
+            fieldValue = TextFieldValue(
+                text = address,
+                selection = TextRange(0, address.length),
+            )
             runCatching { focusRequester.requestFocus() }
             keyboard?.show()
         }
     }
+    // The host may pre-fill the current URL just after focus is granted; adopt it (fully
+    // selected) so the user can type over it straight away.
+    LaunchedEffect(address, focused) {
+        if (focused && fieldValue.text != address) {
+            fieldValue = TextFieldValue(
+                text = address,
+                selection = TextRange(0, address.length),
+            )
+        }
+    }
+    // Back collapses the bar instead of leaving the screen while the field owns focus.
+    BackHandler(enabled = focused) { onFocusChanged(false) }
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) MaterialTheme.colorScheme.primary else Color.Transparent,
+        animationSpec = tween(ADDRESS_FOCUS_ANIM_MS),
+        label = "addressPillBorderColor",
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (focused) ADDRESS_FOCUS_BORDER_WIDTH else 0.dp,
+        animationSpec = tween(ADDRESS_FOCUS_ANIM_MS),
+        label = "addressPillBorderWidth",
+    )
+    val pillElevation by animateDpAsState(
+        targetValue = if (focused) ADDRESS_FOCUS_ELEVATION else 0.dp,
+        animationSpec = tween(ADDRESS_FOCUS_ANIM_MS),
+        label = "addressPillElevation",
+    )
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(percent = 50),
         color = HyperDMSemanticColors.addressField,
         contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(borderWidth, borderColor),
+        tonalElevation = pillElevation,
+        shadowElevation = pillElevation,
     ) {
         Row(
-            Modifier.heightIn(min = 44.dp).padding(start = 12.dp, end = 4.dp),
+            Modifier
+                .heightIn(min = 44.dp)
+                .animateContentSize()
+                .padding(start = 12.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SslStatusIcon(url = currentUrl, onClick = onSecurityDetails)
+            if (focused) {
+                IconButton(
+                    onClick = { onFocusChanged(false) },
+                    modifier = Modifier.size(40.dp),
+                    colors = IconButtonDefaults.iconButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.browser_address_close_edit),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            } else {
+                SslStatusIcon(url = currentUrl, onClick = onSecurityDetails)
+            }
             Spacer(Modifier.width(8.dp))
             if (focused) {
                 BasicTextField(
-                    value = shown,
-                    onValueChange = { value -> if (focused) onAddressChange(value) },
+                    value = fieldValue,
+                    onValueChange = { value ->
+                        fieldValue = value
+                        onAddressChange(value.text)
+                    },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                         color = MaterialTheme.colorScheme.onSurface,
@@ -703,14 +796,18 @@ private fun AddressPill(
                         .defaultMinSize(minWidth = 96.dp)
                         .focusRequester(focusRequester)
                         .onFocusChanged { state ->
-                            if (state.isFocused != focused) onFocusChanged(state.isFocused)
+                            if (state.isFocused) {
+                                hasGainedFocus = true
+                            } else if (hasGainedFocus) {
+                                onFocusChanged(false)
+                            }
                         }
                         .semantics { contentDescription = addressLabel },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { onSubmit() }),
                     decorationBox = { innerTextField ->
                         Box(contentAlignment = Alignment.CenterStart) {
-                            if (shown.isEmpty()) {
+                            if (fieldValue.text.isEmpty()) {
                                 Text(
                                     text = stringResource(R.string.browser_address_placeholder),
                                     style = MaterialTheme.typography.bodyMedium,
@@ -764,21 +861,55 @@ private fun AddressPill(
                     )
                 }
             }
-            IconButton(
-                onClick = onReload,
-                enabled = reloadEnabled,
-                modifier = Modifier.size(40.dp),
-                colors = IconButtonDefaults.iconButtonColors(
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    disabledContentColor =
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
-                ),
-            ) {
-                Icon(
-                    Icons.Filled.Refresh,
-                    contentDescription = stringResource(R.string.browser_reload),
-                    modifier = Modifier.size(20.dp),
-                )
+            if (focused) {
+                if (address.isNotEmpty()) {
+                    IconButton(
+                        onClick = {
+                            fieldValue = TextFieldValue("")
+                            onAddressChange("")
+                        },
+                        modifier = Modifier.size(40.dp),
+                        colors = IconButtonDefaults.iconButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                    ) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.browser_address_clear),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onSubmit,
+                    modifier = Modifier.size(40.dp),
+                    colors = IconButtonDefaults.iconButtonColors(
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ),
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = stringResource(R.string.browser_go_to_address),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            } else {
+                IconButton(
+                    onClick = onReload,
+                    enabled = reloadEnabled,
+                    modifier = Modifier.size(40.dp),
+                    colors = IconButtonDefaults.iconButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        disabledContentColor =
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+                    ),
+                ) {
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = stringResource(R.string.browser_reload),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }
@@ -1151,6 +1282,21 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
  * the chip would leave the address pill only a few characters on a 360 dp phone.
  */
 private val TAB_CHIP_MIN_WIDTH = 420.dp
+
+/** Enter duration of the toolbar slot expand/collapse animation, in milliseconds. */
+private const val TOOLBAR_SLOT_EXPAND_MS = 300
+
+/** Exit duration of the toolbar slot expand/collapse animation, in milliseconds. */
+private const val TOOLBAR_SLOT_COLLAPSE_MS = 150
+
+/** Duration of the address pill's focus border and elevation animation, in milliseconds. */
+private const val ADDRESS_FOCUS_ANIM_MS = 180
+
+/** Border width of the address pill while it is being edited. */
+private val ADDRESS_FOCUS_BORDER_WIDTH = 1.5.dp
+
+/** Elevation of the address pill while it is being edited. */
+private val ADDRESS_FOCUS_ELEVATION = 4.dp
 
 /** Pull-down distance needed to reveal the hidden fullscreen strip, in pixels. */
 private const val EDGE_REVEAL_PX = 24f
