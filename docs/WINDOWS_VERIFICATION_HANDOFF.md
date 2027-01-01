@@ -144,6 +144,40 @@ Verify the latest cloud changes on the freshly installed build:
    - Confirm onboarding transitions into `ROUTE_BROWSER` and pressing Back does not return to onboarding.
 3. **Second Launch & Deep Link**: Force-stop and relaunch `MainActivity` and confirm it lands directly on `ROUTE_BROWSER` (no onboarding replay). On a fresh install launched via `ACTION_VIEW` / `ACTION_SEND`, confirm onboarding is bypassed straight to `ROUTE_BROWSER`.
 
+### I. Wave V — Vault Keystore Error Paths, PublicOnlyDns, Room Schemas & Executor
+1. **Exported Room Schemas (`storage/schemas/`)**:
+   - After running `:storage:testDebugUnitTest` or `:app:assembleDebug`, verify KSP generated `storage\schemas\com.hyperdm.storage.database.HyperDatabase\8.json` and `9.json` (and any historical versions) and confirm `RoomMigrationHelperTest` and `RoomMigrationSqliteTest` pass.
+2. **Vault Keystore Auth Expiry (>300 s) on `ZA223MZ5LX`**:
+   - Unlock the password vault, wait **>300 seconds**, then trigger an autofill save/update or vault save/backup export.
+   - Confirm `BiometricPrompt` re-prompts (`SecretKeyAuthRequiredException` -> `VaultLockManager.reauthenticate()`) and retries once to succeed (never a silent `SAVE_FAILED`).
+3. **Vault Key Invalidation Recovery on `ZA223MZ5LX`**:
+   - Enroll a new fingerprint in Android Settings, then open/save in the vault.
+   - Confirm the explicit **"Vault key invalidated"** recovery dialog appears with the permanent data-loss warning and **Reset vault & re-enroll** action (no silent wipe, no generic error).
+4. **No-Lockscreen Fallback**:
+   - On a profile/state without a lock screen, confirm the **"Not device-bound"** warning banner is surfaced in the Vault screen.
+5. **PublicOnlyDns SSRF Guard**:
+   - Verify `PublicOnlyDnsTest` passes (`127.0.0.1`, `10.0.0.0/8`, `169.254.169.254`, `fc00::/7` refused on redirects).
+   - Verify AI Settings Test Connection still allows explicit `http://localhost:11434` / `127.0.0.1` for local Ollama while refusing non-public redirects on remote URLs.
+
+### J. 500–1,000 Tab Scale, Room `tab_media_cache` & Memory Pressure
+1. **Unit Tests**:
+   - Verify `RoomTabMediaCacheTest` (550-tab upsert/retrieval, cleanup on close, private-tab exclusion, redacted `toString()`).
+   - Verify `TabLimitsAndPoolTest` (`TabLimits.forDeviceRamMb` tiers, `drainPool(0)` vs `drainPool(1)`, single-active-video guard + Background Play/PiP exemption).
+   - Verify `HandoffStateTest` (atomic `getAndUpdate` consume-once and per-instance isolation across all `Pending*` / `*Handoff` holders).
+2. **Device Gates on `ZA223MZ5LX`**:
+   - Open multiple video tabs (exceeding `TabLimits.forDeviceRamMb` live session cap), switch tabs, and verify background video mutes/pauses unless Background Play / PiP is active.
+   - Background or pressure-trim (`adb -s ZA223MZ5LX shell am send-trim-memory com.hyperdm.app RUNNING_CRITICAL`) and confirm pooled sessions drain without crashing `MainActivity`.
+   - Switch back to an evicted/recycled tab that had detected media and confirm `RoomTabMediaCache` preserves the Download badge / sheet state without forcing an immediate reload, and closing the tab deletes its `tab_media_cache` rows.
+
+### K. 16 KB ELF Page Alignment Check
+Run after `:app:assembleDebug`:
+
+```powershell
+python tools\verify\sixteen_kb_check.py app\build\outputs\apk\debug\app-arm64-v8a-debug.apk
+```
+
+Confirm all native `.so` libraries report 16 KB alignment pass.
+
 ---
 
 ## 7. Required Evidence to Report
@@ -151,7 +185,7 @@ Verify the latest cloud changes on the freshly installed build:
 Before marking any task done, record:
 - Gradle version & JVM version (`.\gradlew.bat --version`)
 - Unit test exit codes and per-module counts
-- `:app:assembleDebug` exit status and APK path (`app-arm64-v8a-debug.apk`)
+- `:app:assembleDebug` exit status, APK path (`app-arm64-v8a-debug.apk`), and `sixteen_kb_check.py` result
 - `adb` uninstall, `install -g`, and `am start -W` (`Status: ok`) output on `ZA223MZ5LX`
-- Instrumentation and manual feature verification results
+- Instrumentation and manual feature verification results (including Wave V & 500-tab/trim gates)
 - Redacted logcat only (never include raw media URLs, signed parameters, credentials, cookies, or page contents)
