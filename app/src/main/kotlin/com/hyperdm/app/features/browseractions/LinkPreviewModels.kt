@@ -1,8 +1,7 @@
 package com.hyperdm.app.features.browseractions
 
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.hyperdm.app.di.PendingLinkPreviewHolder
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 enum class LinkPreviewKind { WEB_PAGE, IMAGE, VIDEO, AUDIO, MAGNET }
 
@@ -101,16 +100,24 @@ object LinkPreviewClassifier {
     }
 }
 
-/** In-memory handoff from browser/context menu to the Link Preview route. Never logged. */
+/**
+ * In-memory handoff from browser/context menu to the Link Preview route. Never logged.
+ *
+ * State now lives in [PendingLinkPreviewHolder]; this object is a source-compatible facade
+ * kept for existing call sites.
+ */
 object PendingLinkPreview {
-    private val _request = MutableStateFlow<LinkPreviewRequest?>(null)
-    val request: StateFlow<LinkPreviewRequest?> = _request.asStateFlow()
 
-    fun set(request: LinkPreviewRequest?) {
-        _request.value = request
-    }
+    @Volatile
+    internal var holder: PendingLinkPreviewHolder = PendingLinkPreviewHolder()
 
-    fun clear() {
-        _request.value = null
+    val request: StateFlow<LinkPreviewRequest?> get() = holder.request
+
+    fun set(request: LinkPreviewRequest?) = holder.set(request)
+
+    fun clear() = holder.clear()
+
+    internal fun resetForTest() {
+        holder = PendingLinkPreviewHolder()
     }
 }

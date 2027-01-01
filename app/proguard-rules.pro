@@ -110,3 +110,22 @@
 -dontwarn java.beans.IntrospectionException
 -dontwarn java.beans.Introspector
 -dontwarn java.beans.PropertyDescriptor
+
+# ---------------------------------------------------------------------------
+# 9. jlibtorrent (com.frostwire.jlibtorrent) - SWIG JNI bridge
+# ---------------------------------------------------------------------------
+# jlibtorrent is a SWIG-generated binding: every public class is a Java-side proxy for a
+# C++ object, and the native library resolves those classes and their members by name
+# through JNI (NewGlobalRef / GetMethodID / GetFieldID). Renaming or stripping any of
+# them breaks the binding at runtime with a NoSuchMethodError or a hard native crash,
+# not a build failure - so the whole package is kept, members included.
+#
+# The `director` classes (SessionManager, AlertListener, TorrentPlugin, ...) are the
+# reverse direction: C++ calls back into Java overrides, which R8 cannot see as live.
+# Keeping all members covers them without enumerating each director interface.
+-keep class com.frostwire.jlibtorrent.** { *; }
+-keepclassmembers class com.frostwire.jlibtorrent.** { *; }
+
+# The native library is loaded via System.loadLibrary and is not referenced from Java
+# bytecode, so R8 cannot tell the package is used. Silence the resulting notes.
+-dontwarn com.frostwire.jlibtorrent.**

@@ -1,7 +1,9 @@
 package com.hyperdm.app.di
 
 import com.hyperdm.app.downloads.PendingEditorRequest
+import com.hyperdm.app.features.browseractions.LinkPreviewRequest
 import com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin
+import com.hyperdm.app.features.linkgrabber.GrabberDownloadBatch
 import com.hyperdm.app.features.linkgrabber.GrabberLaunchRequest
 import com.hyperdm.app.features.pageresources.PageResourceRow
 import com.hyperdm.app.features.savedpages.PendingSavedPageRequest
@@ -187,6 +189,38 @@ class PendingLinkGrabberLaunchHolder @Inject constructor() {
     fun consume(): GrabberLaunchRequest? = _request.getAndUpdate { null }
 }
 
+/** Grabber "Download selected" batch handed to the Downloads queue. */
+@Singleton
+class PendingGrabberDownloadBatchHolder @Inject constructor() {
+
+    private val _batch = MutableStateFlow<GrabberDownloadBatch?>(null)
+    val batch: StateFlow<GrabberDownloadBatch?> = _batch.asStateFlow()
+
+    fun set(batch: GrabberDownloadBatch?) {
+        _batch.value = batch
+    }
+
+    fun consume(): GrabberDownloadBatch? = _batch.getAndUpdate { null }
+}
+
+/** One-shot request to open the Link Preview route. */
+@Singleton
+class PendingLinkPreviewHolder @Inject constructor() {
+
+    private val _request = MutableStateFlow<LinkPreviewRequest?>(null)
+    val request: StateFlow<LinkPreviewRequest?> = _request.asStateFlow()
+
+    fun set(request: LinkPreviewRequest?) {
+        _request.value = request
+    }
+
+    fun clear() {
+        _request.value = null
+    }
+
+    fun consume(): LinkPreviewRequest? = _request.getAndUpdate { null }
+}
+
 /**
  * Access point for Compose / non-injected call sites that cannot use constructor injection.
  * Every holder is a `@Singleton`, so repeated lookups return the same instance.
@@ -204,4 +238,6 @@ interface HandoffEntryPoint {
     fun pendingCloudLinkHolder(): PendingCloudLinkHolder
     fun pendingSavedPageHolder(): PendingSavedPageHolder
     fun pendingLinkGrabberLaunchHolder(): PendingLinkGrabberLaunchHolder
+    fun pendingGrabberDownloadBatchHolder(): PendingGrabberDownloadBatchHolder
+    fun pendingLinkPreviewHolder(): PendingLinkPreviewHolder
 }

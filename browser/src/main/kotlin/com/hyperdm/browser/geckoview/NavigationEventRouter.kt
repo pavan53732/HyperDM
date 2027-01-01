@@ -15,8 +15,8 @@ import com.hyperdm.browser.session.NavigationEventSink
  * a pending top-level load (e.g., fragment-only changes) do not mint a new document.
  *
  * This class is deliberately free of GeckoView types so it is fully JVM-testable. The
- * GeckoView adapter ([GeckoEngineSession]) translates engine callbacks into these
- * engine-neutral forms.
+ * GeckoView adapter ([com.hyperdm.browser.GeckoBrowserSession]) translates engine callbacks
+ * into these engine-neutral forms.
  */
 class NavigationEventRouter(
     private val sink: NavigationEventSink,

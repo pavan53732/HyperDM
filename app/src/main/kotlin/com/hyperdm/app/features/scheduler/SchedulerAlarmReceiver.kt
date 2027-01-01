@@ -20,7 +20,25 @@ class SchedulerAlarmReceiver : BroadcastReceiver() {
         val launch = Intent(context, SchedulerRunService::class.java)
             .setAction(SchedulerRunService.ACTION_RUN_DUE)
             .putExtra(EXTRA_ID, id)
-        ContextCompat.startForegroundService(context, launch)
+        startRunService(context, launch)
+    }
+
+    /**
+     * Starts [SchedulerRunService] as a foreground service, guarding against
+     * `ForegroundServiceStartNotAllowedException` (API 31+, subclass of [IllegalStateException])
+     * and background-start [IllegalStateException] when fired from an inexact fallback alarm.
+     * [SCHEDULE_MARKERS] is already stamped above so the schedule remains marked as fired.
+     */
+    private fun startRunService(context: Context, launch: Intent) {
+        try {
+            ContextCompat.startForegroundService(context, launch)
+        } catch (_: IllegalStateException) {
+            try {
+                context.startService(launch)
+            } catch (_: IllegalStateException) {
+                // Background start not permitted; marker is already recorded.
+            }
+        }
     }
 
     companion object {
