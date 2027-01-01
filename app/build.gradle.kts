@@ -84,7 +84,7 @@ android {
 
     sourceSets {
         getByName("main") {
-            res.srcDirs("src/main/res", "src/main/assets")
+            res.srcDirs("src/main/res")
         }
     }
 }
