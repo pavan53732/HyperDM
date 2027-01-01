@@ -47,7 +47,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         com.hyperdm.storage.vault.VaultFolderEntity::class,
     ],
     version = 8,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class HyperDatabase : RoomDatabase() {
     abstract fun downloadJobDao(): DownloadJobDao

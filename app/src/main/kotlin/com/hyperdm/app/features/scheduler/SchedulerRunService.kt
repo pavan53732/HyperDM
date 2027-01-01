@@ -198,6 +198,26 @@ class SchedulerRunService : Service() {
         ServiceCompat.startForeground(this, SERVICE_NOTIFICATION_ID, notification, type)
     }
 
+    /**
+     * Android 15+ (API 35) time-limits `dataSync` foreground services. When the system times the
+     * service out we tear down our own work and stop, instead of being killed mid-run.
+     */
+    override fun onTimeout(startId: Int) {
+        handleForegroundTimeout(startId)
+    }
+
+    /** Android 16+ (API 36) variant that also reports the foreground service type. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        handleForegroundTimeout(startId)
+    }
+
+    private fun handleForegroundTimeout(startId: Int) {
+        running = false
+        scope.cancel()
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         running = false
         scope.cancel()

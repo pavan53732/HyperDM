@@ -20,6 +20,9 @@ import javax.crypto.spec.SecretKeySpec
  * - byte 5: flags (bit 0 = AES-GCM encrypted)
  * - when encrypted: 4-byte big-endian iteration count, 16-byte salt, 12-byte IV, ciphertext+tag
  * - when not encrypted: raw UTF-8 JSON bytes
+ *
+ * The 6-byte header is bound as GCM additional authenticated data (AAD), so the format version and
+ * flags cannot be altered without failing authentication.
  */
 object BackupCrypto {
 
@@ -61,11 +64,13 @@ object BackupCrypto {
         require(iterations in 10_000..2_000_000) { "Iterations out of allowed range" }
         val salt = ByteArray(SALT_BYTES).also { secureRandom.nextBytes(it) }
         val iv = ByteArray(IV_BYTES).also { secureRandom.nextBytes(it) }
+        val header = ByteArray(HEADER_SIZE).also { writeHeader(it, true) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, deriveKey(password, salt, iterations), GCMParameterSpec(128, iv))
+        cipher.updateAAD(header)
         val cipherBytes = cipher.doFinal(plain)
         val out = ByteArray(HEADER_SIZE + 4 + SALT_BYTES + IV_BYTES + cipherBytes.size)
-        writeHeader(out, true)
+        System.arraycopy(header, 0, out, 0, HEADER_SIZE)
         writeInt(out, HEADER_SIZE, iterations)
         System.arraycopy(salt, 0, out, HEADER_SIZE + 4, SALT_BYTES)
         System.arraycopy(iv, 0, out, HEADER_SIZE + 4 + SALT_BYTES, IV_BYTES)
@@ -97,9 +102,11 @@ object BackupCrypto {
         val ivStart = saltStart + SALT_BYTES
         val iv = bytes.copyOfRange(ivStart, ivStart + IV_BYTES)
         val cipherBytes = bytes.copyOfRange(ivStart + IV_BYTES, bytes.size)
+        val header = bytes.copyOfRange(0, HEADER_SIZE)
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, deriveKey(password, salt, iterations), GCMParameterSpec(128, iv))
+            cipher.updateAAD(header)
             cipher.doFinal(cipherBytes)
         } catch (e: AEADBadTagException) {
             throw BackupCryptoException(FailureReason.WRONG_PASSWORD_OR_CORRUPT, cause = e)
@@ -110,8 +117,12 @@ object BackupCrypto {
 
     private fun deriveKey(password: String, salt: ByteArray, iterations: Int): SecretKeySpec {
         val spec = PBEKeySpec(password.toCharArray(), salt, iterations, 256)
-        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        return SecretKeySpec(factory.generateSecret(spec).encoded, "AES")
+        try {
+            val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            return SecretKeySpec(factory.generateSecret(spec).encoded, "AES")
+        } finally {
+            spec.clearPassword()
+        }
     }
 
     private fun writeHeader(out: ByteArray, encrypted: Boolean) {

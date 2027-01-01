@@ -22,8 +22,12 @@
 //   carrying all five methods. A violation throws a fixed-token Error; raw source, URLs, page
 //   data and exception text from user code are never echoed here.
 // - The compiled function is built with `Function.apply` whose parameter list is built from
-//   Object.keys(api) followed by `console`. No page window, unsafeWindow, wrappedJSObject,
-//   document, browser.* messaging, port, cookie or fetch is referenced or passed by this file.
+//   Object.keys(api) followed by `console`, then by every name in SHADOWED_GLOBALS bound to
+//   `undefined`. Shadowing makes privileged extension/realm globals (`browser`, `chrome`,
+//   `globalThis`, `Function`, this hook's own globals) resolve to `undefined` inside the body
+//   instead of the content-script realm's real objects. No page window, unsafeWindow,
+//   wrappedJSObject, document, browser.* messaging, port, cookie or fetch is referenced or
+//   passed by this file.
 // - The body starts with a strict-mode directive and receives `undefined` as `this`, so sloppy
 //   `this` cannot bind to the content-script global object.
 // - Verified @require bodies are concatenated ahead of the script body inside the same scope.
@@ -53,6 +57,18 @@
   var MAX_REQUIRE_ENTRIES = 64;
   var REQUIRE_SEPARATOR = '\n;\n';
   var CONSOLE_METHODS = ['log', 'info', 'warn', 'error', 'debug'];
+
+  // Privileged extension/realm globals that must never be reachable from a userscript body. Each
+  // name is appended to the compiled function's parameter list with an `undefined` value, so the
+  // body sees a shadowing binding rather than the content-script realm's own global.
+  var SHADOWED_GLOBALS = [
+    'browser',
+    'chrome',
+    'globalThis',
+    'Function',
+    '__hyperdmUserscriptExecutor',
+    '__hyperdmUserscriptExecutorLoaded'
+  ];
 
   // Names that must never be used as an injected api parameter: JS reserved words plus global
   // aliases a malformed request could otherwise pass through as a script-visible parameter.
@@ -107,9 +123,9 @@
   }
 
   function wrapConsoleMethod(consoleLike, method) {
-    return function () {
+    return Object.freeze(function () {
       return consoleLike[method].apply(consoleLike, arguments);
-    };
+    });
   }
 
   function makeConsole(consoleLike) {
@@ -120,7 +136,7 @@
       if (typeof consoleLike[method] !== 'function') fail('invalid_console_method');
       scoped[method] = wrapConsoleMethod(consoleLike, method);
     }
-    return scoped;
+    return Object.freeze(scoped);
   }
 
   function buildBody(requireBodies, code) {
@@ -142,9 +158,18 @@
     var apiValues = [];
     for (var i = 0; i < apiNames.length; i++) apiValues.push(request.api[apiNames[i]]);
     var parameters = apiNames.concat(['console']);
+    // Shadow privileged globals last so they win over any same-named binding; FORBIDDEN_API_NAMES
+    // already rejects these as api names, but the guard keeps the parameter list duplicate-free.
+    var shadowValues = [];
+    for (var j = 0; j < SHADOWED_GLOBALS.length; j++) {
+      var shadowName = SHADOWED_GLOBALS[j];
+      if (apiNames.indexOf(shadowName) !== -1) continue;
+      parameters.push(shadowName);
+      shadowValues.push(undefined);
+    }
     var body = buildBody(requireBodies, code);
     var factory = Function.apply(null, parameters.concat([body]));
-    return factory.apply(undefined, apiValues.concat([scopedConsole]));
+    return factory.apply(undefined, apiValues.concat([scopedConsole], shadowValues));
   }
 
   globalThis.__hyperdmUserscriptExecutor = function (request) {
