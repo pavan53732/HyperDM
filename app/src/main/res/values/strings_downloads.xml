@@ -1,0 +1,867 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Merged from strings_wave5_transport.xml -->
+    <string name="wave5_domain_parts_title">Default parts by server domain</string>
+    <string name="wave5_domain_parts_description">Applies to new direct downloads. Per-download part choices are unchanged.</string>
+    <string name="wave5_domain_parts_global">Default number of parts</string>
+    <string name="wave5_domain_parts_domain">Server domain (not a full URL)</string>
+    <string name="wave5_domain_parts_value">Parts (1–32)</string>
+    <string name="wave5_domain_parts_add">Save domain default</string>
+    <string name="wave5_domain_parts_remove">Remove %1$s setting</string>
+    <string name="wave5_domain_parts_saved">Saved domain defaults</string>
+    <string name="wave5_domain_parts_empty">No domain-specific defaults</string>
+    <string name="wave5_domain_parts_invalid">Enter a valid domain and a whole number from 1 to 32.</string>
+
+    <string name="wave5_data_budget_title">Daily app data budget</string>
+    <string name="wave5_data_budget_description">Counts HyperDM’s recorded transfer bytes by UTC day. Zero or blank is unlimited. This does not measure other apps or the whole device.</string>
+    <string name="wave5_data_budget_input">Budget in MiB (0 = unlimited)</string>
+    <string name="wave5_data_budget_save">Save daily budget</string>
+    <string name="wave5_data_budget_invalid">Enter a non-negative decimal MiB value that fits in a byte count.</string>
+    <string name="wave5_data_budget_used" formatted="false">Used today: %1$s%s</string>
+    <string name="wave5_data_budget_limit">Limit: %1$s · Remaining: %2$s</string>
+    <string name="wave5_data_budget_unlimited">Unlimited</string>
+    <string name="wave5_data_budget_reached">Daily app data budget reached. Pause downloads until the next UTC day or increase the limit.</string>
+    <string name="wave5_data_budget_pause">Pause at budget</string>
+    <string name="wave5_speed_units">Display download speed in bits per second</string>
+    <string name="wave5_system_downloader_title">Use Android system downloader</string>
+    <string name="wave5_system_downloader_description">For eligible, non-empty direct HTTP(S) files only. Manifest fragments continue through HyperDM.</string>
+    <string name="wave5_system_downloader_failed">The system downloader could not accept this file. HyperDM cannot report it as started.</string>
+
+    <!-- Merged from strings_wave6.xml -->
+    <string name="scheduler_action_download">Download</string>
+    <string name="scheduler_action_open_url">Open URL</string>
+    <string name="scheduler_action_pause_all">Pause all</string>
+    <string name="scheduler_retry_on_failure">Retry on failure</string>
+    <string name="downloads_invalid_extension_title">Choose a filename extension</string>
+    <string name="downloads_invalid_extension_text">This extension is not a supported download format. Choose an extension explicitly before continuing.</string>
+    <string name="downloads_extension_choose">Use extension</string>
+    <string name="downloads_import_title">Import download links</string>
+    <string name="downloads_import_links_label">Links, one per line. Numeric ranges like [1-10] are supported.</string>
+    <string name="downloads_import_preview">Preview and select links</string>
+    <string name="downloads_import_count">%1$d selected</string>
+    <string name="downloads_import_warning">Some input was rejected or exceeded the batch limit; it will not be imported.</string>
+    <string name="downloads_import_clipboard">Paste clipboard</string>
+    <string name="downloads_import_file">Import text file</string>
+    <string name="downloads_import_read_failed">The import file could not be read.</string>
+    <string name="downloads_action_multi_link">Add multiple links</string>
+    <string name="downloads_import_added" formatted="false">%1$d links added</string>
+    <string name="downloads_download_added">Download added</string>
+    <string name="downloads_skip_editor_title">Skip download editor</string>
+    <string name="downloads_skip_browser">Browser downloads</string>
+    <string name="downloads_skip_image">Captured images</string>
+    <string name="downloads_skip_captured">Other captured downloads</string>
+    <string name="downloads_no_active">No active downloads</string>
+    <string name="downloads_lockscreen_notifications">Show download notifications on lock screen</string>
+    <string name="downloads_properties_not_available">Not available</string>
+    <string name="scheduler_alarm_permission_title">Exact alarms are unavailable</string>
+    <string name="scheduler_alarm_permission_text">Allow exact alarms in system settings so scheduled downloads can run on time.</string>
+    <string name="downloads_show_lockscreen">Show downloads on lock screen</string>
+    <string name="downloads_show_lockscreen_on">Lock-screen download progress is enabled</string>
+    <string name="downloads_show_lockscreen_off">Lock-screen download progress is hidden</string>
+    <string name="downloads_known_size">%1$s (%2$d measured)</string>
+    <string name="downloads_notification_channel_progress">Download progress</string>
+    <string name="downloads_notification_channel_completions">Download completions</string>
+    <string name="downloads_notification_channel_service">Download service</string>
+    <string name="downloads_notification_channel_scheduler">Scheduled downloads</string>
+    <string name="downloads_notification_channel_other">Other notifications</string>
+    <string name="wave6_scheduler_waiting">Waiting for %1$d scheduled download(s)</string>
+    <string name="scheduler_completion_rename">Rename after completion (optional)</string>
+    <string name="scheduler_completion_move">Choose a folder to move completed file</string>
+    <string name="scheduler_completion_folder_selected">Completion folder selected</string>
+    <string name="scheduler_completion_remove_link">Remove list link after successful completion</string>
+    <string name="scheduler_completion_permission_error">Could not retain access to the selected folder.</string>
+
+    <!-- Merged from strings_wave8.xml -->
+    <!-- Wave 8: Bookmarks, History, Saved Pages/PDF, and Backup &amp; Restore strings. -->
+
+    <!-- Bookmarks -->
+    <string name="wave8_bm_add_bookmark">Add bookmark</string>
+    <string name="wave8_bm_edit_bookmark">Edit bookmark</string>
+    <string name="wave8_bm_new_folder">New folder</string>
+    <string name="wave8_bm_rename_folder">Rename folder</string>
+    <string name="wave8_bm_folder_name_label">Folder name</string>
+    <string name="wave8_bm_folder_label">Folder</string>
+    <string name="wave8_bm_root_folder">Bookmarks (root)</string>
+    <string name="wave8_bm_create">Create</string>
+    <string name="wave8_bm_save">Save</string>
+    <string name="wave8_bm_delete">Delete</string>
+    <string name="wave8_bm_url_label">Address (URL)</string>
+    <string name="wave8_bm_title_optional">Page title (optional)</string>
+    <string name="wave8_bm_bookmark_all_tabs">Bookmark all tabs</string>
+    <string name="wave8_bm_all_tabs_folder_name">All tabs · %1$s</string>
+    <string name="wave8_bm_bookmarked_all">Saved %1$d tabs to a new folder</string>
+    <string name="wave8_bm_open_all_here">Open all in folder</string>
+    <string name="wave8_bm_open_all_with_subfolders">Open all including subfolders</string>
+    <string name="wave8_bm_open_in_background">Open in background tab</string>
+    <string name="wave8_bm_open_folder_desc">Open folder %1$s</string>
+    <string name="wave8_bm_empty_folder">This folder is empty</string>
+    <string name="wave8_bm_folder_item_count">%1$d items</string>
+    <string name="wave8_bm_move_to">Move to…</string>
+    <string name="wave8_bm_move_folder_to">Move folder to…</string>
+    <string name="wave8_bm_cannot_move_folder">A folder cannot be moved into itself or a subfolder</string>
+    <string name="wave8_bm_selected_count">%1$d selected</string>
+    <string name="wave8_bm_select_all">Select all</string>
+    <string name="wave8_bm_deselect_all">Deselect all</string>
+    <string name="wave8_bm_delete_selected_title">Delete selected bookmarks?</string>
+    <string name="wave8_bm_delete_selected_message">This removes %1$d selected bookmarks. This cannot be undone.</string>
+    <string name="wave8_bm_delete_folder">Delete folder</string>
+    <string name="wave8_bm_delete_folder_title">Delete folder \"%1$s\"?</string>
+    <string name="wave8_bm_delete_folder_message">Bookmarks in this folder move to the parent folder unless you choose to delete them below.</string>
+    <string name="wave8_bm_delete_folder_also_items">Also delete bookmarks inside</string>
+    <string name="wave8_bm_sort">Sort bookmarks</string>
+    <string name="wave8_bm_sort_manual">Manual order</string>
+    <string name="wave8_bm_sort_title_asc">Title (A–Z)</string>
+    <string name="wave8_bm_sort_title_desc">Title (Z–A)</string>
+    <string name="wave8_bm_sort_newest">Newest first</string>
+    <string name="wave8_bm_sort_oldest">Oldest first</string>
+    <string name="wave8_bm_folders_first">Folders first</string>
+    <string name="wave8_bm_item_width">Item width</string>
+    <string name="wave8_bm_desktop_drawer">Desktop mode in bookmark drawer</string>
+    <string name="wave8_bm_set_default_folder">Set as default folder</string>
+    <string name="wave8_bm_settings">Bookmark settings</string>
+    <string name="wave8_bm_more_actions">More bookmark actions</string>
+    <string name="wave8_bm_import">Import bookmarks…</string>
+    <string name="wave8_bm_export_html">Export as HTML</string>
+    <string name="wave8_bm_export_tsv">Export as tab-delimited text</string>
+    <string name="wave8_bm_export_html_filename" translatable="false">bookmarks.html</string>
+    <string name="wave8_bm_export_tsv_filename" translatable="false">bookmarks.txt</string>
+    <string name="wave8_bm_import_result">Imported %1$d bookmarks (%2$d skipped)</string>
+    <string name="wave8_bm_invalid_url">Enter a valid http(s) address</string>
+    <string name="wave8_bm_invalid_folder_name">Enter a valid folder name (no / or \)</string>
+    <string name="wave8_bm_export_done">Bookmarks exported</string>
+    <string name="wave8_bm_export_failed">Could not export bookmarks</string>
+    <string name="wave8_bm_import_failed">Could not read that bookmark file</string>
+
+    <!-- History -->
+    <string name="wave8_history_selected_count">%1$d selected</string>
+    <string name="wave8_history_select_all">Select all</string>
+    <string name="wave8_history_deselect_all">Deselect all</string>
+    <string name="wave8_history_open_background">Open in background tab</string>
+    <string name="wave8_history_open_selected_background">Open selected in background</string>
+    <string name="wave8_history_delete">Delete</string>
+    <string name="wave8_history_delete_selected_title">Delete selected history?</string>
+    <string name="wave8_history_delete_selected_message">This removes %1$d history entries. This cannot be undone.</string>
+
+    <!-- Saved Pages and PDF -->
+    <string name="wave8_sp_title">Saved Pages</string>
+    <string name="wave8_sp_search">Search saved pages</string>
+    <string name="wave8_sp_empty">No saved pages yet</string>
+    <string name="wave8_sp_no_matches">No saved pages match \"%1$s\"</string>
+    <string name="wave8_sp_open">Open</string>
+    <string name="wave8_sp_open_title">Open saved page with</string>
+    <string name="wave8_sp_share">Share</string>
+    <string name="wave8_sp_share_title">Share saved page</string>
+    <string name="wave8_sp_delete">Delete</string>
+    <string name="wave8_sp_reader_mode">Reader mode</string>
+    <string name="wave8_sp_export_pdf">Save as PDF</string>
+    <string name="wave8_sp_import_html">Add HTML</string>
+    <string name="wave8_sp_selected_count">%1$d selected</string>
+    <string name="wave8_sp_select_all">Select all</string>
+    <string name="wave8_sp_deselect_all">Deselect all</string>
+    <string name="wave8_sp_delete_selected_title">Delete saved pages?</string>
+    <string name="wave8_sp_delete_selected_message">This deletes %1$d saved files. This cannot be undone.</string>
+    <string name="wave8_sp_saved_html">Page saved</string>
+    <string name="wave8_sp_saved_pdf">PDF saved to Saved Pages</string>
+    <string name="wave8_sp_save_failed">Could not save file</string>
+    <string name="wave8_sp_deleted">Deleted %1$d saved pages</string>
+    <string name="wave8_sp_location_label">Saved pages location</string>
+    <string name="wave8_sp_location_custom">Custom folder</string>
+    <string name="wave8_sp_location_internal">App storage</string>
+    <string name="wave8_sp_change_location">Change…</string>
+    <string name="wave8_sp_reset_location">Reset</string>
+    <string name="wave8_sp_reader_close">Close</string>
+    <string name="wave8_sp_reader_search">Search in page</string>
+    <string name="wave8_sp_reader_no_results">No lines match your search</string>
+    <string name="wave8_sp_font_smaller">A−</string>
+    <string name="wave8_sp_font_larger">A+</string>
+    <string name="wave8_sp_dark_theme">Dark</string>
+    <string name="wave8_sp_light_theme">Light</string>
+
+    <!-- Backup &amp; Restore -->
+    <string name="wave8_bk_title">Backup &amp; Restore</string>
+    <string name="wave8_bk_destination">Backup destination</string>
+    <string name="wave8_bk_dest_saf">Local file (choose location)</string>
+    <string name="wave8_bk_dest_app_folder">Local app backup folder</string>
+    <string name="wave8_bk_dest_rest">Custom REST server</string>
+    <string name="wave8_bk_rest_url_label">Server URL (HTTPS)</string>
+    <string name="wave8_bk_rest_token_label">Access token (optional)</string>
+    <string name="wave8_bk_overwrite_auto">Overwrite previous automatic backup</string>
+    <string name="wave8_bk_overwrite_auto_desc">Keeps manual and older backups untouched</string>
+    <string name="wave8_bk_select_all">Select All</string>
+    <string name="wave8_bk_categories_count">%1$d of %2$d selected</string>
+    <string name="wave8_bk_cat_bookmarks">Bookmarks and folders</string>
+    <string name="wave8_bk_cat_history">Browsing history</string>
+    <string name="wave8_bk_cat_site_settings">Website settings and exceptions</string>
+    <string name="wave8_bk_cat_settings">App settings and preferences</string>
+    <string name="wave8_bk_cat_saved_pages">Saved pages and PDFs</string>
+    <string name="wave8_bk_password_section">Password protection (AES-256-GCM)</string>
+    <string name="wave8_bk_password_label">Password</string>
+    <string name="wave8_bk_password_confirm">Confirm password</string>
+    <string name="wave8_bk_show_password">Show</string>
+    <string name="wave8_bk_hide_password">Hide</string>
+    <string name="wave8_bk_password_mismatch">Passwords do not match</string>
+    <string name="wave8_bk_password_optional_hint">Leave blank to save an unencrypted backup.</string>
+    <string name="wave8_bk_run_backup">Back up now</string>
+    <string name="wave8_bk_status_backup_complete">Backup complete</string>
+    <string name="wave8_bk_status_backup_incomplete">Backup incomplete (not fully successful)</string>
+    <string name="wave8_bk_incomplete_skipped_detail">%1$d unreadable files were skipped:</string>
+    <string name="wave8_bk_and_more">…and %1$d more</string>
+    <string name="wave8_bk_choose_restore_file">Choose backup file to restore…</string>
+    <string name="wave8_bk_restore_password_title">Encrypted backup</string>
+    <string name="wave8_bk_restore_password_prompt">Enter the backup password to preview its contents.</string>
+    <string name="wave8_bk_decrypt">Decrypt &amp; preview</string>
+    <string name="wave8_bk_restore_preview_title">Restore preview</string>
+    <string name="wave8_bk_restore_created_at">Created: %1$s</string>
+    <string name="wave8_bk_incomplete_backup_banner">Incomplete backup</string>
+    <string name="wave8_bk_source_incomplete_warning">This backup was saved incomplete (%1$d files were skipped) and is not a complete backup. Restoring can only restore the data present in the file.</string>
+    <string name="wave8_bk_no_restart_hint">Restored bookmarks and website settings apply immediately without restarting the app.</string>
+    <string name="wave8_bk_restore_action">Restore</string>
+    <string name="wave8_bk_restore_confirm_title">Restore selected data?</string>
+    <string name="wave8_bk_restore_confirm_message">Data from %1$d selected categories will be restored into the app.</string>
+    <string name="wave8_bk_status_restore_complete">Restore complete</string>
+    <string name="wave8_bk_restore_items_done">%1$d items restored</string>
+    <string name="wave8_bk_status_restore_incomplete">Restore incomplete (not reported as successful)</string>
+    <string name="wave8_bk_restore_incomplete_detail">%1$d items could not be restored; %2$d files were skipped in the original backup.</string>
+    <string name="wave8_bk_error_wrong_password">Incorrect password or damaged backup file.</string>
+    <string name="wave8_bk_error_password_required">This backup is password-protected. Enter its password to continue.</string>
+    <string name="wave8_bk_error_unsupported_file">Not a valid HyperDM backup file.</string>
+    <string name="wave8_bk_error_io">Could not read or write the backup file.</string>
+    <string name="wave8_bk_error_rest_url">Server URL must use HTTPS (HTTP is allowed only for local loopback testing).</string>
+    <string name="wave8_bk_error_empty_selection">Select at least one category to back up.</string>
+    <string name="wave8_bk_dismiss">Dismiss</string>
+    <string name="wave8_sp_settings_subtitle">Offline archive, PDF export and Reader mode</string>
+    <string name="wave8_bk_settings_subtitle">Back up and restore bookmarks, history and settings</string>
+    <string name="wave8_bk_restore_from_app_folder">Restore latest app backup</string>
+
+    <!-- Merged from strings_wave9.xml -->
+    <!-- Shared -->
+    <string name="wave9_back">Back</string>
+    <string name="wave9_cancel">Cancel</string>
+    <string name="wave9_ok">OK</string>
+    <string name="wave9_more_options">More options</string>
+    <string name="wave9_no_browser_available">No browser app available</string>
+    <string name="wave9_no_torrent_app">No app available to open magnet links</string>
+
+    <!-- Link Grabber -->
+    <string name="wave9_grabber_title">Link Grabber</string>
+    <string name="wave9_grabber_url_label">Page or site URL</string>
+    <string name="wave9_grabber_paste">Paste</string>
+    <string name="wave9_grabber_scan">Scan</string>
+    <string name="wave9_grabber_cancel">Cancel</string>
+    <string name="wave9_grabber_options">Options</string>
+    <string name="wave9_grabber_scan_progress">Depth %1$d · %2$d pages · %3$d links</string>
+    <string name="wave9_grabber_filters">Filters</string>
+    <string name="wave9_grabber_full_filename">Use full filename</string>
+    <string name="wave9_grabber_empty">Enter a URL and tap Scan to collect links.</string>
+    <string name="wave9_grabber_no_matches">No links match the current filters.</string>
+    <string name="wave9_grabber_export">Export</string>
+    <string name="wave9_grabber_export_links">Export links</string>
+    <string name="wave9_grabber_export_page_links">Export page links</string>
+    <string name="wave9_grabber_copy_links">Copy links</string>
+    <string name="wave9_grabber_share_links">Share links</string>
+    <string name="wave9_grabber_clear">Clear results</string>
+    <string name="wave9_grabber_copied">Links copied</string>
+    <string name="wave9_grabber_export_failed">Could not export links</string>
+    <string name="wave9_grabber_select_all">Select all</string>
+    <string name="wave9_grabber_selected_count">%1$d selected</string>
+    <string name="wave9_grabber_download_selected">Download selected (%1$d)</string>
+    <string name="wave9_grabber_save_options">Save options</string>
+    <string name="wave9_grabber_save_editor">Open in download editor</string>
+    <string name="wave9_grabber_save_prefix">Filename prefix</string>
+    <string name="wave9_grabber_save_suffix">Filename suffix</string>
+    <string name="wave9_grabber_save_skip_dup">Skip duplicate links</string>
+    <string name="wave9_grabber_close">Close</string>
+    <string name="wave9_grabber_depth">Recursion depth: %1$d</string>
+    <string name="wave9_grabber_threads">Threads: %1$d</string>
+    <string name="wave9_grabber_include_rules">Include rules (one per line)</string>
+    <string name="wave9_grabber_skip_rules">Skip rules (one per line)</string>
+    <string name="wave9_grabber_ext_rules">Extensions to include (comma separated)</string>
+    <string name="wave9_grabber_skip_existing">Skip if file exists</string>
+    <string name="wave9_grabber_follow_pages">Follow page links</string>
+    <string name="wave9_grabber_probe_files">Probe files (HEAD)</string>
+    <string name="wave9_grabber_filter_filename">Filename contains</string>
+    <string name="wave9_grabber_filter_regex">Regex filter</string>
+    <string name="wave9_grabber_invalid_filter">Invalid filter expression</string>
+    <string name="wave9_grabber_min_size">Min size</string>
+    <string name="wave9_grabber_max_size">Max size</string>
+    <string name="wave9_grabber_min_time">Min time</string>
+    <string name="wave9_grabber_max_time">Max time</string>
+    <string name="wave9_grabber_kind_all">All</string>
+    <string name="wave9_grabber_kind_video">Video</string>
+    <string name="wave9_grabber_kind_audio">Audio</string>
+    <string name="wave9_grabber_kind_image">Image</string>
+    <string name="wave9_grabber_kind_doc">Document</string>
+    <string name="wave9_grabber_kind_archive">Archive</string>
+    <string name="wave9_grabber_kind_subtitle">Subtitle</string>
+    <string name="wave9_grabber_kind_page">Page</string>
+    <string name="wave9_grabber_kind_other">Other</string>
+    <string name="wave9_grabber_no_urls">No URLs to scan</string>
+    <string name="wave9_grabber_open">Open</string>
+    <string name="wave9_grabber_preview">Preview</string>
+    <string name="wave9_grabber_handoff_loaded">Links from the browser were loaded</string>
+    <string name="wave9_grabber_scan_finished">Scan finished</string>
+    <string name="wave9_grabber_scan_cancelled">Scan cancelled</string>
+
+    <!-- Link Previews & reverse image search -->
+    <string name="wave9_preview_back">Back</string>
+    <string name="wave9_preview_forward">Forward</string>
+    <string name="wave9_preview_find">Find</string>
+    <string name="wave9_preview_open_original">Open original URL</string>
+    <string name="wave9_preview_open_current">Open current URL</string>
+    <string name="wave9_preview_refresh">Refresh</string>
+    <string name="wave9_preview_disable_dark_mode">Disable dark mode</string>
+    <string name="wave9_preview_enable_dark_mode">Enable dark mode</string>
+    <string name="wave9_preview_blockers_bypassed">Blockers bypassed</string>
+    <string name="wave9_preview_bypass_hint">Bypass blockers</string>
+    <string name="wave9_preview_user_agent">User agent</string>
+    <string name="wave9_preview_ua_placeholder">Default user agent</string>
+    <string name="wave9_preview_copy_url">Copy URL</string>
+    <string name="wave9_preview_download">Download</string>
+    <string name="wave9_preview_magnet_found">Magnet link found</string>
+    <string name="wave9_preview_magnet_title">Open magnet link</string>
+    <string name="wave9_preview_open_magnet">Open magnet</string>
+    <string name="wave9_preview_dialog_title">Link preview</string>
+    <string name="wave9_preview_long_press_hint">Long-press a link to open the preview menu.</string>
+    <string name="wave9_preview_long_press_short">Long-press for options</string>
+    <string name="wave9_reverse_image_title">Reverse image search</string>
+    <string name="wave9_search_by_image">Search by image</string>
+    <string name="wave9_google_lens_tag">Google Lens</string>
+    <string name="wave9_open_in_google_lens">Open in Google Lens</string>
+
+    <!-- Homepage / shortcuts -->
+    <string name="wave9_homepage_title">Homepage shortcuts</string>
+    <string name="wave9_homepage_shortcut_count">%1$d of %2$d shortcuts</string>
+    <string name="wave9_homepage_add_shortcut">Add shortcut</string>
+    <string name="wave9_homepage_edit_reorder">Edit / reorder</string>
+    <string name="wave9_homepage_multi_select">Multi-select</string>
+    <string name="wave9_homepage_search_by_image">Search by image</string>
+    <string name="wave9_homepage_simple_toggle">Use simple homepage (search only)</string>
+    <string name="wave9_homepage_selected_count">%1$d selected</string>
+    <string name="wave9_homepage_delete">Delete</string>
+    <string name="wave9_homepage_done">Done</string>
+    <string name="wave9_homepage_reorder_hint">Use the arrows to reorder shortcuts.</string>
+    <string name="wave9_shortcut_limit_reached">Shortcut limit of 100 reached</string>
+    <string name="wave9_homepage_confirm_delete">Delete %1$d selected shortcuts?</string>
+    <string name="wave9_homepage_image_url_label">Image URL</string>
+    <string name="wave9_homepage_search_hint">Search or enter address</string>
+    <string name="wave9_homepage_move_up">Move up</string>
+    <string name="wave9_homepage_move_down">Move down</string>
+    <string name="wave9_homepage_move_to_top">Move to top</string>
+    <string name="wave9_homepage_edit_shortcut">Edit shortcut</string>
+    <string name="wave9_homepage_tab_website">Website</string>
+    <string name="wave9_homepage_tab_internal">Internal screen</string>
+    <string name="wave9_homepage_tab_bookmark">Bookmark</string>
+    <string name="wave9_homepage_field_title">Title</string>
+    <string name="wave9_homepage_field_url">URL</string>
+    <string name="wave9_homepage_field_icon">Icon URL (optional)</string>
+    <string name="wave9_homepage_choose_screen">Choose internal screen</string>
+    <string name="wave9_homepage_bookmarks_filter">Filter bookmarks</string>
+    <string name="wave9_homepage_bookmarks_empty">No bookmarks available</string>
+    <string name="wave9_homepage_save">Save</string>
+    <string name="wave9_shortcut_added">Shortcut added</string>
+    <string name="wave9_shortcut_invalid_url">Invalid URL</string>
+
+    <!-- Internal screen labels -->
+    <string name="wave9_screen_bookmarks">Bookmarks</string>
+    <string name="wave9_screen_history">History</string>
+    <string name="wave9_screen_downloads">Downloads</string>
+    <string name="wave9_screen_userscripts">Userscripts</string>
+    <string name="wave9_screen_link_grabber">Link Grabber</string>
+    <string name="wave9_screen_scheduler">Scheduler</string>
+    <string name="wave9_screen_clipboard_links">Clipboard links</string>
+    <string name="wave9_screen_page_resources">Page resources</string>
+    <string name="wave9_screen_qr_scan">QR scanner</string>
+    <string name="wave9_screen_settings">Settings</string>
+    <string name="wave9_screen_search_engine">Search engine</string>
+    <string name="wave9_screen_browser_settings">Browser settings</string>
+    <string name="wave9_screen_privacy">Privacy</string>
+    <string name="wave9_screen_filters">Filters</string>
+    <string name="wave9_screen_site_controls">Site controls</string>
+    <string name="wave9_screen_media_detection">Media detection</string>
+    <string name="wave9_screen_ai_ranking">AI ranking</string>
+    <string name="wave9_screen_about">About</string>
+
+    <!-- Video player -->
+    <string name="wave9_player_notification_channel">Playback</string>
+    <string name="wave9_player_forward_short">Forward</string>
+    <string name="wave9_player_rewind_short">Rewind</string>
+
+    <!-- Overlay player failures: never built from the exception message, which can carry the URL -->
+    <string name="wave9_player_error_network">Playback stopped: the network connection failed.</string>
+    <string name="wave9_player_error_http">Playback stopped: the server refused the media request.</string>
+    <string name="wave9_player_error_parsing">Playback stopped: this file format could not be read.</string>
+    <string name="wave9_player_error_decoding">Playback stopped: the video or audio track could not be decoded.</string>
+    <string name="wave9_player_error_audio_track">Playback stopped: the audio track could not be played.</string>
+    <string name="wave9_player_error_drm">Playback stopped: this media is protected by DRM.</string>
+    <string name="wave9_player_error_io_local">Playback stopped: the media file could not be opened.</string>
+    <string name="wave9_player_error_unknown">Playback stopped because of an unexpected error.</string>
+
+    <!-- Overlay player controls -->
+    <string name="wave9_player_speed">Playback speed</string>
+    <string name="wave9_player_loop">Loop this video</string>
+    <string name="wave9_player_aspect">Aspect ratio</string>
+    <string name="wave9_player_lock">Lock controls</string>
+    <string name="wave9_player_unlock">Unlock controls</string>
+    <string name="wave9_player_rotate">Lock landscape</string>
+    <string name="wave9_player_rotate_auto">Follow device rotation</string>
+    <string name="wave9_player_pip">Picture in picture</string>
+    <string name="wave9_player_subtitles">Subtitles</string>
+    <string name="wave9_player_subtitle_pick">Load subtitle file</string>
+    <string name="wave9_player_subtitle_off">Turn subtitles off</string>
+    <string name="wave9_player_subtitle_loaded">Subtitle file loaded</string>
+    <string name="wave9_player_subtitle_failed">That subtitle file could not be read</string>
+    <string name="wave9_player_controls">More player controls</string>
+    <string name="wave9_player_seek_back">Seek back</string>
+    <string name="wave9_player_seek_forward">Seek forward</string>
+    <string name="wave9_player_aspect_fit">Fit</string>
+    <string name="wave9_player_aspect_fill">Fill</string>
+    <string name="wave9_player_aspect_zoom">Zoom</string>
+    <string name="wave9_player_pip_unsupported">This device cannot show picture in picture here</string>
+    <string name="wave9_settings_link_grabber_subtitle">Scan pages for links and media</string>
+    <string name="wave9_settings_homepage_subtitle">Edit start page shortcuts</string>
+    <string name="browser_add_to_shortcuts">Add to shortcuts</string>
+    <string name="browser_save_page">Save page</string>
+    <string name="browser_save_page_pdf">Save as PDF</string>
+
+    <!-- Merged from strings_wave10.xml -->
+    <!-- Shared -->
+    <string name="w10_back">Back</string>
+    <string name="w10_cancel">Cancel</string>
+    <string name="w10_close">Close</string>
+    <string name="w10_apply">Apply</string>
+    <string name="w10_save_all">Save</string>
+    <string name="w10_save_all_dirty">Save changes</string>
+    <string name="w10_save_all_done">Theme saved</string>
+    <string name="w10_paste">Paste</string>
+    <string name="w10_on_label">On</string>
+    <string name="w10_off_label">Off</string>
+    <string name="w10_bullet_line">• %1$s</string>
+    <string name="w10_url_label">URL</string>
+    <string name="w10_url_invalid">Invalid URL</string>
+    <string name="w10_no_browser_app">No browser app available to open this link.</string>
+    <string name="w10_open_link">Open link</string>
+    <string name="w10_copy_link">Copy link</string>
+    <string name="w10_download_action">Download</string>
+    <string name="w10_open_downloads">Open downloads</string>
+
+    <!-- Themes -->
+    <string name="w10_themes_title">Themes</string>
+    <string name="w10_theme_mode_heading">Theme mode</string>
+    <string name="w10_mode_light">Light</string>
+    <string name="w10_mode_dark">Dark</string>
+    <string name="w10_mode_system">Follow system</string>
+    <string name="w10_custom_theme_heading">Custom theme</string>
+    <string name="w10_enable_custom">Enable custom theme</string>
+    <string name="w10_enable_custom_desc">Override selected colors in both light and dark modes</string>
+    <string name="w10_tokens_heading">Theme colors</string>
+    <string name="w10_tokens_hex_hint">#RRGGBB</string>
+    <string name="w10_apply_theme">Apply theme</string>
+    <string name="w10_theme_apply_instant">Changes apply immediately</string>
+    <string name="w10_theme_apply_note">Applied to %1$s</string>
+    <string name="w10_reset_light">Reset light theme</string>
+    <string name="w10_reset_dark">Reset dark theme</string>
+    <string name="w10_preview_heading">Preview</string>
+    <string name="w10_preview_toolbar_sample">Toolbar sample</string>
+    <string name="w10_preview_tab_active">Active tab</string>
+    <string name="w10_preview_tab_other">Other tab</string>
+    <string name="w10_preview_status_finished">Finished</string>
+    <string name="w10_preview_status_paused">Paused</string>
+    <string name="w10_preview_status_stopped">Stopped</string>
+    <string name="w10_preview_contrast">Contrast %1$s:1</string>
+    <string name="w10_tip_theme_intro">Customize toolbar, status bar, progress colors and more. Share your theme with a link.</string>
+    <string name="w10_tip_dismiss">Dismiss</string>
+    <string name="w10_export_heading">Export / share</string>
+    <string name="w10_export_file">Export to file</string>
+    <string name="w10_export_file_done">Theme exported</string>
+    <string name="w10_export_file_failed">Could not export theme</string>
+    <string name="w10_import_action">Import</string>
+    <string name="w10_import_file">Import from file</string>
+    <string name="w10_import_done">Theme imported</string>
+    <string name="w10_import_failed">Could not import theme</string>
+    <string name="w10_import_paste_label">Paste theme JSON</string>
+    <string name="w10_import_paste_placeholder">Paste exported theme data here</string>
+    <string name="w10_share_url_label">Shareable link</string>
+    <string name="w10_copy_share_url">Copy share link</string>
+    <string name="w10_share_via">Share via…</string>
+    <string name="w10_share_link_title">Share theme</string>
+    <string name="w10_share_link_body">Anyone with this link can import the theme into HyperDM.</string>
+    <string name="w10_share_link_invalid_title">Invalid theme link</string>
+    <string name="w10_share_link_invalid_body">This link does not contain a valid HyperDM theme.</string>
+    <string name="w10_copy_json">Copy JSON</string>
+    <string name="w10_copied_json">Theme JSON copied</string>
+    <string name="w10_copied_link">Link copied</string>
+    <string name="w10_copied_example">Example copied</string>
+    <string name="w10_copy_example_url">Copy example URL</string>
+    <string name="w10_about_copied">Copied</string>
+    <string name="w10_copy_about_info">Copy info</string>
+    <string name="w10_about_theme_details_title">Theme details</string>
+    <string name="w10_about_theme_mode">Current theme</string>
+
+    <!-- Theme token names -->
+    <string name="w10_token_toolbar">Toolbar</string>
+    <string name="w10_token_status_bar">Status bar</string>
+    <string name="w10_token_nav_bar">Navigation bar</string>
+    <string name="w10_token_progress_background">Progress track</string>
+    <string name="w10_token_progress_finished">Progress finished</string>
+    <string name="w10_token_progress_paused">Progress paused</string>
+    <string name="w10_token_progress_stopped">Progress stopped</string>
+    <string name="w10_token_fab">Floating action button</string>
+    <string name="w10_token_address_inner">Address bar</string>
+    <string name="w10_token_address_focus">Address bar focus</string>
+    <string name="w10_token_address_progress">Address progress</string>
+    <string name="w10_token_tab_selection">Active tab highlight</string>
+    <string name="w10_token_dialog_background">Dialog background</string>
+    <string name="w10_token_popup_window">Popup window</string>
+    <string name="w10_token_icon_color">Icon color</string>
+    <string name="w10_alpha_label">Opacity</string>
+
+    <!-- Launcher icons -->
+    <string name="w10_icons_heading">App icon</string>
+    <string name="w10_icons_desc">Choose the launcher icon shown for HyperDM</string>
+    <string name="w10_icon_default">Default</string>
+    <string name="w10_icon_midnight">Midnight</string>
+    <string name="w10_icon_ocean">Ocean</string>
+    <string name="w10_icon_ember">Ember</string>
+    <string name="w10_icon_forest">Forest</string>
+    <string name="w10_icon_applied">App icon updated</string>
+    <string name="w10_icon_switch_failed">Could not switch app icon</string>
+
+    <!-- Settings hub additions -->
+    <string name="w10_group_general">General</string>
+    <string name="w10_item_themes_title">Themes &amp; colors</string>
+    <string name="w10_item_themes_subtitle">Light, dark, custom colors and app icon</string>
+    <string name="w10_item_hidden_title">Hidden messages and tips</string>
+    <string name="w10_item_hidden_subtitle">Restore dismissed hints</string>
+    <string name="w10_hidden_body">%1$d hidden messages and tips</string>
+    <string name="w10_hidden_reset_button">Restore all</string>
+    <string name="w10_hidden_reset_done">%1$d messages restored</string>
+    <string name="w10_item_integration_title">Android integration</string>
+    <string name="w10_item_integration_subtitle">Shortcuts, tiles, sharing and custom intents</string>
+    <string name="w10_item_changelog_subtitle">What changed in this version</string>
+    <string name="w10_item_privacy_policy_subtitle">How HyperDM handles your data</string>
+    <string name="w10_item_link_dir_subtitle">Userscripts, filter lists and community help</string>
+    <string name="w10_item_limitations_subtitle">Known exclusions such as YouTube and DRM</string>
+    <string name="w10_item_intent_help_title">Custom download intents</string>
+    <string name="w10_item_intent_help_subtitle">1dmdownload:// and idmdownload:// reference</string>
+    <string name="w10_open_privacy_settings">Open privacy settings</string>
+    <string name="w10_open_filter_management">Open filter management</string>
+
+    <!-- Settings search keywords -->
+    <string name="w10_keyword_theme">theme</string>
+    <string name="w10_keyword_color">color</string>
+    <string name="w10_keyword_icon">icon</string>
+    <string name="w10_keyword_tips">tips</string>
+    <string name="w10_keyword_intent">intent</string>
+    <string name="w10_keyword_headers">headers</string>
+    <string name="w10_keyword_shortcuts">shortcuts</string>
+    <string name="w10_keyword_tiles">tiles</string>
+    <string name="w10_keyword_adblock">adblock</string>
+    <string name="w10_keyword_segments">segments</string>
+    <string name="w10_keyword_youtube">youtube</string>
+
+    <!-- Slider manual entry -->
+    <string name="w10_slider_manual_hint">Enter a value between %1$d and %2$d</string>
+    <string name="w10_slider_value_label">Value</string>
+    <string name="w10_slider_invalid">Invalid value</string>
+    <string name="w10_slider_increase">Increase</string>
+    <string name="w10_slider_decrease">Decrease</string>
+
+    <!-- Android integration -->
+    <string name="w10_int_shortcuts_heading">Launcher shortcuts</string>
+    <string name="w10_int_shortcuts_body">Add long-press shortcuts for new downloads, the browser and downloads.</string>
+    <string name="w10_int_enable_shortcuts">Enable launcher shortcuts</string>
+    <string name="w10_int_tiles_heading">Quick Settings tiles</string>
+    <string name="w10_int_tiles_body">Add HyperDM tiles to the system Quick Settings shade.</string>
+    <string name="w10_int_pin_button">Request tile pin</string>
+    <string name="w10_int_pin_requested">Follow the system prompt to add the tile</string>
+    <string name="w10_int_pin_unsupported">Quick Settings tiles require Android 7.0 or newer</string>
+    <string name="w10_int_share_heading">Sharing downloaded files</string>
+    <string name="w10_int_share_body">Completed downloads can be shared directly from the download list.</string>
+    <string name="w10_shortcut_new_download_short">New download</string>
+    <string name="w10_shortcut_new_download_long">New download</string>
+    <string name="w10_shortcut_browser_long">Open browser</string>
+    <string name="w10_shortcut_downloads_long">Open downloads</string>
+    <string name="w10_tile_downloads">HyperDM downloads</string>
+    <string name="w10_tile_downloads_desc">Open the downloads list</string>
+    <string name="w10_tile_quick_download">HyperDM quick download</string>
+    <string name="w10_tile_quick_download_desc">Open the new download editor</string>
+    <string name="w10_tile_browser">HyperDM browser</string>
+    <string name="w10_tile_browser_desc">Open the HyperDM browser</string>
+    <string name="w10_quick_download_title">Quick download</string>
+    <string name="w10_quick_download_hint">Enter a URL to add a download</string>
+    <string name="w10_optional_filename">Filename (optional)</string>
+    <string name="w10_intent_enqueued">%1$d downloads added</string>
+    <string name="w10_intent_enqueued_partial">%1$d added, %2$d failed</string>
+    <string name="w10_intent_enqueue_failed">Could not add download</string>
+    <string name="w10_intent_err_no_urls">No URLs found in the intent</string>
+    <string name="w10_intent_err_scheme">Unsupported scheme</string>
+
+    <!-- Custom intent help -->
+    <string name="w10_intent_help_title">Custom download intents</string>
+    <string name="w10_intent_help_web_title">Web links</string>
+    <string name="w10_intent_help_web_body">Open a link with the 1dmdownload or idmdownload scheme to send it to HyperDM. A filename can be appended as a URL-encoded query parameter.</string>
+    <string name="w10_intent_help_web_example">1dmdownload:%1$s?filename=%2$s</string>
+    <string name="w10_intent_help_native_title">Native apps</string>
+    <string name="w10_intent_help_native_body">Apps can start a VIEW intent with the 1dmdownload or idmdownload scheme and pass one or more URLs.</string>
+    <string name="w10_intent_help_headers_title">Headers</string>
+    <string name="w10_intent_help_headers_body">Optional request headers can be passed as a JSON object. Only safe header names are accepted; cookies and credentials are ignored.</string>
+    <string name="w10_intent_help_lists_title">Multiple links</string>
+    <string name="w10_intent_help_lists_body">Separate multiple URLs with newlines or commas. Each valid link becomes its own download.</string>
+    <string name="w10_intent_help_flags_title">Flags</string>
+    <string name="w10_intent_help_flags_body">Flags such as filename, referrer and header overrides are validated before any download is created.</string>
+
+    <!-- About pages -->
+    <string name="w10_changelog_title">Changelog</string>
+    <string name="w10_changelog_w10_summary">Themes, Android integration, searchable settings and accessibility polish.</string>
+    <string name="w10_changelog_w10_1">Light, dark and follow-system themes with a custom color editor.</string>
+    <string name="w10_changelog_w10_2">Shareable theme links and selectable launcher icons.</string>
+    <string name="w10_changelog_w10_3">Searchable settings hub with manual slider entry and hidden-message reset.</string>
+    <string name="w10_changelog_w10_4">Custom download intents, launcher shortcuts and Quick Settings tiles.</string>
+    <string name="w10_changelog_w10_5">Documented limitations and curated link directory.</string>
+    <string name="w10_changelog_w10_6">Accessibility: larger touch targets and contrast checks.</string>
+    <string name="w10_changelog_base_summary">The browser, download engine and privacy foundation.</string>
+    <string name="w10_changelog_base_1">GeckoView browser with tabs, history, bookmarks and privacy controls.</string>
+    <string name="w10_changelog_base_2">Multi-threaded download engine with resumable transfers and media capture.</string>
+    <string name="w10_changelog_base_3">Direct MP4/HLS/DASH handling and local fixture verification.</string>
+    <string name="w10_changelog_base_4">Ad blocking, cosmetic filtering and site controls.</string>
+
+    <string name="w10_privacy_policy_title">Privacy Policy</string>
+    <string name="w10_pp_intro">HyperDM is designed to work without an account and without sending your browsing data anywhere.</string>
+    <string name="w10_pp_h1">Data we collect</string>
+    <string name="w10_pp_b1">HyperDM does not collect analytics, identifiers or browsing history. Bookmarks, history, downloads and settings stay on your device unless you explicitly export or back them up.</string>
+    <string name="w10_pp_h2">Network requests</string>
+    <string name="w10_pp_b2">The browser contacts websites you visit and download servers you choose. Optional AI ranking, when enabled, sends only the minimum metadata required by the configured provider.</string>
+    <string name="w10_pp_h3">Diagnostics</string>
+    <string name="w10_pp_b3">Diagnostic logs redact host and path details and never include cookies, credentials or page contents.</string>
+    <string name="w10_pp_h4">Permissions</string>
+    <string name="w10_pp_b4">Permissions are requested only for features you use, such as storage for downloads, notifications for transfers and the microphone only if you explicitly use a voice feature.</string>
+    <string name="w10_pp_h5">Third-party content</string>
+    <string name="w10_pp_b5">Filter lists, userscripts and external links are fetched only when you enable or open them. Their own privacy policies apply.</string>
+    <string name="w10_pp_h6">Backups</string>
+    <string name="w10_pp_b6">Backups are created locally. If you choose password encryption, the password never leaves your device.</string>
+    <string name="w10_pp_h7">Data deletion</string>
+    <string name="w10_pp_b7">You can clear browsing data, downloads metadata and saved pages at any time from Settings.</string>
+    <string name="w10_pp_h8">Contact</string>
+    <string name="w10_pp_b8">For privacy questions, use the project issue tracker listed in the About section.</string>
+
+    <string name="w10_link_directory_title">Link Directory</string>
+    <string name="w10_dir_cat_userscripts">Userscripts</string>
+    <string name="w10_dir_cat_filters">Filter lists</string>
+    <string name="w10_dir_cat_community">Community &amp; help</string>
+    <string name="w10_help_userscripts_title">Userscripts</string>
+    <string name="w10_help_userscripts_body">Install userscripts from trusted sources. Review a script before enabling it; scripts run with access to the pages you open.</string>
+    <string name="w10_help_filters_title">Filter lists</string>
+    <string name="w10_help_filters_body">Subscribe to filter lists to block ads and trackers. You can manage subscriptions and cosmetic rules from filter management.</string>
+    <string name="w10_link_greasyfork_title">Greasy Fork</string>
+    <string name="w10_link_greasyfork_desc">Large repository of community userscripts.</string>
+    <string name="w10_link_openuserjs_title">OpenUserJS</string>
+    <string name="w10_link_openuserjs_desc">Community userscript hosting and discovery.</string>
+    <string name="w10_link_easylist_title">EasyList</string>
+    <string name="w10_link_easylist_desc">Widely used ad-blocking filter lists.</string>
+    <string name="w10_link_ublock_title">uBlock Origin assets</string>
+    <string name="w10_link_ublock_desc">Filter and cosmetic rule assets maintained by uBlock Origin.</string>
+    <string name="w10_link_adguard_title">AdGuard Filters</string>
+    <string name="w10_link_adguard_desc">AdGuard-maintained filter lists.</string>
+    <string name="w10_link_pgl_title">Peter Lowe\'s list</string>
+    <string name="w10_link_pgl_desc">Hosts-based ad and tracker blocklist.</string>
+    <string name="w10_link_ref_faq_title">Reference FAQ</string>
+    <string name="w10_link_ref_faq_desc">General FAQ for the reference download manager feature set.</string>
+    <string name="w10_link_intent_faq_title">Intent FAQ</string>
+    <string name="w10_link_intent_faq_desc">Reference notes on custom download intents.</string>
+
+    <string name="w10_limitations_title">Documented Limitations</string>
+    <string name="w10_lim_intro">HyperDM aims to be honest about what it does not support.</string>
+    <string name="w10_lim_title_1">YouTube</string>
+    <string name="w10_lim_body_1">YouTube downloads are not supported. HyperDM does not bypass YouTube\'s terms of service or protected streaming formats.</string>
+    <string name="w10_lim_title_2">DRM-protected media</string>
+    <string name="w10_lim_body_2">DRM-protected streams such as Widevine or PlayReady content cannot be downloaded or decrypted.</string>
+    <string name="w10_lim_title_3">Live streams</string>
+    <string name="w10_lim_body_3">Live HLS/DASH streams without a finite end marker are shown as unsupported rather than recorded indefinitely.</string>
+    <string name="w10_lim_title_4">Protected pages</string>
+    <string name="w10_lim_body_4">Pages that require DRM, hardware attestation or anti-bot challenges may not expose downloadable media.</string>
+    <string name="w10_lim_title_5">Cloud backup destinations</string>
+    <string name="w10_lim_body_5">Backup destinations such as Google Drive, Dropbox or custom REST servers are interface seams only; local storage is the supported destination.</string>
+    <string name="w10_lim_title_6">Platform coverage</string>
+    <string name="w10_lim_body_6">Release, physical-device and 16 KB page-size runtime coverage remain open gates in some builds.</string>
+
+    <string name="w10_lic_intro">HyperDM builds on open-source software. Key components and licenses:</string>
+    <string name="w10_lic_androidx">AndroidX / Jetpack Compose</string>
+    <string name="w10_lic_kotlin">Kotlin &amp; coroutines</string>
+    <string name="w10_lic_gecko">GeckoView (Mozilla)</string>
+    <string name="w10_lic_okhttp">OkHttp</string>
+    <string name="w10_lic_hilt">Hilt / Dagger</string>
+    <string name="w10_lic_room">Room</string>
+    <string name="w10_lic_media3">AndroidX Media3 / ExoPlayer</string>
+    <string name="w10_lic_mpl_note">GeckoView is distributed under the Mozilla Public License 2.0. Other components are used under their respective licenses.</string>
+
+    <!-- Merged from strings_wave11.xml -->
+    <!-- Wave 11 (Torrents) — W11-07 screen. All user-visible text for features/torrent/*. -->
+    <!-- Shared -->
+    <string name="w11_title">Torrents</string>
+    <string name="w11_back">Back</string>
+    <string name="w11_cancel">Cancel</string>
+    <string name="w11_close">Close</string>
+    <string name="w11_add">Add</string>
+    <string name="w11_retry">Try again</string>
+    <string name="w11_clear">Clear</string>
+
+    <!-- Torrent list: states -->
+    <string name="w11_loading">Loading torrents</string>
+    <string name="w11_empty_title">No torrents yet</string>
+    <string name="w11_empty_hint">Add a magnet link, an info hash or a .torrent file to start downloading.</string>
+    <string name="w11_no_matches">No torrents match your search or filter.</string>
+    <string name="w11_clear_filters">Clear search and filter</string>
+    <string name="w11_waiting_metadata">Waiting for metadata</string>
+    <string name="w11_peers_seeds">Peers %1$d · Seeds %2$d</string>
+    <string name="w11_size_progress">%1$s of %2$s</string>
+    <string name="w11_progress_percent">%1$d%%</string>
+    <string name="w11_rate_summary">Down %1$s/s · Up %2$s/s</string>
+    <string name="w11_metadata_missing_total">Size unknown</string>
+
+    <!-- Torrent list: controls -->
+    <string name="w11_search_hint">Search torrents</string>
+    <string name="w11_search_clear">Clear search</string>
+    <string name="w11_sort">Sort</string>
+    <string name="w11_sort_name">Name</string>
+    <string name="w11_sort_status">Status</string>
+    <string name="w11_sort_progress">Progress</string>
+    <string name="w11_sort_size">Size</string>
+    <string name="w11_sort_added">Date added</string>
+    <string name="w11_sort_value">Sort: %1$s</string>
+    <string name="w11_sort_ascending">Ascending</string>
+    <string name="w11_sort_descending">Descending</string>
+    <string name="w11_sort_direction_ascending_cd">Sorted ascending. Switch to descending</string>
+    <string name="w11_sort_direction_descending_cd">Sorted descending. Switch to ascending</string>
+    <string name="w11_filter_label">Filter by status</string>
+    <string name="w11_filter_all">All</string>
+    <string name="w11_filter_active">Active</string>
+    <string name="w11_filter_paused">Paused</string>
+    <string name="w11_filter_completed">Completed</string>
+    <string name="w11_filter_failed">Failed</string>
+    <string name="w11_layout_folder">Folder view</string>
+    <string name="w11_layout_flat">List view</string>
+    <string name="w11_layout_to_flat_cd">Folder view. Switch to list view</string>
+    <string name="w11_layout_to_folder_cd">List view. Switch to folder view</string>
+    <string name="w11_folder_default">Default download folder</string>
+    <string name="w11_folder_unknown">Chosen folder</string>
+
+    <!-- Torrent list: selection and row actions -->
+    <string name="w11_select_mode">Select torrents</string>
+    <string name="w11_selected_count">%1$d selected</string>
+    <string name="w11_select_all">Select all</string>
+    <string name="w11_clear_selection">Clear selection</string>
+    <string name="w11_bulk_pause">Pause selected</string>
+    <string name="w11_bulk_resume">Resume selected</string>
+    <string name="w11_bulk_remove">Remove selected</string>
+    <string name="w11_action_pause">Pause %1$s</string>
+    <string name="w11_action_resume">Resume %1$s</string>
+    <string name="w11_action_recheck">Force check %1$s</string>
+    <string name="w11_action_remove">Remove %1$s</string>
+    <string name="w11_action_details">Open files of %1$s</string>
+    <string name="w11_action_select">Select %1$s</string>
+    <string name="w11_action_retry">Retry %1$s</string>
+    <string name="w11_selection_selected">Selected</string>
+    <string name="w11_selection_not_selected">Not selected</string>
+    <string name="w11_add_torrent">Add torrent</string>
+
+    <!-- Status labels -->
+    <string name="w11_status_queued">Queued</string>
+    <string name="w11_status_fetching_metadata">Fetching metadata</string>
+    <string name="w11_status_checking">Checking</string>
+    <string name="w11_status_downloading">Downloading</string>
+    <string name="w11_status_paused">Paused</string>
+    <string name="w11_status_completed">Completed</string>
+    <string name="w11_status_failed">Failed</string>
+    <string name="w11_status_description">Status: %1$s</string>
+
+    <!-- File priorities -->
+    <string name="w11_priority_skip">Skip</string>
+    <string name="w11_priority_low">Low</string>
+    <string name="w11_priority_normal">Normal</string>
+    <string name="w11_priority_high">High</string>
+    <string name="w11_priority_maximum">Maximum</string>
+    <string name="w11_priority_menu_cd">Priority for %1$s: %2$s</string>
+
+    <!-- Add torrent dialog -->
+    <string name="w11_add_title">Add torrent</string>
+    <string name="w11_add_input_label">Magnet link or info hash</string>
+    <string name="w11_add_file">Add .torrent file</string>
+    <string name="w11_add_start_paused">Start paused</string>
+    <string name="w11_add_boundary_title">First and last pieces</string>
+    <string name="w11_add_boundary_hint">Fetch the first and last piece ahead of the rest so playback can start early.</string>
+    <string name="w11_add_boundary_first">Prioritise first piece</string>
+    <string name="w11_add_boundary_last">Prioritise last piece</string>
+    <string name="w11_add_save_folder_title">Save folder</string>
+    <string name="w11_add_save_folder_default">Default download folder</string>
+    <string name="w11_add_save_folder_chosen">Saving to %1$s</string>
+    <string name="w11_add_save_folder_choose">Choose folder</string>
+    <string name="w11_add_save_folder_clear">Use default folder</string>
+    <string name="w11_add_auto_save_title">Save .torrent file</string>
+    <string name="w11_add_auto_save_hint">Keeps a copy of the .torrent file in the folder you choose. Off by default.</string>
+    <string name="w11_add_auto_save_folder_choose">Choose .torrent folder</string>
+    <string name="w11_add_auto_save_folder_none">No folder chosen</string>
+    <string name="w11_add_auto_save_folder_chosen">Torrent files saved to %1$s</string>
+    <string name="w11_add_auto_save_folder_clear">Turn off .torrent auto-save</string>
+    <string name="w11_add_auto_save_requires_folder">Choose a folder before turning on .torrent auto-save.</string>
+    <string name="w11_add_submit">Add torrent</string>
+    <string name="w11_add_in_progress">Adding</string>
+
+    <!-- Job detail / files -->
+    <string name="w11_detail_title">Torrent files</string>
+    <string name="w11_detail_files_title">Files</string>
+    <string name="w11_detail_no_files">The file list appears when torrent details are fetched.</string>
+    <string name="w11_detail_files_count">%1$d files</string>
+    <string name="w11_detail_select_all_files">Select all files</string>
+    <string name="w11_detail_skip_all_files">Skip all files</string>
+    <string name="w11_detail_file_select_cd">Download %1$s</string>
+    <string name="w11_detail_file_complete">Complete</string>
+    <string name="w11_detail_file_progress">%1$d%% downloaded</string>
+    <string name="w11_detail_file_progress_cd">%1$s: %2$d%% downloaded</string>
+    <string name="w11_detail_file_size">%1$s</string>
+    <string name="w11_detail_save_folder">Save folder: %1$s</string>
+    <string name="w11_folder_root">Top level files</string>
+    <string name="w11_detail_info_section">Torrent</string>
+
+    <!-- Remove confirmation -->
+    <string name="w11_remove_title">Remove torrent?</string>
+    <string name="w11_remove_title_bulk">Remove %1$d torrents?</string>
+    <string name="w11_remove_body_single">Remove \"%1$s\" from the torrent list?</string>
+    <string name="w11_remove_body_bulk">Remove the selected torrents from the list?</string>
+    <string name="w11_remove_keep_files">Keep downloaded files</string>
+    <string name="w11_remove_delete_files">Delete downloaded files</string>
+    <string name="w11_remove_delete_note">Only files that belong to this torrent are deleted. Other files in the folder are kept.</string>
+    <string name="w11_remove_confirm">Remove</string>
+
+    <!-- One-shot notices -->
+    <string name="w11_notice_added">Added \"%1$s\"</string>
+    <string name="w11_notice_bulk_done">Updated %1$d torrents</string>
+    <string name="w11_notice_bulk_failed">%1$d torrents could not be updated</string>
+
+    <!-- Typed error messages (mapped from TorrentErrorCode) -->
+    <string name="w11_error_not_a_magnet">That is not a magnet link.</string>
+    <string name="w11_error_malformed_magnet">The magnet link is malformed.</string>
+    <string name="w11_error_missing_info_hash">The magnet link has no BitTorrent info hash.</string>
+    <string name="w11_error_unsupported_magnet_topic">The magnet link uses an unsupported info-hash format.</string>
+    <string name="w11_error_invalid_v1_hash">The v1 info hash is not valid.</string>
+    <string name="w11_error_invalid_v2_hash">The v2 info hash is not valid.</string>
+    <string name="w11_error_invalid_info_hash">Enter a valid magnet link or info hash.</string>
+    <string name="w11_error_invalid_torrent_file">That .torrent file could not be read or is not a valid torrent.</string>
+    <string name="w11_error_torrent_file_unreadable">The selected .torrent file could not be read.</string>
+    <string name="w11_error_invalid_tracker_url">The tracker URL is not supported.</string>
+    <string name="w11_error_unsupported_hash_version">This torrent uses a hash version the engine does not support.</string>
+    <string name="w11_error_duplicate">This torrent is already in the list.</string>
+    <string name="w11_error_duplicate_torrent">This torrent is already in the list: %1$s</string>
+    <string name="w11_error_engine_unavailable">The torrent engine is not available on this device.</string>
+    <string name="w11_error_engine">The torrent engine could not complete the request.</string>
+    <string name="w11_error_job_not_found">That torrent no longer exists.</string>
+    <string name="w11_error_invalid_state">That action is not allowed in the torrent\'s current state.</string>
+    <string name="w11_error_invalid_file_index">That file could not be found in this torrent.</string>
+    <string name="w11_error_storage">The download folder could not be accessed.</string>
+    <string name="w11_error_permission_denied">Permission to use the chosen folder was denied.</string>
+    <string name="w11_error_network">The network is unavailable.</string>
+    <string name="w11_error_not_retryable">Trying again will not fix this problem.</string>
+
+    <!-- W11-12 F-06: spoken on/off state of a label+Switch row. -->
+    <string name="w11_switch_on">On</string>
+    <string name="w11_switch_off">Off</string>
+</resources>

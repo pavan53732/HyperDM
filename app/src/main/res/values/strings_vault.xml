@@ -1,8 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Wave 13 password vault strings (catalog 2.13.1 - 2.13.4, worker W13-06).
-     All keys are prefixed vault_ and live in this wave-owned file; nothing here is shared with
-     other lanes. Format placeholders use positional %1$d / %2$d / %1$s for translated reordering. -->
 <resources>
+    <!-- Merged from strings_wave13_autofill.xml -->
+    <string name="autofill_prompt_title_save">Save password?</string>
+    <string name="autofill_prompt_title_update">Update password?</string>
+    <string name="autofill_prompt_saved_title">Password saved</string>
+    <string name="autofill_prompt_updated_title">Password updated</string>
+    <string name="autofill_prompt_confirmation_saved">Saved to your vault for this site.</string>
+    <string name="autofill_prompt_confirmation_updated">Updated the password for your saved login.</string>
+    <string name="autofill_prompt_never_saved_note">This site won\'t be offered again.</string>
+
+    <string name="autofill_prompt_origin_label">Site: %1$s</string>
+    <string name="autofill_prompt_username_label">Username: %1$s</string>
+    <string name="autofill_prompt_username_empty">No username</string>
+    <string name="autofill_prompt_password_label">Password</string>
+    <string name="autofill_prompt_password_hidden">Password hidden</string>
+    <string name="autofill_prompt_existing_title">Existing login: %1$s</string>
+    <string name="autofill_prompt_submitting">Saving…</string>
+
+    <string name="autofill_prompt_action_save">Save</string>
+    <string name="autofill_prompt_action_update">Update</string>
+    <string name="autofill_prompt_action_dismiss">Not now</string>
+    <string name="autofill_prompt_action_retry">Try again</string>
+    <string name="autofill_prompt_action_done">Done</string>
+    <string name="autofill_prompt_action_never_site">Never for this site</string>
+    <string name="autofill_prompt_toggle_never">Never prompt for this site</string>
+    <string name="autofill_prompt_close">Close</string>
+
+    <string name="autofill_prompt_error_vault_locked">Unlock your vault to save this password.</string>
+    <string name="autofill_prompt_error_lookup_failed">Couldn\'t read your vault. Try again.</string>
+    <string name="autofill_prompt_error_save_failed">Couldn\'t save this password. Try again.</string>
+    <string name="autofill_prompt_error_update_failed">Couldn\'t update the saved password. Try again.</string>
+    <string name="autofill_prompt_error_entry_not_found">The saved login is no longer there. Try again to save it as a new login.</string>
+    <string name="autofill_prompt_error_origin_not_eligible">This site isn\'t a secure connection, so the password can\'t be saved.</string>
+    <string name="autofill_prompt_error_preference_failed">Couldn\'t remember this site preference. Try again.</string>
+
+    <!-- Merged from strings_wave13_vault.xml -->
     <!-- Screen chrome -->
     <string name="vault_title">Password vault</string>
     <string name="vault_back">Back</string>

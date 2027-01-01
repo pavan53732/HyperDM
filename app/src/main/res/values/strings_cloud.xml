@@ -1,12 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  Wave 12 (W12-07) — shared Cloud Picker strings (catalog 2.11.6, 2.11.7).
-  Wave-owned file: every key is cloud_picker_-prefixed so it cannot collide with shared strings.
-  Owner-disabled and restricted-file wording is deliberately honest: they never ask the user to
-  sign in.
--->
 <resources>
-
+    <!-- Merged from strings_wave12.xml -->
     <!-- Title and providers -->
     <string name="cloud_picker_title">Choose cloud files</string>
     <string name="cloud_picker_provider_google_drive">Google Drive</string>
@@ -105,5 +99,4 @@
     <string name="wave12_grabber_cloud_unsupported">This cloud link type is not supported</string>
     <string name="wave12_grabber_cloud_blocked_selected">Some selected cloud items cannot be downloaded</string>
     <string name="wave12_grabber_cloud_expanding">Resolving cloud links.</string>
-
 </resources>

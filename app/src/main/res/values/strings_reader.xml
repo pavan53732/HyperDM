@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Wave 14 Reader mode, read-aloud and Quick Settings tile strings (W14-08).
-     Kept in a separate file from strings_wave14.xml so parallel Wave 14 lanes never collide. -->
 <resources>
+    <!-- Merged from strings_wave14_reader.xml -->
     <!-- Quick Settings tile: Read webpage aloud (2.1.17) -->
     <string name="w14_tile_read_aloud_label">Read webpage aloud</string>
     <string name="w14_tile_read_aloud_active">Stop reading aloud</string>
@@ -44,4 +43,31 @@
     <string name="w14_tts_error_network">This text-to-speech voice needs a network connection.</string>
     <string name="w14_tts_error_invalid">There is nothing to read aloud.</string>
     <string name="w14_tts_error_unknown">Text-to-speech stopped unexpectedly.</string>
+
+    <!-- Merged from strings_wave14_reader_ui.xml -->
+    <!-- Reader typography and layout controls (2.1.16) -->
+    <string name="reader_font_decrease">Decrease text size</string>
+    <string name="reader_font_increase">Increase text size</string>
+    <string name="reader_theme_light">Light theme</string>
+    <string name="reader_theme_sepia">Sepia theme</string>
+    <string name="reader_theme_dark">Dark theme</string>
+    <string name="reader_align_start">Align text left</string>
+    <string name="reader_align_justified">Justify text</string>
+    <string name="reader_align_center">Center text</string>
+    <string name="reader_line_spacing_decrease">Decrease line spacing</string>
+    <string name="reader_line_spacing_increase">Increase line spacing</string>
+    <string name="reader_settings_description">Reading settings</string>
+
+    <!-- Reader search controls -->
+    <string name="reader_search_previous">Previous match</string>
+    <string name="reader_search_next">Next match</string>
+    <string name="reader_search_close">Close search</string>
+    <string name="reader_search_clear">Clear search</string>
+
+    <!-- Reader empty / error states -->
+    <string name="reader_empty_title">Nothing to read in Reader mode</string>
+    <string name="reader_empty_body">This page doesn\'t have an article that Reader mode can show.</string>
+    <string name="reader_retry">Try again</string>
+    <string name="reader_back_to_page">Back to page</string>
+    <string name="reader_article_content">Article content</string>
 </resources>

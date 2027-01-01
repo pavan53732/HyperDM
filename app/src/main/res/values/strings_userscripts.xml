@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Wave 14 userscript manager (W14-05). Keys are prefixed usr_ and live in this lane-owned file. -->
 <resources>
+    <!-- Merged from strings_wave14_userscripts.xml -->
     <!-- Titles and navigation -->
     <string name="usr_title">Userscripts</string>
     <string name="usr_shortcut_label">Userscripts</string>
