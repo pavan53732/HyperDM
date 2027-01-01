@@ -45,6 +45,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -96,33 +97,74 @@ internal fun sortQualities(qualities: List<QualityOption>, descending: Boolean):
     return if (descending) qualities.sortedWith(comparator.reversed()) else qualities.sortedWith(comparator)
 }
 
-/** Light label used only when several videos share the sheet. */
+/**
+ * Light label used only when several videos share the sheet.
+ *
+ * When the group offers more than one quality the header also carries a compact row of
+ * quick-select chips (`1080p`, `720p`, `480p`, or a format/audio label) so the best file can be
+ * picked in a single tap. The currently selected quality is highlighted; when the caller does not
+ * report a selection the highest quality is highlighted instead, so the header always shows where
+ * a tap lands. Both new parameters are optional, so existing call sites keep working unchanged.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun GroupLabel(group: VideoGroup, showPageTitle: Boolean = true) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = group.displayName?.takeIf { showPageTitle } ?: groupPrimaryLabel(group),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = groupSubtitle(group),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (group.isMain) {
-            Spacer(Modifier.width(8.dp))
-            MainBadge()
+internal fun GroupLabel(
+    group: VideoGroup,
+    showPageTitle: Boolean = true,
+    selectedQualityId: String? = null,
+    onSelectQuality: ((qualityId: String) -> Unit)? = null,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = group.displayName?.takeIf { showPageTitle } ?: groupPrimaryLabel(group),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = groupSubtitle(group),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (group.isMain) {
+                Spacer(Modifier.width(8.dp))
+                MainBadge()
+            }
+        }
+        if (onSelectQuality != null && group.qualities.size > 1) {
+            val highlightedId = selectedQualityId
+                ?: sortQualities(group.qualities, descending = true).firstOrNull()?.id
+            FlowRow(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                group.qualities.forEach { quality ->
+                    FilterChip(
+                        selected = quality.id == highlightedId,
+                        onClick = { onSelectQuality(quality.id) },
+                        label = {
+                            Text(
+                                text = qualityChipLabel(quality),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                            )
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -943,6 +985,16 @@ private fun qualityFormatLabel(quality: QualityOption): String? {
         base?.startsWith("image/") == true -> "Image"
         else -> null
     }
+}
+
+/** Compact chip label for one quality: `1080p`, `720p`, or a format/audio fallback. */
+@Composable
+private fun qualityChipLabel(quality: QualityOption): String {
+    val height = quality.height ?: quality.resolution?.filter(Char::isDigit)?.toIntOrNull()
+    if (height != null && height > 0) return "${height}p"
+    return qualityFormatLabel(quality)
+        ?: quality.resolution?.trim()?.takeIf { it.isNotEmpty() }
+        ?: stringResource(R.string.sheet_quality_chip_auto)
 }
 
 internal fun groupPrimaryLabel(group: VideoGroup): String =

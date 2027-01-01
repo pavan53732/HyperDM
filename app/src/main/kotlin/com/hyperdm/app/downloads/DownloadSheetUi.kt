@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,6 +27,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -57,6 +59,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -204,6 +208,13 @@ fun DownloadSheetContent(
         }.toSet()
     }
     val allSelected = allVisibleQualityKeys.isNotEmpty() && selectedQualityKeys.containsAll(allVisibleQualityKeys)
+    // Estimated total for the batch selection. Zero when no selected group reports a size, in
+    // which case the summary bar simply omits the size line instead of showing "0B".
+    val batchTotalBytes = remember(state.possibleLinks, batchSelectedIds) {
+        state.possibleLinks
+            .filter { it.id in batchSelectedIds }
+            .sumOf { it.estimatedSizeBytes ?: 0L }
+    }
 
     ModalBottomSheet(onDismissRequest = { closePreview(); onDismiss() }) {
         Column(Modifier.fillMaxWidth()) {
@@ -425,7 +436,14 @@ fun DownloadSheetContent(
                         visibleState.videos.forEach { group ->
                             if (showGroupLabels) {
                                 item(key = "group:" + group.id) {
-                                    GroupLabel(group, showPageTitle = showPageTitle)
+                                    GroupLabel(
+                                        group = group,
+                                        showPageTitle = showPageTitle,
+                                        selectedQualityId = model.selectedQuality(state, group).id,
+                                        onSelectQuality = { qualityId ->
+                                            onSelectQuality(group.id, qualityId)
+                                        },
+                                    )
                                 }
                             }
                             items(
@@ -531,6 +549,19 @@ fun DownloadSheetContent(
                         item(key = "bottom-spacer") { Spacer(Modifier.height(8.dp)) }
                     }
                 }
+            }
+            // Sticky batch summary: stays pinned above the footer while the list scrolls, so the
+            // selection count, its estimated size and the primary action are always reachable.
+            AnimatedVisibility(
+                visible = batchSelectedIds.isNotEmpty(),
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                BatchSummaryBar(
+                    selectedCount = batchSelectedIds.size,
+                    totalBytes = batchTotalBytes,
+                    onDownloadSelected = onConfirmBatch,
+                )
             }
             SheetFooter(
                 sortDescending = sortDescending,
@@ -704,6 +735,72 @@ private fun SheetTallyReason.labelRes(): Int = when (this) {
     SheetTallyReason.NON_SUCCESS -> R.string.sheet_tally_non_success
     SheetTallyReason.DUPLICATES -> R.string.sheet_tally_duplicates
     SheetTallyReason.STALE_DOCUMENT -> R.string.sheet_tally_stale_document
+}
+
+/**
+ * Sticky bar for the Possible-links batch selection: how many links are picked, their estimated
+ * total size when the page reported one, and the single primary action that starts the batch.
+ * The action confirms with a long-press haptic so a bulk download never starts by accident.
+ */
+@Composable
+private fun BatchSummaryBar(
+    selectedCount: Int,
+    totalBytes: Long,
+    onDownloadSelected: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalHapticFeedback.current
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.sheet_batch_summary_selected, selectedCount),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+                if (totalBytes > 0L) {
+                    Text(
+                        text = stringResource(
+                            R.string.sheet_batch_summary_total,
+                            formatSize(totalBytes),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Button(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onDownloadSelected()
+                },
+                shape = RoundedCornerShape(4.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Icon(
+                    Icons.Filled.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.sheet_batch_download_selected))
+            }
+        }
+    }
 }
 
 @Composable

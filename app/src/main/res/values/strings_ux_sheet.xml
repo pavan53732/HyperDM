@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Download sheet: quick-select quality chips on multi-quality group headers. -->
+    <string name="sheet_quality_chip_auto">Auto</string>
+
+    <!-- Download sheet: sticky batch summary bar above the footer. -->
+    <string name="sheet_batch_summary_selected">%1$d selected</string>
+    <string name="sheet_batch_summary_total">~%1$s total</string>
+    <string name="sheet_batch_download_selected">Download selected</string>
+</resources>
