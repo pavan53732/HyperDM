@@ -645,7 +645,7 @@ class VaultBackupCodec(
         const val FORMAT_VERSION: Int = 1
 
         /** Default PBKDF2-HMAC-SHA256 iteration count, matching `BackupCrypto.DEFAULT_ITERATIONS`. */
-        const val DEFAULT_ITERATIONS: Int = 120_000
+        const val DEFAULT_ITERATIONS: Int = 600_000
 
         /** Smallest accepted iteration count on export and import. */
         const val MIN_ITERATIONS: Int = 10_000

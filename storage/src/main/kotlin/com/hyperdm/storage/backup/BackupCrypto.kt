@@ -26,7 +26,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 object BackupCrypto {
 
-    const val DEFAULT_ITERATIONS = 120_000
+    const val DEFAULT_ITERATIONS = 600_000
     const val MAX_BACKUP_BYTES = 128 * 1024 * 1024
     private val MAGIC = byteArrayOf('H'.code.toByte(), 'D'.code.toByte(), '8'.code.toByte(), 'B'.code.toByte())
     private const val VERSION: Byte = 1

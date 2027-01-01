@@ -1,8 +1,10 @@
 package com.hyperdm.storage.security
 
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import com.hyperdm.core.security.SecretCipher
+import java.security.InvalidAlgorithmParameterException
 import java.security.KeyStore
 import java.util.Base64
 import javax.crypto.AEADBadTagException
@@ -21,9 +23,16 @@ import javax.crypto.spec.GCMParameterSpec
  * The key alias is bound as GCM additional authenticated data (AAD), so a ciphertext cannot be
  * replayed against a different alias. Ciphertexts written before AAD binding are still readable
  * via a one-shot fallback in [decrypt].
+ *
+ * When [requireUserAuth] is true the key is generated with a user-authentication requirement, so
+ * the Keystore only releases it for [authValiditySeconds] after a successful biometric or device
+ * credential check. If the device has no lock screen (or the environment cannot support auth-bound
+ * keys, e.g. some test setups) key generation falls back to an unbound key rather than crashing.
  */
 class KeystoreSecretCipher(
     private val alias: String = KEY_ALIAS,
+    private val requireUserAuth: Boolean = false,
+    private val authValiditySeconds: Int = DEFAULT_AUTH_VALIDITY_SECONDS,
 ) : SecretCipher {
 
     override fun encrypt(plaintext: String): String {
@@ -60,20 +69,43 @@ class KeystoreSecretCipher(
     @Synchronized
     private fun ensureKey() {
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        if (!keyStore.containsAlias(alias)) {
-            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
-            generator.init(
-                KeyGenParameterSpec.Builder(
-                    alias,
-                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-                )
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(KEY_SIZE_BITS)
-                    .build(),
-            )
-            generator.generateKey()
+        if (keyStore.containsAlias(alias)) return
+        if (requireUserAuth) {
+            try {
+                generateKey(authBound = true)
+                return
+            } catch (_: InvalidAlgorithmParameterException) {
+                // No lock screen / biometrics enrolled, or the environment cannot create
+                // auth-bound keys. Fall through to an unbound key so first use never crashes.
+            }
         }
+        generateKey(authBound = false)
+    }
+
+    private fun generateKey(authBound: Boolean) {
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+        val spec = KeyGenParameterSpec.Builder(
+            alias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(KEY_SIZE_BITS)
+        if (authBound) {
+            spec.setUserAuthenticationRequired(true)
+            spec.setInvalidatedByBiometricEnrollment(true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                spec.setUserAuthenticationParameters(
+                    authValiditySeconds,
+                    KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                spec.setUserAuthenticationValidityDurationSeconds(authValiditySeconds)
+            }
+        }
+        generator.init(spec.build())
+        generator.generateKey()
     }
 
     private fun secretKey(): SecretKey {
@@ -88,5 +120,6 @@ class KeystoreSecretCipher(
         const val IV_LENGTH_BYTES = 12
         const val TAG_LENGTH_BITS = 128
         const val KEY_SIZE_BITS = 256
+        const val DEFAULT_AUTH_VALIDITY_SECONDS = 300
     }
 }

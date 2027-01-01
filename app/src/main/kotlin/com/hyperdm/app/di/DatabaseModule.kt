@@ -74,7 +74,7 @@ object DatabaseModule {
     fun passwordVaultRepository(db: HyperDatabase): PasswordVaultRepository =
         RoomPasswordVaultRepository(
             dao = db.vaultDao(),
-            cipher = KeystoreSecretCipher(alias = "hyperdm_vault_key"),
+            cipher = KeystoreSecretCipher(alias = "hyperdm_vault_key", requireUserAuth = true),
         )
 
     /** Wave 14 userscript store (W14-04) and daily update runner (WorkManager entry point). */

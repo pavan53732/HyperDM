@@ -1,0 +1,27 @@
+HyperDM
+Copyright 2026 HyperDM Contributors
+
+This product includes software licensed under the Apache License, Version 2.0
+and other open-source licenses:
+
+- Mozilla GeckoView (org.mozilla.geckoview)
+  Licensed under the Mozilla Public License, Version 2.0 (MPL-2.0)
+  https://www.mozilla.org/en-US/MPL/2.0/
+
+- jlibtorrent (com.frostwire:jlibtorrent)
+  Licensed under the MIT License / BSD-style libtorrent License
+
+- AndroidX / Jetpack (Core, Compose, Lifecycle, Navigation, Room, DataStore, WorkManager, Media3)
+  Licensed under the Apache License, Version 2.0
+
+- Kotlin & Kotlin Coroutines
+  Licensed under the Apache License, Version 2.0
+
+- Dagger Hilt (com.google.dagger:hilt-android)
+  Licensed under the Apache License, Version 2.0
+
+- OkHttp (com.squareup.okhttp3:okhttp)
+  Licensed under the Apache License, Version 2.0
+
+- Google ML Kit Translate (com.google.mlkit:translate)
+  Subject to Google APIs / ML Kit Terms of Service

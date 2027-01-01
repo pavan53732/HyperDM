@@ -633,7 +633,7 @@ class VaultSecurityTest {
     }
 
     @Test
-    fun backupDefaultIterationCountStaysAt120k() {
+    fun backupDefaultIterationCountIs600k() {
         val codec = VaultBackupCodec()
         val exported = codec.export(snapshotForBackup(), "backup-pass-91b2")
         assertTrue(exported is VaultBackupExportResult.Success)
@@ -642,7 +642,7 @@ class VaultSecurityTest {
             ((bytes[9].toLong() and 0xFF) shl 16) or
             ((bytes[10].toLong() and 0xFF) shl 8) or
             (bytes[11].toLong() and 0xFF)
-        assertEquals("Backup KDF default must stay 120k PBKDF2 iterations", 120_000L, iterations)
+        assertEquals("Backup KDF default must be 600k PBKDF2 iterations", 600_000L, iterations)
     }
 
     // ---------------------------------------------------------------------------------------
