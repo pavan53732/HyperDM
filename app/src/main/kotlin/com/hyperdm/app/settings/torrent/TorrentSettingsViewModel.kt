@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.hyperdm.downloads.torrent.IpFilterRule
+import com.hyperdm.downloads.torrent.TorrentEngine
 import com.hyperdm.downloads.torrent.TorrentError
 import com.hyperdm.downloads.torrent.TorrentErrorCode
 import com.hyperdm.downloads.torrent.TrackerAnnouncePolicy
@@ -104,11 +105,26 @@ data class TorrentSettingsUiState(
  * never persisted as enabled (see [TorrentSettingsSession.snapshot]).
  */
 @HiltViewModel
-class TorrentSettingsViewModel @Inject constructor(
+class TorrentSettingsViewModel private constructor(
     private val store: TorrentSettingsStore,
     private val fetcher: TrackerListFetcher,
     private val defaultTrackers: TorrentDefaultTrackers,
+    private val engine: TorrentEngine?,
 ) : ViewModel() {
+
+    @Inject
+    constructor(
+        store: TorrentSettingsStore,
+        fetcher: TrackerListFetcher,
+        defaultTrackers: TorrentDefaultTrackers,
+        engine: TorrentEngine,
+    ) : this(store, fetcher, defaultTrackers, engine as TorrentEngine?)
+
+    constructor(
+        store: TorrentSettingsStore,
+        fetcher: TrackerListFetcher,
+        defaultTrackers: TorrentDefaultTrackers,
+    ) : this(store, fetcher, defaultTrackers, null)
 
     private val _ui = MutableStateFlow(TorrentSettingsUiState())
     val ui: StateFlow<TorrentSettingsUiState> = _ui.asStateFlow()
@@ -132,6 +148,9 @@ class TorrentSettingsViewModel @Inject constructor(
             try {
                 val snapshot = store.load()
                 session = TorrentSettingsSession(snapshot)
+                engine?.applyIpFilter(
+                    if (snapshot.ipFilterEnabled) snapshot.ipFilterRules else emptyList(),
+                )
                 _ui.update {
                     it.copy(
                         loadState = TorrentSettingsLoadState.Ready,
@@ -165,6 +184,9 @@ class TorrentSettingsViewModel @Inject constructor(
         saveJob = viewModelScope.launch {
             try {
                 store.save(snapshot)
+                engine?.applyIpFilter(
+                    if (snapshot.ipFilterEnabled) snapshot.ipFilterRules else emptyList(),
+                )
                 _ui.update { it.copy(isSaving = false, saveError = null) }
             } catch (cancelled: CancellationException) {
                 throw cancelled

@@ -233,12 +233,12 @@ Confirm all native `.so` libraries report 16 KB alignment pass.
 
 ### P. Parallel Manifest Transfers, Torrent Settings Wiring & Transfer WakeLock (`8ff20e4`+)
 1. **Parallel HLS/DASH Manifest Downloads (`ManifestPartDownloader` + `ManifestStreamDownload`)**:
-   - Verify `ManifestPartDownloaderTest` passes with `ManifestPartStore` in-memory caching, batched `fd.sync()`, and `ManifestPartDownloader` concurrent worker execution.
-   - On `ZA223MZ5LX`, download an encrypted HLS stream (AES-128) and verify `ManifestStreamDownload`'s `Mutex`-guarded `keyCache` fetches the key cleanly without duplicate requests or corruption.
-2. **Torrent Settings Route & Engine IP Filter (`TorrentScreen`, `TorrentSettingsScreen`, `AppNavigation`)**:
-   - Open Torrents and tap the Settings gear icon in the top bar: confirm `TorrentSettingsScreen` opens via `ROUTE_TORRENT_SETTINGS`, saves trackers/IP filter/move-on-complete settings, and navigates back cleanly.
+   - Verify `ManifestPartDownloaderTest` passes (including parallel `globalSemaphore` cap, sibling cancellation on failure, and `ManifestPartStore` cache/flush consistency across reopen).
+   - On `ZA223MZ5LX`, download an encrypted HLS stream (AES-128) alongside a direct multi-part download and confirm both share `DownloadQueue.GLOBAL_MAX_SEGMENTS = 16` without duplicate key fetches or stalling on retry backoff.
+2. **Torrent Settings Route & Engine IP Filter (`TorrentScreen`, `TorrentSettingsScreen`, `AppNavigation`, `HyperDMApp`)**:
+   - Open Torrents and tap the Settings gear icon in the top bar: confirm `TorrentSettingsScreen` opens via `ROUTE_TORRENT_SETTINGS`, saves trackers/IP filter/move-on-complete settings, calls `TorrentEngine.applyIpFilter(...)` on load/save and at startup in `HyperDMApp`, and navigates back cleanly.
 3. **Transfer Partial `WakeLock` (`DownloadForegroundService`)**:
-   - Start a large download and turn the screen off on `ZA223MZ5LX`: confirm `DownloadForegroundService` holds the `"hyperdm:downloads"` partial `WakeLock` (`dumpsys power`) while `activeCount > 0` and releases it cleanly when paused/completed/stopped.
+   - Start a large download and turn the screen off on `ZA223MZ5LX`: confirm `DownloadForegroundService` holds the `"hyperdm:downloads"` partial `WakeLock` (`dumpsys power`), renews it every 10 minutes during active progress, and releases it cleanly when paused/completed/stopped.
 
 ---
 

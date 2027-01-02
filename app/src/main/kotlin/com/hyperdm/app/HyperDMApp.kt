@@ -44,6 +44,12 @@ class HyperDMApp : Application() {
     @Inject
     lateinit var torrentPersistence: TorrentPersistenceCoordinator
 
+    @Inject
+    lateinit var torrentSettingsStore: com.hyperdm.app.settings.torrent.TorrentSettingsStore
+
+    @Inject
+    lateinit var torrentEngine: com.hyperdm.downloads.torrent.TorrentEngine
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Resumed activities; a background app may not start a foreground service on Android 12+. */
@@ -68,6 +74,12 @@ class HyperDMApp : Application() {
             // Torrent jobs survive process death: re-register the persisted jobs with the
             // engine first, then keep the database in sync with the engine's live job list.
             runCatching { torrentPersistence.restore() }
+            runCatching {
+                val snapshot = torrentSettingsStore.load()
+                torrentEngine.applyIpFilter(
+                    if (snapshot.ipFilterEnabled) snapshot.ipFilterRules else emptyList(),
+                )
+            }
             torrentPersistence.startObserving(scope)
         }
         registerActivityLifecycleCallbacks(ResumeTracking())

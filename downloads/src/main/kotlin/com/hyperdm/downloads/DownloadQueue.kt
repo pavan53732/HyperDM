@@ -114,6 +114,10 @@ class DownloadQueue(
     private val diagnostics: DownloadDiagnostics = InMemoryDownloadDiagnostics(),
     /** Minimum segment size in bytes; keeps small files from being split into tiny ranges. */
     private val minSegmentBytes: Long = MIN_SEGMENT_BYTES,
+    /**
+     * Process-wide cap on simultaneous segment fetches across direct and manifest transfers.
+     */
+    private val globalSegmentSemaphore: Semaphore = Semaphore(GLOBAL_MAX_SEGMENTS),
 ) {
     private val _activeCount = MutableStateFlow(0)
     val activeCount: StateFlow<Int> = _activeCount.asStateFlow()
@@ -121,13 +125,6 @@ class DownloadQueue(
     private val controls = Mutex()
     private val perJobOptions = ConcurrentHashMap<String, JobRunOptions>()
     private val slots = ConcurrencyGate { effectiveConcurrency().coerceIn(TransferPreferencesModel.MIN_CONCURRENT, TransferPreferencesModel.MAX_CONCURRENT) }
-
-    /**
-     * Process-wide cap on simultaneous segment fetches. Each job's executor has its own worker
-     * pool, so without a shared budget N jobs × M segments could open far more connections than
-     * the shared HTTP client's pool can serve.
-     */
-    private val globalSegmentSemaphore = Semaphore(GLOBAL_MAX_SEGMENTS)
     private val running = mutableMapOf<String, Job>()
     private val retryScheduler = RetryScheduler(retryPolicy)
 
@@ -891,20 +888,20 @@ class DownloadQueue(
         SegmentCheckpoint.stagingFiles(file).forEach { it.delete() }
     }
 
-    private companion object {
-        const val MAX_RETRY_AFTER_MS = 5 * 60 * 1000L
+    companion object {
+        private const val MAX_RETRY_AFTER_MS = 5 * 60 * 1000L
 
         /** Maximum simultaneous segment fetches across every running job. */
         const val GLOBAL_MAX_SEGMENTS = 16
 
         /** Minimum spacing between progress writes to the job store (1.2 s). */
-        const val PROGRESS_DB_INTERVAL_NS = 1_200_000_000L
+        private const val PROGRESS_DB_INTERVAL_NS = 1_200_000_000L
 
         /** Smallest useful byte-range segment; keeps small files from being over-segmented. */
-        const val MIN_SEGMENT_BYTES = 512L * 1024L
+        private const val MIN_SEGMENT_BYTES = 512L * 1024L
 
         /** Shown on a job parked by the Wi-Fi-only preference. */
-        const val WAITING_FOR_WIFI = "Waiting for Wi-Fi."
+        private const val WAITING_FOR_WIFI = "Waiting for Wi-Fi."
 
         val interruptedStates = setOf(
             DownloadState.QUEUED,

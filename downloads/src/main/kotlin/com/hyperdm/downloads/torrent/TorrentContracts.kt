@@ -200,8 +200,10 @@ interface TorrentEngine {
     fun observeJobs(): Flow<List<TorrentJobState>>
 
     /**
-     * Installs the IP filter rule set into the running session. Default no-op keeps pure unit
-     * fakes compatible; [TorrentEngineAdapter] overrides with the live libtorrent implementation.
+     * Installs the IP filter rule set into the running session. Default returns
+     * [TorrentErrorCode.ENGINE_UNAVAILABLE] so implementations that do not override it never
+     * silently report success.
      */
-    suspend fun applyIpFilter(rules: List<IpFilterRule>): TorrentError? = null
+    suspend fun applyIpFilter(rules: List<IpFilterRule>): TorrentError? =
+        TorrentError(TorrentErrorCode.ENGINE_UNAVAILABLE, "IP filter is not supported by this engine")
 }

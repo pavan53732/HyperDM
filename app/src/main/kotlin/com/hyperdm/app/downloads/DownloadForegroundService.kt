@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -114,6 +115,7 @@ class DownloadForegroundService : Service() {
                     }
                 notifiable.forEach { job -> postJobNotification(job) }
                 if (active.isEmpty()) return@collectLatest
+                acquireWakeLock()
 
                 val summary = DownloadNotificationPlanner(
                     showOnLockScreen = prefs().showOnLockScreen,
@@ -249,6 +251,7 @@ class DownloadForegroundService : Service() {
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var lastWakeLockAcquireMs: Long = 0L
 
     private fun acquireWakeLock() {
         val lock = wakeLock ?: (getSystemService(Context.POWER_SERVICE) as? PowerManager)
@@ -256,13 +259,18 @@ class DownloadForegroundService : Service() {
             ?.apply { setReferenceCounted(false) }
             ?.also { wakeLock = it }
             ?: return
-        if (!lock.isHeld) {
-            runCatching { lock.acquire(WAKE_LOCK_TIMEOUT_MS) }
+        val now = SystemClock.elapsedRealtime()
+        if (!lock.isHeld || now - lastWakeLockAcquireMs >= WAKE_LOCK_RENEW_INTERVAL_MS) {
+            runCatching {
+                lock.acquire(WAKE_LOCK_TIMEOUT_MS)
+                lastWakeLockAcquireMs = now
+            }
         }
     }
 
     private fun releaseWakeLock() {
         val lock = wakeLock ?: return
+        lastWakeLockAcquireMs = 0L
         if (lock.isHeld) {
             runCatching { lock.release() }
         }
@@ -449,6 +457,7 @@ class DownloadForegroundService : Service() {
         private const val GROUP_DOWNLOADS = NotificationChannels.DOWNLOAD_GROUP
         private const val JOB_NOTIFICATION_BASE = 5200
         private const val WAKE_LOCK_TIMEOUT_MS = 30 * 60 * 1000L
+        private const val WAKE_LOCK_RENEW_INTERVAL_MS = 10 * 60 * 1000L
         private const val ACTION_START = "com.hyperdm.app.downloads.START"
         private const val ACTION_PAUSE = "com.hyperdm.app.downloads.PAUSE"
         private const val ACTION_CANCEL = "com.hyperdm.app.downloads.CANCEL"

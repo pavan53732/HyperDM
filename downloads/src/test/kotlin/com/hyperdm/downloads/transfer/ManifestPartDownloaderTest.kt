@@ -2,11 +2,16 @@ package com.hyperdm.downloads.transfer
 
 import com.google.common.truth.Truth.assertThat
 import com.hyperdm.downloads.TransferResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 class ManifestPartDownloaderTest {
     @get:Rule
@@ -60,24 +65,97 @@ class ManifestPartDownloaderTest {
         assertThat(unrelated.exists()).isTrue()
     }
 
+    @Test
+    fun `parallel download respects globalSemaphore cap and completes all parts`() = runTest {
+        val root = tmp.newFolder("parts")
+        val store = ManifestPartStore(root, "plan-cap")
+        val inFlight = AtomicInteger(0)
+        val maxObserved = AtomicInteger(0)
+        val fetcher = SegmentFetcher { request, target ->
+            val current = inFlight.incrementAndGet()
+            maxObserved.updateAndGet { prev -> maxOf(prev, current) }
+            delay(10)
+            target.parentFile?.mkdirs()
+            val key = request.uri.substringAfterLast('/').substringBefore('.')
+            target.writeText("part-$key")
+            inFlight.decrementAndGet()
+            SegmentFetchOutcome(true, bytesTransferred = target.length())
+        }
+        val requests = (0 until 6).map { idx -> part("v-$idx", "https://cdn.example/$idx.ts") }
+        val downloader = ManifestPartDownloader(
+            fetcher = fetcher,
+            retryPolicy = RetryPolicy(maxAttempts = 1),
+            maxConcurrency = 8,
+            globalSemaphore = Semaphore(2),
+        )
+
+        val result = downloader.download(requests, store) { _, _ -> }
+        assertThat(result).isInstanceOf(TransferResult.Completed::class.java)
+        assertThat(maxObserved.get()).isAtMost(2)
+        assertThat(store.completedKeys()).hasSize(6)
+        assertThat(store.bytesComplete()).isGreaterThan(0L)
+    }
+
+    @Test
+    fun `part failure cancels blocked sibling and does not mark it complete`() = runTest {
+        val root = tmp.newFolder("parts")
+        val store = ManifestPartStore(root, "plan-cancel")
+        val slowCancelled = CompletableDeferred<Boolean>()
+        val fetcher = SegmentFetcher { request, target ->
+            if (request.uri.endsWith("0.ts")) {
+                try {
+                    CompletableDeferred<Unit>().await()
+                } finally {
+                    slowCancelled.complete(true)
+                }
+            }
+            SegmentFetchOutcome(false, FailureClass.PERMANENT)
+        }
+        val requests = listOf(part("v-0", "https://cdn.example/0.ts"), part("v-1", "https://cdn.example/1.ts"))
+        val downloader = ManifestPartDownloader(fetcher, RetryPolicy(maxAttempts = 1))
+
+        val result = downloader.download(requests, store) { _, _ -> }
+        assertThat(result).isInstanceOf(TransferResult.Failed::class.java)
+        assertThat(slowCancelled.await()).isTrue()
+        assertThat(store.completedKeys()).isEmpty()
+    }
+
+    @Test
+    fun `store cache and flush persist more than eight parts across reopen`() = runTest {
+        val root = tmp.newFolder("parts")
+        val store = ManifestPartStore(root, "plan-batch")
+        val fetcher = CountingFetcher()
+        val requests = (0 until 10).map { idx -> part("v-$idx", "https://cdn.example/$idx.ts") }
+        val downloader = ManifestPartDownloader(fetcher, RetryPolicy(maxAttempts = 1))
+
+        val result = downloader.download(requests, store) { _, _ -> }
+        assertThat(result).isInstanceOf(TransferResult.Completed::class.java)
+        val expectedBytes = store.bytesComplete()
+
+        val reopened = ManifestPartStore(root, "plan-batch")
+        assertThat(reopened.completedKeys()).hasSize(10)
+        assertThat(reopened.bytesComplete()).isEqualTo(expectedBytes)
+    }
+
     private fun part(key: String, uri: String) = ManifestPartRequest(key, SegmentRequest(uri))
 
     private class CountingFetcher(
         private val failKeys: MutableSet<String> = mutableSetOf(),
     ) : SegmentFetcher {
-        var calls = 0
-        private val callCounts = mutableMapOf<String, Int>()
+        private val totalCalls = AtomicInteger(0)
+        val calls: Int get() = totalCalls.get()
+        private val callCounts = ConcurrentHashMap<String, AtomicInteger>()
 
         override suspend fun fetch(request: SegmentRequest, target: File): SegmentFetchOutcome {
-            calls++
+            totalCalls.incrementAndGet()
             val key = request.uri.substringAfterLast('/').substringBefore('.').let { "v-$it" }
-            callCounts[key] = callCounts.getOrDefault(key, 0) + 1
+            callCounts.computeIfAbsent(key) { AtomicInteger(0) }.incrementAndGet()
             if (key in failKeys) return SegmentFetchOutcome(false, FailureClass.TRANSIENT)
             target.parentFile?.mkdirs()
             target.writeText(key)
             return SegmentFetchOutcome(true, bytesTransferred = target.length())
         }
 
-        fun attempts(key: String) = callCounts.getOrDefault(key, 0)
+        fun attempts(key: String) = callCounts[key]?.get() ?: 0
     }
 }

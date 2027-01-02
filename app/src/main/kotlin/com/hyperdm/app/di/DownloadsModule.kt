@@ -99,17 +99,21 @@ object DownloadsModule {
     ): DownloadQueue {
         val tempDir = File(context.filesDir, "downloads_tmp").apply { mkdirs() }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val globalSegmentSemaphore = kotlinx.coroutines.sync.Semaphore(DownloadQueue.GLOBAL_MAX_SEGMENTS)
         return DownloadQueue(
             repo, publisher, transfer, prefs, tempDir, scope,
             networkStatus = networkStatus,
             diagnostics = diagnostics,
+            globalSegmentSemaphore = globalSegmentSemaphore,
             remuxHook = { job, plan, target, onProgress ->
                 // Reuses the shared client so the manifest probe keeps the job's authorized
                 // headers and referrer instead of starting an unauthenticated bare client.
                 com.hyperdm.app.downloads.remuxSegments(http, mediaAssembler, job, target, onProgress)
             },
             manifestTransferHook = { job, target, onProgress ->
-                com.hyperdm.app.downloads.assembleManifestStream(http, job, target, onProgress, prefs)
+                com.hyperdm.app.downloads.assembleManifestStream(
+                    http, job, target, onProgress, prefs, globalSegmentSemaphore,
+                )
             },
             onCompleted = { job ->
                 // Post-completion automation (2.19.5): move, rename, map extension, remove link.

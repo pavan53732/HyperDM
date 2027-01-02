@@ -176,9 +176,7 @@ class ManifestPartDownloader(
                         val incoming = File(destination.path + ".download")
                         incoming.delete()
                         try {
-                            val attempt = withFetchPermit(localSemaphore) {
-                                fetchWithRetries(part, incoming)
-                            }
+                            val attempt = fetchWithRetries(part, incoming, localSemaphore)
                             if (attempt != null) throw PartFailure(attempt)
                             onPartReady(part, incoming)
                             if (!incoming.isFile || incoming.length() <= 0L) {
@@ -220,10 +218,17 @@ class ManifestPartDownloader(
         }
     }
 
-    private suspend fun fetchWithRetries(part: ManifestPartRequest, incoming: File): TransferResult? {
+    private suspend fun fetchWithRetries(
+        part: ManifestPartRequest,
+        incoming: File,
+        localSemaphore: Semaphore,
+    ): TransferResult? {
         var failures = 0
         while (true) {
-            val outcome = fetcher.fetch(part.request, incoming)
+            // Hold permits only for the active network fetch, never across retry backoff sleeps.
+            val outcome = withFetchPermit(localSemaphore) {
+                fetcher.fetch(part.request, incoming)
+            }
             if (outcome.success) return null
             val failureClass = outcome.failureClass ?: FailureClass.PERMANENT
             if (!scheduler.shouldRetry(failures, failureClass)) {

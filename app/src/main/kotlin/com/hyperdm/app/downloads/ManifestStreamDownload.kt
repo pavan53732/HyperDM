@@ -46,6 +46,7 @@ internal suspend fun assembleManifestStream(
     target: String,
     onProgress: suspend (Long, Long) -> Unit,
     preferences: TransferPreferencesProvider? = null,
+    globalSemaphore: kotlinx.coroutines.sync.Semaphore? = null,
 ): ManifestTransferOutcome? {
     val marker = Regex(MANIFEST_VARIANT_MARKER + "(\\d+)$")
     val match = marker.find(job.url)
@@ -99,7 +100,7 @@ internal suspend fun assembleManifestStream(
         val targetFile = File(target)
         val store = ManifestPartStore(File(targetFile.parentFile, job.id + ".parts"), work.signature)
         val fetcher = HttpSegmentFetcher(http, job, preferences)
-        val downloader = ManifestPartDownloader(fetcher, RetryPolicy())
+        val downloader = ManifestPartDownloader(fetcher, RetryPolicy(), globalSemaphore = globalSemaphore)
         val keyCache = mutableMapOf<String, ByteArray>()
         val keyCacheMutex = Mutex()
         val transfer = downloader.download(work.requests, store, onPartReady = { part, incoming ->

@@ -568,6 +568,15 @@ internal fun AppNav(
             composable(ROUTE_TORRENT) {
                 com.hyperdm.app.features.torrent.TorrentScreen(
                     onBack = { navController.popBackStack() },
+                    onOpenSettings = { openDetail(ROUTE_TORRENT_SETTINGS) },
+                )
+            }
+            composable(ROUTE_TORRENT_SETTINGS) {
+                val settingsVm: com.hyperdm.app.settings.torrent.TorrentSettingsViewModel =
+                    androidx.hilt.navigation.compose.hiltViewModel()
+                com.hyperdm.app.settings.torrent.TorrentSettingsScreen(
+                    viewModel = settingsVm,
+                    onBack = { navController.popBackStack() },
                 )
             }
             composable(ROUTE_READER) { entry ->
