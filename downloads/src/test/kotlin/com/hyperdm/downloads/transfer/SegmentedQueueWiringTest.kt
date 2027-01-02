@@ -39,6 +39,7 @@ class SegmentedQueueWiringTest {
         repo, publisher, transfer, FakePrefs(prefs), tmp.newFolder("queue"), scope, noRetry,
         segmentFetcherFactory = { fetcher },
         segmentedExecutorFactory = { f -> SegmentedExecutor(f, noRetry) },
+        minSegmentBytes = 1L,
     )
 
     /** A fetcher that streams the requested range as byte values equal to their file offset. */

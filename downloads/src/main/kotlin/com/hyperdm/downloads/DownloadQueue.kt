@@ -111,6 +111,8 @@ class DownloadQueue(
      */
     private val onCompleted: (suspend (DownloadJob) -> Unit)? = null,
     private val diagnostics: DownloadDiagnostics = InMemoryDownloadDiagnostics(),
+    /** Minimum segment size in bytes; keeps small files from being split into tiny ranges. */
+    private val minSegmentBytes: Long = MIN_SEGMENT_BYTES,
 ) {
     private val _activeCount = MutableStateFlow(0)
     val activeCount: StateFlow<Int> = _activeCount.asStateFlow()
@@ -492,6 +494,7 @@ class DownloadQueue(
             var manifestDone = false
             while (!manifestDone) {
                 var lastProgress = 0L
+                var lastDbSync = 0L
                 var validatedSize = current.totalBytes
                 publisher.validate(current, validatedSize)
                 val outcome = manifestTransferHook(current, file.absolutePath) { bytes, total ->
@@ -504,7 +507,12 @@ class DownloadQueue(
                         lastProgress = now
                         liveProgressBytes[job.id] = bytes
                         current = current.copy(downloadedBytes = bytes, totalBytes = total, updatedAt = System.currentTimeMillis())
-                        repo.upsert(current)
+                        if (lastDbSync == 0L || now - lastDbSync >= PROGRESS_DB_INTERVAL_NS ||
+                            (total > 0L && bytes >= total)
+                        ) {
+                            lastDbSync = now
+                            repo.upsert(current)
+                        }
                     }
                 }
                 when (outcome) {
@@ -551,6 +559,7 @@ class DownloadQueue(
         var checkedDirectSize = current.totalBytes
         while (true) {
             var lastProgress = 0L
+            var lastDbSync = 0L
             val (result, plan) = runTransfer(current, file) { bytes, total ->
                 if (total > 0L && total != checkedDirectSize) {
                     checkedDirectSize = total
@@ -561,7 +570,12 @@ class DownloadQueue(
                     lastProgress = now
                     liveProgressBytes[job.id] = bytes
                     current = current.copy(downloadedBytes = bytes, totalBytes = total, updatedAt = System.currentTimeMillis())
-                    repo.upsert(current)
+                    if (lastDbSync == 0L || now - lastDbSync >= PROGRESS_DB_INTERVAL_NS ||
+                        (total > 0L && bytes >= total)
+                    ) {
+                        lastDbSync = now
+                        repo.upsert(current)
+                    }
                 }
             }
             when (result) {
@@ -574,7 +588,12 @@ class DownloadQueue(
                                 lastProgress = now2
                                 liveProgressBytes[job.id] = done
                                 current = current.copy(downloadedBytes = done, totalBytes = total, updatedAt = System.currentTimeMillis())
-                                repo.upsert(current)
+                                if (lastDbSync == 0L || now2 - lastDbSync >= PROGRESS_DB_INTERVAL_NS ||
+                                    (total > 0L && done >= total)
+                                ) {
+                                    lastDbSync = now2
+                                    repo.upsert(current)
+                                }
                             }
                         }
                         val finalFile = remuxed?.let { File(it) } ?: file
@@ -657,7 +676,9 @@ class DownloadQueue(
             ?: SegmentedExecutor(
                 fetcher = fetcher,
                 retryPolicy = retryPolicy,
-                maxConcurrency = SegmentedExecutor.concurrencyFor(segments),
+                // Size the worker pool by the plan actually built: a small file may yield
+                // fewer segments than the preference, and idle workers would just add overhead.
+                maxConcurrency = SegmentedExecutor.concurrencyFor(plan.requests.size),
             )
         val result = executor.execute(plan, job, file, onProgress)
         if (shouldFallBack(result, checkpoint)) {
@@ -676,7 +697,10 @@ class DownloadQueue(
 
     private fun segmentedPlan(job: DownloadJob, segments: Int): SegmentedTransferPlan {
         val total = job.totalBytes
-        val count = minOf(segments.toLong(), total).toInt().coerceAtLeast(1)
+        // Never split below MIN_SEGMENT_BYTES: many tiny ranges cost more in request overhead
+        // than they gain in parallelism.
+        val maxBySize = (total / minSegmentBytes.coerceAtLeast(1L)).coerceAtLeast(1L)
+        val count = minOf(segments.toLong(), total, maxBySize).toInt().coerceAtLeast(1)
         val chunk = (total + count - 1) / count
         val requests = ArrayList<SegmentRequest>(count)
         var start = 0L
@@ -860,6 +884,12 @@ class DownloadQueue(
 
     private companion object {
         const val MAX_RETRY_AFTER_MS = 5 * 60 * 1000L
+
+        /** Minimum spacing between progress writes to the job store (1.2 s). */
+        const val PROGRESS_DB_INTERVAL_NS = 1_200_000_000L
+
+        /** Smallest useful byte-range segment; keeps small files from being over-segmented. */
+        const val MIN_SEGMENT_BYTES = 512L * 1024L
 
         /** Shown on a job parked by the Wi-Fi-only preference. */
         const val WAITING_FOR_WIFI = "Waiting for Wi-Fi."

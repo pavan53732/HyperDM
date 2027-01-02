@@ -6,6 +6,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -33,6 +34,9 @@ class HttpClient(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
+        // Parallel byte-range segments hit the same host; a larger pool keeps their TLS
+        // connections alive between segments instead of re-handshaking per request.
+        .connectionPool(ConnectionPool(32, 5, TimeUnit.MINUTES))
         .build(),
     /**
      * When true, DNS resolution refuses any host that resolves to a loopback, private,

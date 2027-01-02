@@ -158,6 +158,10 @@ class DownloadsViewModel @Inject constructor(
     // Last progress sample per job, used to derive a display-only speed and ETA.
     private val rateSamples = HashMap<String, Pair<Long, Long>>() // id -> (bytes, at)
 
+    // Exponentially weighted moving average of each job's speed, so the displayed rate and ETA
+    // do not jitter with every queue emission.
+    private val smoothedSpeeds = HashMap<String, Double>()
+
     private val _speedHistory = MutableStateFlow<List<Float>>(emptyList())
 
     /** Rolling 30-sample aggregate throughput history (bytes/sec) for the hero waveform. */
@@ -183,7 +187,11 @@ class DownloadsViewModel @Inject constructor(
             val delta = job.downloadedBytes - previous.first
             // A gap (paused, app in background) makes the average meaningless; wait a sample.
             if (elapsed <= 0 || elapsed > 10_000 || delta <= 0) continue
-            val bytesPerSecond = delta * 1_000 / elapsed
+            val rawRate = delta * 1_000.0 / elapsed
+            val prev = smoothedSpeeds[job.id]
+            val smoothed = if (prev == null) rawRate else 0.35 * rawRate + 0.65 * prev
+            smoothedSpeeds[job.id] = smoothed
+            val bytesPerSecond = smoothed.toLong().coerceAtLeast(1L)
             val remaining = job.totalBytes - job.downloadedBytes
             val eta = if (job.totalBytes > 0 && remaining > 0 && bytesPerSecond > 0) {
                 remaining / bytesPerSecond
@@ -194,6 +202,7 @@ class DownloadsViewModel @Inject constructor(
         }
         val live = current.mapTo(HashSet()) { it.id }
         rateSamples.keys.retainAll(live)
+        smoothedSpeeds.keys.retainAll(live)
         val aggregate = rates.values.sumOf { it.bytesPerSecond }.toFloat()
         val hasRunning = current.any {
             it.state == DownloadState.RUNNING || it.state == DownloadState.FINALIZING
