@@ -146,7 +146,7 @@ internal fun AppNav(
     userscriptStoragePort: UserscriptStoragePort,
     passwordVaultRepository: PasswordVaultRepository,
     vaultLockManager: VaultLockManager,
-    vaultKeyHealthPort: com.hyperdm.app.features.vault.VaultKeyHealthPort = object : com.hyperdm.app.features.vault.VaultKeyHealthPort {},
+    vaultKeyHealthPort: com.hyperdm.app.features.vault.VaultKeyHealthPort,
     cloudPickerDependencies: CloudPickerDependencies,
     showOnboarding: Boolean,
     secureWindowPort: SecureWindowPort,

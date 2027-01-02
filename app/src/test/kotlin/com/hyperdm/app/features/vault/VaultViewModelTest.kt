@@ -335,6 +335,17 @@ class VaultViewModelTest {
         }
     }
 
+    /** Explicit key-health fake: the ViewModel no longer defaults to a no-op port. */
+    private class FakeKeyHealthPort(
+        private val deviceBound: Boolean = true,
+    ) : VaultKeyHealthPort {
+        var resetCalls = 0
+        override fun isDeviceAuthBound(): Boolean = deviceBound
+        override suspend fun resetInvalidatedVault() {
+            resetCalls++
+        }
+    }
+
     /** Deterministic random source so generated passwords are repeatable in assertions. */
     private class SequenceRandomSource(private val values: IntArray) : VaultRandomSource {
         private var index = 0
@@ -394,6 +405,7 @@ class VaultViewModelTest {
             randomSource = randomSource,
             clock = clock,
             idGenerator = { if (iterator.hasNext()) iterator.next() else "extra-id" },
+            keyHealth = FakeKeyHealthPort(),
         )
     }
 

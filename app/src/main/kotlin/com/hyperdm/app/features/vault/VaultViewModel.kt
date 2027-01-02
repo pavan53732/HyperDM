@@ -69,7 +69,7 @@ class VaultViewModel(
     private val randomSource: VaultRandomSource = SecureRandomSource,
     private val clock: () -> Long = System::currentTimeMillis,
     private val idGenerator: () -> String = { UUID.randomUUID().toString() },
-    private val keyHealth: VaultKeyHealthPort = object : VaultKeyHealthPort {},
+    private val keyHealth: VaultKeyHealthPort,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(VaultUiState())
@@ -985,7 +985,7 @@ class VaultViewModel(
             transferPort: VaultTransferPort,
             clock: () -> Long = System::currentTimeMillis,
             idGenerator: () -> String = { UUID.randomUUID().toString() },
-            keyHealth: VaultKeyHealthPort = object : VaultKeyHealthPort {},
+            keyHealth: VaultKeyHealthPort,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 VaultViewModel(

@@ -104,6 +104,7 @@ class VaultKeystoreErrorRoutingTest {
             repository = repo,
             lockSession = session,
             transferPort = NoopTransferPort(),
+            keyHealth = FakeKeyHealthPort(),
         )
         advanceUntilIdle()
         vm.openAddEditor("https://example.com")
@@ -153,6 +154,7 @@ class VaultKeystoreErrorRoutingTest {
             repository = repo,
             lockSession = session,
             transferPort = NoopTransferPort(),
+            keyHealth = FakeKeyHealthPort(),
         )
         advanceUntilIdle()
 

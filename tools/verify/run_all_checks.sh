@@ -91,6 +91,31 @@ run_logged "unit tests (testDebugUnitTest)" "$LOG_DIR/unit-tests.log" \
 run_logged "assembleDebug + assembleRelease" "$LOG_DIR/assemble.log" \
     "$GRADLEW" :app:assembleDebug :app:assembleRelease --offline --console=plain
 
+# ------------------------------------------------------- 16 KB page-size gate
+echo; echo "== 16 KB page-size check =="
+PYTHON=""
+for candidate in python3 python; do
+    if command -v "$candidate" > /dev/null 2>&1; then PYTHON="$candidate"; break; fi
+done
+echo "PYTHON=${PYTHON:-<none>}"
+# Prefer the arm64-v8a split; without ABI splits the universal debug APK carries
+# the same native libraries, so the ELF/ZIP alignment gate still applies.
+SIXTEEN_KB_APK="$REPO_ROOT/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk"
+if [ ! -f "$SIXTEEN_KB_APK" ]; then
+    SIXTEEN_KB_APK="$REPO_ROOT/app/build/outputs/apk/debug/app-debug.apk"
+fi
+echo "SIXTEEN_KB_APK=$SIXTEEN_KB_APK"
+if [ -z "$PYTHON" ]; then
+    fail "16 KB page-size check" "neither python3 nor python found on PATH"
+elif [ ! -f "$SIXTEEN_KB_APK" ]; then
+    fail "16 KB page-size check" "no debug APK at $SIXTEEN_KB_APK"
+else
+    # Non-zero exit from the checker (any .so below 16 KB PT_LOAD/ZIP alignment)
+    # fails the gate through run_logged.
+    run_logged "16 KB page-size check" "$LOG_DIR/sixteen-kb.log" \
+        "$PYTHON" "$REPO_ROOT/tools/verify/sixteen_kb_check.py" "$SIXTEEN_KB_APK"
+fi
+
 # ---------------------------------------------------------- aggregate test XML
 echo; echo "== Unit test counts =="
 mapfile -t XML_FILES < <(find . -path '*/build/test-results/testDebugUnitTest/*.xml' -print)
