@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -271,7 +271,9 @@ fun ClipboardLinksScreen(
                     contentPadding = PaddingValues(vertical = 5.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    items(items = links, key = { it }) { url ->
+                    // Index-prefixed keys: the same host can legitimately appear twice in one
+                    // clipboard read, and a duplicate key would throw.
+                    itemsIndexed(items = links, key = { index, item -> "$index:$item" }) { _, url ->
                         val host = hostLabel(url)
                         val openLabel = stringResource(R.string.actions_open_link, host)
                         val selectLabel = stringResource(R.string.actions_select_link, host)

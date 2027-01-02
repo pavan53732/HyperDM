@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
@@ -68,7 +68,9 @@ fun MultiLinkImportSheet(
                 )
                 Text(stringResource(R.string.downloads_import_preview))
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
-                    items(batch.links, key = { it }) { link ->
+                    // Index-prefixed keys: pasted text may repeat a URL, and a duplicate key
+                    // would throw.
+                    itemsIndexed(batch.links, key = { index, item -> "$index:$item" }) { _, link ->
                         Row {
                             Checkbox(checked = checked[link] != false, onCheckedChange = { checked[link] = it })
                             Text(link, maxLines = 2, style = MaterialTheme.typography.bodySmall)

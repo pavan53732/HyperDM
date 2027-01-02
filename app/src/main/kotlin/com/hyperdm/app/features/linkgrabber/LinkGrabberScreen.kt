@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -201,7 +201,11 @@ fun LinkGrabberScreen(
                                         val send = android.content.Intent(android.content.Intent.ACTION_SEND)
                                             .setType("text/plain")
                                             .putExtra(android.content.Intent.EXTRA_TEXT, text)
-                                        context.startActivity(android.content.Intent.createChooser(send, null))
+                                        // A device with no share handler (or a restricted profile)
+                                        // must not take the Activity down with it.
+                                        runCatching {
+                                            context.startActivity(android.content.Intent.createChooser(send, null))
+                                        }
                                     }
                                 },
                             )
@@ -386,7 +390,9 @@ fun LinkGrabberScreen(
                         }
                     }
                 } else {
-                    items(items = results, key = { it.url }) { link ->
+                    // Index-prefixed keys: a scan can surface the same URL from several pages,
+                    // and a duplicate key would throw.
+                    itemsIndexed(items = results, key = { index, item -> "$index:${item.url}" }) { _, link ->
                         val cloudItem = cloudById[link.url]
                         val cloudSelectable = cloudItem?.selectable ?: true
                         // Cloud rows open/preview the share link the user pasted; the row URL is the

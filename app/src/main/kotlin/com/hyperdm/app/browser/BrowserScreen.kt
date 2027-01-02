@@ -415,9 +415,13 @@ fun BrowserScreen(
             putExtra(Intent.EXTRA_TEXT, url)
             selected?.title?.takeIf { it.isNotBlank() }?.let { putExtra(Intent.EXTRA_SUBJECT, it) }
         }
-        context.startActivity(
-            Intent.createChooser(send, context.getString(R.string.browser_share_page_chooser)),
-        )
+        // A device with no share handler (or a restricted profile) must not take the Activity
+        // down with it.
+        runCatching {
+            context.startActivity(
+                Intent.createChooser(send, context.getString(R.string.browser_share_page_chooser)),
+            )
+        }
     }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
