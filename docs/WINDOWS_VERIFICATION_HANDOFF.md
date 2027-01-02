@@ -210,6 +210,17 @@ Confirm all native `.so` libraries report 16 KB alignment pass.
 4. **Cross-Platform Tooling**:
    - Confirm `tools/verify/run_all_checks.sh` runs cleanly (including the automated `sixteen_kb_check.py` gate after `:app:assembleDebug`).
 
+### N. 200+ Tab Memory Hardening & Download Engine Throughput (`8cbb91d`..`aec7d30`)
+1. **Unit Tests**:
+   - Verify `TabLimitsAndPoolTest` passes with the tightened `TabLimits.forDeviceRamMb` tiers (`2/4/6/8/10`).
+   - Verify `SegmentedQueueWiringTest` (with `minSegmentBytes = 1L` override for small fixtures) and the full `:downloads:testDebugUnitTest` + `:browser:testDebugUnitTest` + `:core:testDebugUnitTest` suites pass.
+2. **200+ Tab & Trim Memory Gates on `ZA223MZ5LX`**:
+   - Open 200+ tabs (including private tabs and rapid tab switching) and confirm `GeckoTabEngineFactory` stays bounded by `maxOpenSessions` (evicting idle pooled / oldest non-pooled sessions without OOM) and `MediaCatalogRegistry(maxCatalogs = 64)` keeps media metadata bounded.
+   - Confirm `BrowserViewModel` prunes `discoveries` and `probers` for suspended tabs and `HyperDMApp.onTrimMemory` drains idle pools cleanly on `TRIM_MEMORY_RUNNING_CRITICAL` without over-evicting on `TRIM_MEMORY_UI_HIDDEN`.
+3. **Download Engine Throughput & DB Pressure on `ZA223MZ5LX`**:
+   - Download a small file (< 1 MB) with multi-segment enabled and confirm `segmentedPlan` keeps it to 1–2 segments (`MIN_SEGMENT_BYTES = 512 KB`) instead of spawning excessive tiny range requests.
+   - Download a large multi-segment file (> 50 MB) and confirm live UI progress updates smoothly with EWMA-smoothed speed/ETA while Room persistence writes are throttled to ~1.2 s (`PROGRESS_DB_INTERVAL_NS`) and `ConnectionPool(32, 5, MINUTES)` reuses TLS sockets.
+
 ---
 
 ## 7. Required Evidence to Report
