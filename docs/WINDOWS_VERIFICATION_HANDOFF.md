@@ -221,6 +221,15 @@ Confirm all native `.so` libraries report 16 KB alignment pass.
    - Download a small file (< 1 MB) with multi-segment enabled and confirm `segmentedPlan` keeps it to 1–2 segments (`MIN_SEGMENT_BYTES = 512 KB`) instead of spawning excessive tiny range requests.
    - Download a large multi-segment file (> 50 MB) and confirm live UI progress updates smoothly with EWMA-smoothed speed/ETA while Room persistence writes are throttled to ~1.2 s (`PROGRESS_DB_INTERVAL_NS`) and `ConnectionPool(32, 5, MINUTES)` reuses TLS sockets.
 
+### O. MotionPolicy, StatePlaceholders, Theme Cleanup & SnackbarHost Unification (`da12611`..`1fa2810`)
+1. **Reduced-Motion Navigation (`MotionPolicy` + `AppNavigation`)**:
+   - Enable Android's **Remove animations** (`animator_duration_scale = 0`) on `ZA223MZ5LX` and navigate between Browser, Tab Switcher, Downloads, and Settings detail screens: confirm `AppNavigation` degrades spatial slides to plain fades and `HyperSkeletonList` renders static placeholders without infinite pulse animations.
+2. **Shared `StatePlaceholders` & Theme Tokens**:
+   - Open `TorrentScreen` during initial load and empty state, and `ManageScreens` (Bookmarks / History / Saved Pages) when empty: confirm `HyperLoadingState` skeleton cards and `HyperEmptyState` render cleanly with >= 48 dp action targets.
+   - Confirm `HyperDMTheme` compiles and renders cleanly without the unused `dynamicColor` parameter and exposes `Typography.speedHero` / `Typography.metricValue` tabular numerals.
+3. **Unified `SnackbarHost` Feedback**:
+   - Trigger feedback actions across `DownloadsScreen` (folder access failure, queue/batch notices), `LinkGrabberScreen` (export/copy), `PageResourcesScreen` (export/copy), `SchedulerScreen` (folder access failure), and `AboutScreen` (Diagnostics Copy/Clear): confirm every message appears in the screen's `SnackbarHost` rather than a system `Toast`.
+
 ---
 
 ## 7. Required Evidence to Report
