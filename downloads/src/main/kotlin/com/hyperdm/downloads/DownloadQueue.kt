@@ -304,7 +304,7 @@ class DownloadQueue(
         stopLocked(id)
         val latest = repo.get(id) ?: return@withLock
         if (latest.state in interruptedStates && latest.state != DownloadState.FINALIZING) {
-            repo.upsert(latest.transition(DownloadState.PAUSED).copy(downloadedBytes = transferBytes(id)))
+            repo.upsert(latest.transition(DownloadState.PAUSED).copy(downloadedBytes = transferBytes(latest)))
         }
         clearJobOptionsLocked(id)
     }
