@@ -125,6 +125,7 @@ import com.hyperdm.app.tabs.TabSwitcherScreen
 import com.hyperdm.app.tabs.TabsViewModel
 import com.hyperdm.app.ui.ScreenPrivacyController
 import com.hyperdm.app.ui.SecureWindowPort
+import com.hyperdm.app.ui.rememberReducedMotion
 import com.hyperdm.app.ui.theme.HyperDMTheme
 import com.hyperdm.browser.manage.SiteControlStore
 import com.hyperdm.browser.tabs.GeckoTabEngine
@@ -153,6 +154,8 @@ internal fun AppNav(
     onExitBoundaryChanged: (() -> Boolean) -> Unit,
 ) {
     val navController = rememberNavController()
+    // Spatial transitions degrade to plain fades when the system asks for no motion.
+    val reducedMotion = rememberReducedMotion()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     onExitBoundaryChanged {
@@ -242,10 +245,10 @@ internal fun AppNav(
             modifier = Modifier
                 .padding(padding)
                 .clipToBounds(),
-            enterTransition = { enterMotion() },
-            exitTransition = { exitMotion() },
-            popEnterTransition = { popEnterMotion() },
-            popExitTransition = { popExitMotion() },
+            enterTransition = { enterMotion(reducedMotion) },
+            exitTransition = { exitMotion(reducedMotion) },
+            popEnterTransition = { popEnterMotion(reducedMotion) },
+            popExitTransition = { popExitMotion(reducedMotion) },
         ) {
             composable(ROUTE_ONBOARDING) {
                 OnboardingRoute(
@@ -739,31 +742,39 @@ private val FULLSCREEN_ROUTES = setOf(
 
 private fun String?.isDetailRoute(): Boolean = this != null && this in DETAIL_ROUTES
 
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.enterMotion(): EnterTransition =
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.enterMotion(
+    reducedMotion: Boolean,
+): EnterTransition =
     when {
-        targetState.destination.route == ROUTE_TABS -> overlayEnter()
-        targetState.destination.route.isDetailRoute() -> sharedAxisPushEnter()
+        targetState.destination.route == ROUTE_TABS -> overlayEnter(reducedMotion)
+        targetState.destination.route.isDetailRoute() -> sharedAxisPushEnter(reducedMotion)
         else -> tabEnter()
     }
 
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.exitMotion(): ExitTransition =
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.exitMotion(
+    reducedMotion: Boolean,
+): ExitTransition =
     when {
         // Keep the current tab visible while the overlay slides over it.
         targetState.destination.route == ROUTE_TABS -> fadeOut(tween(MOTION_FADE_IN_MS))
-        targetState.destination.route.isDetailRoute() -> sharedAxisPushExit()
+        targetState.destination.route.isDetailRoute() -> sharedAxisPushExit(reducedMotion)
         else -> tabExit()
     }
 
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.popEnterMotion(): EnterTransition =
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.popEnterMotion(
+    reducedMotion: Boolean,
+): EnterTransition =
     when {
-        initialState.destination.route.isDetailRoute() -> sharedAxisPopEnter()
+        initialState.destination.route.isDetailRoute() -> sharedAxisPopEnter(reducedMotion)
         else -> fadeIn(tween(MOTION_FADE_IN_MS))
     }
 
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.popExitMotion(): ExitTransition =
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.popExitMotion(
+    reducedMotion: Boolean,
+): ExitTransition =
     when {
-        initialState.destination.route == ROUTE_TABS -> overlayExit()
-        initialState.destination.route.isDetailRoute() -> sharedAxisPopExit()
+        initialState.destination.route == ROUTE_TABS -> overlayExit(reducedMotion)
+        initialState.destination.route.isDetailRoute() -> sharedAxisPopExit(reducedMotion)
         else -> tabExit()
     }
 
@@ -776,46 +787,70 @@ private fun tabEnter(): EnterTransition =
     fadeIn(tween(durationMillis = MOTION_FADE_IN_MS, delayMillis = MOTION_FADE_DELAY_MS))
 
 /** Shared axis X, push: the detail slides in from the end while fading in. */
-private fun sharedAxisPushEnter(): EnterTransition =
-    slideInHorizontally(
-        animationSpec = tween(MOTION_AXIS_MS, easing = FastOutSlowInEasing),
-        initialOffsetX = { it / 4 },
-    ) + fadeIn(tween(MOTION_AXIS_MS))
+private fun sharedAxisPushEnter(reducedMotion: Boolean): EnterTransition =
+    if (reducedMotion) {
+        fadeIn(tween(MOTION_FADE_IN_MS))
+    } else {
+        slideInHorizontally(
+            animationSpec = tween(MOTION_AXIS_MS, easing = FastOutSlowInEasing),
+            initialOffsetX = { it / 4 },
+        ) + fadeIn(tween(MOTION_AXIS_MS))
+    }
 
 /** Shared axis X, push: the hub slides toward the start while fading out. */
-private fun sharedAxisPushExit(): ExitTransition =
-    slideOutHorizontally(
-        animationSpec = tween(MOTION_AXIS_MS, easing = FastOutSlowInEasing),
-        targetOffsetX = { -it / 4 },
-    ) + fadeOut(tween(MOTION_AXIS_MS))
+private fun sharedAxisPushExit(reducedMotion: Boolean): ExitTransition =
+    if (reducedMotion) {
+        fadeOut(tween(MOTION_QUICK_MS))
+    } else {
+        slideOutHorizontally(
+            animationSpec = tween(MOTION_AXIS_MS, easing = FastOutSlowInEasing),
+            targetOffsetX = { -it / 4 },
+        ) + fadeOut(tween(MOTION_AXIS_MS))
+    }
 
 /** Shared axis X, pop: the hub returns from the start while fading in. */
-private fun sharedAxisPopEnter(): EnterTransition =
-    slideInHorizontally(
-        animationSpec = tween(MOTION_AXIS_MS, easing = FastOutSlowInEasing),
-        initialOffsetX = { -it / 4 },
-    ) + fadeIn(tween(MOTION_AXIS_MS))
+private fun sharedAxisPopEnter(reducedMotion: Boolean): EnterTransition =
+    if (reducedMotion) {
+        fadeIn(tween(MOTION_FADE_IN_MS))
+    } else {
+        slideInHorizontally(
+            animationSpec = tween(MOTION_AXIS_MS, easing = FastOutSlowInEasing),
+            initialOffsetX = { -it / 4 },
+        ) + fadeIn(tween(MOTION_AXIS_MS))
+    }
 
 /** Shared axis X, pop: the detail slides out toward the end while fading out. */
-private fun sharedAxisPopExit(): ExitTransition =
-    slideOutHorizontally(
-        animationSpec = tween(MOTION_AXIS_MS, easing = FastOutSlowInEasing),
-        targetOffsetX = { it / 4 },
-    ) + fadeOut(tween(MOTION_AXIS_MS))
+private fun sharedAxisPopExit(reducedMotion: Boolean): ExitTransition =
+    if (reducedMotion) {
+        fadeOut(tween(MOTION_QUICK_MS))
+    } else {
+        slideOutHorizontally(
+            animationSpec = tween(MOTION_AXIS_MS, easing = FastOutSlowInEasing),
+            targetOffsetX = { it / 4 },
+        ) + fadeOut(tween(MOTION_AXIS_MS))
+    }
 
 /** The tab switcher rises from the bottom edge. */
-private fun overlayEnter(): EnterTransition =
-    slideInVertically(
-        animationSpec = tween(MOTION_OVERLAY_MS, easing = FastOutSlowInEasing),
-        initialOffsetY = { it / 3 },
-    ) + fadeIn(tween(MOTION_OVERLAY_MS))
+private fun overlayEnter(reducedMotion: Boolean): EnterTransition =
+    if (reducedMotion) {
+        fadeIn(tween(MOTION_FADE_IN_MS))
+    } else {
+        slideInVertically(
+            animationSpec = tween(MOTION_OVERLAY_MS, easing = FastOutSlowInEasing),
+            initialOffsetY = { it / 3 },
+        ) + fadeIn(tween(MOTION_OVERLAY_MS))
+    }
 
 /** The tab switcher settles back down to the bottom edge. */
-private fun overlayExit(): ExitTransition =
-    slideOutVertically(
-        animationSpec = tween(MOTION_OVERLAY_MS, easing = FastOutSlowInEasing),
-        targetOffsetY = { it / 3 },
-    ) + fadeOut(tween(MOTION_OVERLAY_MS))
+private fun overlayExit(reducedMotion: Boolean): ExitTransition =
+    if (reducedMotion) {
+        fadeOut(tween(MOTION_QUICK_MS))
+    } else {
+        slideOutVertically(
+            animationSpec = tween(MOTION_OVERLAY_MS, easing = FastOutSlowInEasing),
+            targetOffsetY = { it / 3 },
+        ) + fadeOut(tween(MOTION_OVERLAY_MS))
+    }
 
 // Routes are stable ids shared by the NavHost, the bottom bar, and the motion rules.
 private const val ROUTE_BROWSER = "browser"

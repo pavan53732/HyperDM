@@ -1,5 +1,7 @@
 package com.hyperdm.app.ui
 
+import android.content.Context
+import android.provider.Settings
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -9,6 +11,9 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 
@@ -92,3 +97,40 @@ val SheetExitSpec: FiniteAnimationSpec<Float> =
 /** Crossfade spec for swapping one piece of content for another in place. */
 val CrossfadeSpec: FiniteAnimationSpec<Float> =
     tween(durationMillis = MotionMediumDurationMillis, easing = MotionStandardEasing)
+
+/**
+ * Reads the system-wide "remove animations" preference.
+ *
+ * Compose already scales its own animation specs by the animator duration scale, but spatial
+ * motion (slides, shared-axis pushes) is still *drawn* at scale 0 for one frame and can look like
+ * a jump. Screens that build their own transitions ask this policy first and fall back to a plain
+ * fade, so nothing moves when the user has asked for no motion.
+ */
+object MotionPolicy {
+
+    /**
+     * True when the system animator duration scale is zero (animations disabled or "Remove
+     * animations" enabled). Any failure reading the setting is treated as "motion allowed" so a
+     * missing or restricted setting never disables animation by accident.
+     */
+    fun isReducedMotion(context: Context): Boolean =
+        try {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) <= 0f
+        } catch (_: Exception) {
+            false
+        }
+}
+
+/**
+ * Snapshot of [MotionPolicy.isReducedMotion] for the current context, remembered per context so
+ * composition does not hit the settings provider on every frame.
+ */
+@Composable
+fun rememberReducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) { MotionPolicy.isReducedMotion(context) }
+}
