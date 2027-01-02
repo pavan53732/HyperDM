@@ -202,10 +202,14 @@ object BrowserModule {
     /**
      * Wave 2 media catalog registry. The cap bounds how many per-tab catalogs stay resident so
      * a long browsing session cannot grow the catalog map without limit.
+     *
+     * Kept deliberately small: a 200+ tab session only ever has a handful of tabs producing
+     * media at once, and each resident catalog holds per-tab detection state. Evicted catalogs
+     * are rebuilt on demand, so a tight cap trades a little recomputation for a bounded heap.
      */
     @Provides
     @Singleton
-    fun mediaCatalogRegistry(): MediaCatalogRegistry = MediaCatalogRegistry(maxCatalogs = 256)
+    fun mediaCatalogRegistry(): MediaCatalogRegistry = MediaCatalogRegistry(maxCatalogs = 64)
 
     /**
      * Wave 2 durable tab store.

@@ -191,27 +191,44 @@ private fun BrowserTabState.toEngineState() = TabEngineState(
  * a released session is reset to `about:blank` (dropping its document) and handed to the
  * next tab. If every pooled session is busy the factory falls back to one temporary
  * session, which the scheduler bounds to the in-flight loads.
+ *
+ * Non-pooled sessions (private and overflow) are additionally capped by [maxOpenSessions]:
+ * once the factory holds that many sessions, the oldest idle pooled renderer — or, failing
+ * that, the oldest non-pooled one — is evicted before a new session is created, so a burst of
+ * hundreds of tabs cannot grow the session count without bound.
  */
 class GeckoTabEngineFactory(
     private val browser: HyperDMBrowser,
     private val poolSize: Int = 6,
+    private val maxOpenSessions: Int = (poolSize * 2).coerceAtLeast(8),
 ) : TabEngineFactory {
 
     private val lock = Any()
     private val idle = ArrayDeque<GeckoBrowserSession>()
     private val pooled = HashSet<GeckoBrowserSession>()
 
+    /**
+     * Non-pooled sessions (private and overflow) in creation order, so the oldest can be
+     * evicted first when the factory is at [maxOpenSessions]. Guarded by [lock].
+     */
+    private val extraSessions = ArrayDeque<GeckoBrowserSession>()
+
     /** Every session this factory owns: leased, idle, private and overflow. */
     private val openSessions = HashSet<GeckoBrowserSession>()
     private var created = 0
 
     override fun create(tabId: String, isPrivate: Boolean): TabEngine {
+        val evicted = ArrayList<GeckoBrowserSession>()
         val session = if (isPrivate) {
             // Private renderers are never pooled: handing one to an ordinary tab (or reusing it
             // for another private tab) would leak private storage across contexts. It is closed
             // instead of reset to about:blank when released (see [release]).
-            browser.createSession("private-$tabId", isPrivate = true).also {
-                synchronized(lock) { openSessions.add(it) }
+            synchronized(lock) {
+                evictForCapacityLocked(evicted)
+                browser.createSession("private-$tabId", isPrivate = true).also {
+                    extraSessions.addLast(it)
+                    openSessions.add(it)
+                }
             }
         } else {
             synchronized(lock) {
@@ -224,10 +241,16 @@ class GeckoTabEngineFactory(
                 } else {
                     null
                 }
-            } ?: browser.createSession("overflow-$tabId").also {
-                synchronized(lock) { openSessions.add(it) }
+            } ?: synchronized(lock) {
+                evictForCapacityLocked(evicted)
+                browser.createSession("overflow-$tabId").also {
+                    extraSessions.addLast(it)
+                    openSessions.add(it)
+                }
             }
         }
+        // Closing is a main-thread engine call, so evicted renderers are closed outside the lock.
+        evicted.forEach { victim -> runCatching { victim.close() } }
 
         return GeckoTabEngine(
             session = session,
@@ -264,16 +287,43 @@ class GeckoTabEngineFactory(
         return drained.size
     }
 
+    /**
+     * Frees one session slot when the factory already holds [maxOpenSessions] sessions.
+     *
+     * An idle pooled renderer is preferred: it is already reset and cheap to recreate later.
+     * Only when nothing is idle is the oldest non-pooled (private or overflow) session evicted.
+     * If every session is a leased pooled one there is nothing safe to close — a live tab owns
+     * it — so the cap is exceeded rather than breaking that tab.
+     *
+     * Victims are appended to [evicted] and closed by the caller outside the lock, because
+     * `GeckoSession.close()` is a main-thread engine call that must not run under the lock.
+     */
+    private fun evictForCapacityLocked(evicted: MutableList<GeckoBrowserSession>) {
+        if (openSessions.size < maxOpenSessions) return
+        val victim = idle.removeFirstOrNull()?.also {
+            pooled.remove(it)
+            created--
+        } ?: extraSessions.removeFirstOrNull()
+        if (victim != null) {
+            openSessions.remove(victim)
+            evicted += victim
+        }
+    }
+
     private fun release(session: GeckoBrowserSession) {
         if (session.isPrivate) {
             // Closing discards the private context and clears its storage; nothing is pooled.
-            synchronized(lock) { openSessions.remove(session) }
+            synchronized(lock) {
+                extraSessions.remove(session)
+                openSessions.remove(session)
+            }
             session.close()
             return
         }
         if (session.state.value.crashed) {
             synchronized(lock) {
                 if (pooled.remove(session)) created--
+                extraSessions.remove(session)
                 openSessions.remove(session)
             }
             session.close()
@@ -282,7 +332,10 @@ class GeckoTabEngineFactory(
         val isPooled = synchronized(lock) { pooled.contains(session) }
         if (!isPooled) {
             // An overflow renderer is not part of the pool budget; never let it idle forever.
-            synchronized(lock) { openSessions.remove(session) }
+            synchronized(lock) {
+                extraSessions.remove(session)
+                openSessions.remove(session)
+            }
             session.close()
             return
         }
