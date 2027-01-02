@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="diagnostics_title">Diagnostics</string>
+    <string name="diagnostics_last_crash_title">Last crash</string>
+    <string name="diagnostics_loading">Checking…</string>
+    <string name="diagnostics_no_crash">No crash recorded</string>
+    <string name="diagnostics_crash_available">Crash report available (%1$d bytes)</string>
+    <string name="diagnostics_local_note">Stored on this device only, with URLs and tokens redacted. Nothing is uploaded.</string>
+    <string name="diagnostics_copy_crash">Copy crash report</string>
+    <string name="diagnostics_clear_crash">Clear</string>
+    <string name="diagnostics_crash_copied">Crash report copied</string>
+    <string name="diagnostics_crash_cleared">Crash report cleared</string>
+</resources>

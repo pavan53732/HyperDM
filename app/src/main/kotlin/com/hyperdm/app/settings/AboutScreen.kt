@@ -1,5 +1,6 @@
 package com.hyperdm.app.settings
 
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,15 +29,18 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,14 +52,19 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hyperdm.app.BuildConfig
 import com.hyperdm.app.R
+import com.hyperdm.app.diagnostics.CrashReportStore
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.app.ui.theme.ThemeSettingsStore
 import com.hyperdm.core.preferences.ThemeMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Local-storage summary. Each line mirrors the durable-record table in
@@ -148,6 +157,7 @@ fun AboutScreen(
                 engineLabel = engineLabel,
             )
 
+            DiagnosticsCard()
 
             LinksCard(
                 onOpenLicenses = {
@@ -480,6 +490,100 @@ private fun LinksCard(onOpenLicenses: (() -> Unit)?) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Diagnostics card: reports whether a redacted crash report from a previous run is stored
+ * locally and lets the user copy or clear it. The file is read off the main thread; nothing is
+ * ever uploaded.
+ */
+@Composable
+private fun DiagnosticsCard() {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    var crashReport by remember(context) { mutableStateOf<String?>(null) }
+    var loaded by remember(context) { mutableStateOf(false) }
+
+    LaunchedEffect(context) {
+        crashReport = withContext(Dispatchers.IO) { CrashReportStore.readLastCrash(context) }
+        loaded = true
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.diagnostics_title),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.semantics { heading() },
+            )
+            FactRow(
+                label = stringResource(R.string.diagnostics_last_crash_title),
+                value = when {
+                    !loaded -> stringResource(R.string.diagnostics_loading)
+                    crashReport == null -> stringResource(R.string.diagnostics_no_crash)
+                    else -> stringResource(
+                        R.string.diagnostics_crash_available,
+                        crashReport.orEmpty().toByteArray(Charsets.UTF_8).size,
+                    )
+                },
+            )
+            Text(
+                text = stringResource(R.string.diagnostics_local_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = {
+                        val report = crashReport ?: return@Button
+                        clipboard.setText(AnnotatedString(report))
+                        Toast.makeText(
+                            context,
+                            R.string.diagnostics_crash_copied,
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                    enabled = crashReport != null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.diagnostics_copy_crash))
+                }
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { CrashReportStore.clearLastCrash(context) }
+                            crashReport = null
+                            Toast.makeText(
+                                context,
+                                R.string.diagnostics_crash_cleared,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                    enabled = crashReport != null,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.diagnostics_clear_crash))
+                }
             }
         }
     }

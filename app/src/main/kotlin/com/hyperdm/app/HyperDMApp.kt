@@ -8,6 +8,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import com.hyperdm.app.browser.TabMemoryPressure
+import com.hyperdm.app.diagnostics.CrashReportStore
 import com.hyperdm.app.downloads.DownloadForegroundService
 import com.hyperdm.browser.manage.SiteControlStore
 import com.hyperdm.downloads.DownloadQueue
@@ -46,6 +47,8 @@ class HyperDMApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Installed first so a crash during the startup hydration below is still captured.
+        CrashReportStore.install(this, BuildConfig.VERSION_NAME)
         // Startup I/O stays off the main thread: the site-control store and the preference
         // cache are hydrated here, then interrupted jobs are reconciled.
         scope.launch {
