@@ -1,6 +1,5 @@
 package com.hyperdm.app.tabs
 
-import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -121,6 +120,7 @@ import com.hyperdm.app.ui.MotionMediumDurationMillis
 import com.hyperdm.app.ui.MotionShortDurationMillis
 import com.hyperdm.app.ui.MotionStandardEasing
 import com.hyperdm.app.ui.SummaryResizeSpec
+import com.hyperdm.app.ui.rememberReducedMotion
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.app.ui.theme.data
 import com.hyperdm.app.ui.theme.dataLabel
@@ -750,25 +750,6 @@ private fun rememberInsertProgress(isNew: Boolean, reducedMotion: Boolean): Floa
         }
     }
     return progress.value
-}
-
-/**
- * True when the system asks for reduced motion (animator duration scale is 0).
- *
- * Compose already scales every [androidx.compose.animation.core.AnimationSpec] duration by that
- * scale, so this only suppresses the insert and FAB springs, which would otherwise snap between
- * two sizes instead of easing.
- */
-@Composable
-private fun rememberReducedMotion(): Boolean {
-    val context = LocalContext.current
-    return remember(context) {
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) == 0f
-    }
 }
 
 /**

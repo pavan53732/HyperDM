@@ -34,6 +34,12 @@ class SegmentedExecutor(
     private val retryPolicy: RetryPolicy = RetryPolicy(),
     private val scheduler: RetryScheduler = RetryScheduler(retryPolicy),
     private val maxConcurrency: Int = DEFAULT_MAX_CONCURRENCY,
+    /**
+     * Optional process-wide budget shared by every executor. A permit is held only while a
+     * segment is actually being fetched, so the number of simultaneous network reads stays
+     * bounded even when several jobs each run their own worker pool.
+     */
+    private val globalSemaphore: Semaphore? = null,
 ) : TransferExecutor {
 
     override suspend fun execute(
@@ -181,7 +187,7 @@ class SegmentedExecutor(
             coroutineScope {
                 rest.forEach { index ->
                     async {
-                        val attempt = semaphore.withPermit {
+                        val attempt = withFetchPermit(semaphore) {
                             fetchWithRetries(
                                 segmented.requests[index],
                                 checkpoint.stagingFile(index),
@@ -264,7 +270,7 @@ class SegmentedExecutor(
                 rest.forEach { item ->
                     async {
                         val staging = stagingFor(checkpoint, item)
-                        val attempt = semaphore.withPermit {
+                        val attempt = withFetchPermit(semaphore) {
                             fetchWithRetries(requestFor(segmented, item), staging)
                         }
                         if (!attempt.success) throw SegmentFailure(item.parentIndex, attempt)
@@ -552,6 +558,21 @@ class SegmentedExecutor(
                 rangeUnsupported = rangeUnsupported,
                 rangeNotSatisfiable = rangeNotSatisfiable,
             )
+        }
+    }
+
+    /**
+     * Runs [block] under the local worker permit and, when configured, the shared global budget.
+     *
+     * Only the fetch itself is wrapped: ordering gates and commits must never be held while
+     * waiting for a global permit, or a job could block its own siblings from progressing.
+     */
+    private suspend fun <T> withFetchPermit(local: Semaphore, block: suspend () -> T): T {
+        val global = globalSemaphore
+        return if (global == null) {
+            local.withPermit { block() }
+        } else {
+            global.withPermit { local.withPermit { block() } }
         }
     }
 

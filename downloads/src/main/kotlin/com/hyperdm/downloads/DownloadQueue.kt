@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -120,6 +121,13 @@ class DownloadQueue(
     private val controls = Mutex()
     private val perJobOptions = ConcurrentHashMap<String, JobRunOptions>()
     private val slots = ConcurrencyGate { effectiveConcurrency().coerceIn(TransferPreferencesModel.MIN_CONCURRENT, TransferPreferencesModel.MAX_CONCURRENT) }
+
+    /**
+     * Process-wide cap on simultaneous segment fetches. Each job's executor has its own worker
+     * pool, so without a shared budget N jobs × M segments could open far more connections than
+     * the shared HTTP client's pool can serve.
+     */
+    private val globalSegmentSemaphore = Semaphore(GLOBAL_MAX_SEGMENTS)
     private val running = mutableMapOf<String, Job>()
     private val retryScheduler = RetryScheduler(retryPolicy)
 
@@ -679,6 +687,7 @@ class DownloadQueue(
                 // Size the worker pool by the plan actually built: a small file may yield
                 // fewer segments than the preference, and idle workers would just add overhead.
                 maxConcurrency = SegmentedExecutor.concurrencyFor(plan.requests.size),
+                globalSemaphore = globalSegmentSemaphore,
             )
         val result = executor.execute(plan, job, file, onProgress)
         if (shouldFallBack(result, checkpoint)) {
@@ -884,6 +893,9 @@ class DownloadQueue(
 
     private companion object {
         const val MAX_RETRY_AFTER_MS = 5 * 60 * 1000L
+
+        /** Maximum simultaneous segment fetches across every running job. */
+        const val GLOBAL_MAX_SEGMENTS = 16
 
         /** Minimum spacing between progress writes to the job store (1.2 s). */
         const val PROGRESS_DB_INTERVAL_NS = 1_200_000_000L

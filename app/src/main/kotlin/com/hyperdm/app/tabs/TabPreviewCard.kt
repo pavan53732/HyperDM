@@ -1,7 +1,6 @@
 package com.hyperdm.app.tabs
 
 import android.net.Uri
-import android.provider.Settings
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -41,13 +40,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hyperdm.app.ui.MotionDecelerateEasing
 import com.hyperdm.app.ui.MotionShortDurationMillis
+import com.hyperdm.app.ui.rememberReducedMotion
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.app.ui.theme.LocalIsDarkTheme
 import com.hyperdm.browser.tabs.TabEntry
@@ -470,23 +469,4 @@ private fun accentFor(host: String): Color {
     for (ch in host) hash = hash * 31 + ch.code
     val hue = ((hash.toLong() and 0x7FFFFFFFL) % 360L).toFloat()
     return Color.hsv(hue = hue, saturation = 0.62f, value = 0.92f)
-}
-
-/**
- * True when the system asks for reduced motion (animator duration scale is 0).
- *
- * Compose already scales every [androidx.compose.animation.core.AnimationSpec] duration by that
- * scale, so this only suppresses the press-scale feedback, which would otherwise snap between
- * two sizes instead of easing.
- */
-@Composable
-private fun rememberReducedMotion(): Boolean {
-    val context = LocalContext.current
-    return remember(context) {
-        Settings.Global.getFloat(
-            context.contentResolver,
-            Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) == 0f
-    }
 }

@@ -59,6 +59,19 @@ class HttpClient(
         .credentialScope()
         .build()
 
+    /**
+     * Transfer variants of [proxyClient] and [directClient]. Derived with `newBuilder()` so they
+     * share the same connection pool, DNS policy and interceptors, and differ only in the read
+     * timeout: a large or slow byte-range segment must not be cut off mid-body the way a probe
+     * should be. Probes and JSON calls keep the shorter timeout through [clientFor].
+     */
+    private val transferProxyClient = proxyClient.newBuilder()
+        .readTimeout(TRANSFER_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
+    private val transferDirectClient = directClient.newBuilder()
+        .readTimeout(TRANSFER_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
+
     private fun OkHttpClient.Builder.applyAddressPolicy(blockPrivate: Boolean): OkHttpClient.Builder =
         if (blockPrivate) {
             dns(PublicOnlyDns)
@@ -84,6 +97,10 @@ class HttpClient(
     }
 
     private fun clientFor(ctx: RequestContext): OkHttpClient = if (ctx.useProxy) proxyClient else directClient
+
+    /** Client for body transfers: same policy as [clientFor], with the longer read timeout. */
+    private fun transferClientFor(ctx: RequestContext): OkHttpClient =
+        if (ctx.useProxy) transferProxyClient else transferDirectClient
 
     data class ProbeResult(
         val code: Int,
@@ -155,7 +172,7 @@ class HttpClient(
         } else if (offset > 0 && validator != null) {
             builder.header("Range", "bytes=$offset-").header("If-Range", validator)
         }
-        val call = clientFor(ctx).newCall(builder.build())
+        val call = transferClientFor(ctx).newCall(builder.build())
         val cancelCall = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
@@ -213,6 +230,9 @@ class HttpClient(
 
     companion object {
         const val DEFAULT_PROBE_BYTES = 64_000L
+
+        /** Read timeout for body transfers, in seconds; probes keep the client's shorter one. */
+        private const val TRANSFER_READ_TIMEOUT_SECONDS = 60L
     }
 }
 
