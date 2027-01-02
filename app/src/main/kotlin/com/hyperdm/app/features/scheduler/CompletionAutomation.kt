@@ -1,6 +1,7 @@
 package com.hyperdm.app.features.scheduler
 
 import com.hyperdm.downloads.DownloadJob
+import kotlinx.coroutines.CancellationException
 
 data class CompletionAutomationOptions(
     val renameTo: String? = null,
@@ -33,6 +34,8 @@ class CompletionAutomation(
             }
             if (current != job) save(current)
             if (options.removeLink) remove(job.id)
+        } catch (c: CancellationException) {
+            throw c
         } catch (_: Exception) {
             return CompletionResult.RetainedForRetry
         }

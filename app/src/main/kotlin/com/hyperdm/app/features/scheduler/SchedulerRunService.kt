@@ -24,6 +24,7 @@ import com.hyperdm.downloads.DownloadQueue
 import com.hyperdm.downloads.DownloadState
 import com.hyperdm.downloads.JobRunOptions
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -61,6 +62,8 @@ class SchedulerRunService : Service() {
             try {
                 runCatching { store.rescheduleAll() }
                 runDispatcher()
+            } catch (c: CancellationException) {
+                throw c
             } catch (_: Exception) {
                 // Failed enqueues are retried by the bounded schedule or stay persisted.
             } finally {
