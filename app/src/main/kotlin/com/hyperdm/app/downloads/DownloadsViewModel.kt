@@ -326,6 +326,8 @@ class DownloadsViewModel @Inject constructor(
         // restriction), so a failure here must not surface as "could not add".
         try {
             DownloadForegroundService.start(application)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // The in-process queue continues; the notification is best effort.
         }
