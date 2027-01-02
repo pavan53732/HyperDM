@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -75,13 +76,24 @@ internal suspend fun loadDownloadThumbnail(
     val key = cacheKey(pathOrUri)
     DownloadThumbnailCache.get(key)?.let { return@withContext it }
 
-    val bitmap = runCatching {
+    val bitmap = try {
         when (thumbnailKindFor(fileName, pathOrUri)) {
             ThumbnailKind.VIDEO -> decodeVideoFrame(context, pathOrUri)
             ThumbnailKind.IMAGE -> decodeImage(context, pathOrUri)
             ThumbnailKind.UNSUPPORTED -> null
         }
-    }.getOrNull() ?: return@withContext null
+    } catch (e: CancellationException) {
+        // Never swallow cancellation: the caller's scope is going away, not the file.
+        throw e
+    } catch (e: Exception) {
+        // Unreadable file, revoked Uri or a decoder failure: no poster is a valid outcome.
+        null
+    } catch (e: OutOfMemoryError) {
+        // A poster is never worth crashing the process for.
+        null
+    }
+
+    if (bitmap == null) return@withContext null
 
     DownloadThumbnailCache.put(key, bitmap)
     bitmap
@@ -167,8 +179,14 @@ private fun decodeVideoFrame(context: Context, pathOrUri: String): Bitmap? {
             ?: retriever.frameAtTime
             ?: return null
         scaleToThumbnail(frame)
-    } catch (e: RuntimeException) {
+    } catch (e: CancellationException) {
+        // Never swallow cancellation: the caller's scope is going away, not the file.
+        throw e
+    } catch (e: Exception) {
         // Corrupt container, unsupported codec or a revoked Uri: no poster is a valid outcome.
+        null
+    } catch (e: OutOfMemoryError) {
+        // A poster is never worth crashing the process for.
         null
     } finally {
         runCatching { retriever.release() }
