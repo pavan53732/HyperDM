@@ -167,6 +167,9 @@ class CoreHttpDataSource(
 
         val openedResponse = try {
             runBlocking { started.await() }
+        } catch (c: CancellationException) {
+            close()
+            throw c
         } catch (failure: Throwable) {
             close()
             throw (failure as? IOException) ?: IOException("Preview request failed", failure)
@@ -299,6 +302,10 @@ fun MediaPreview(
         try {
             player.setMediaItem(MediaItem.fromUri(source.url))
             player.prepare()
+        } catch (c: CancellationException) {
+            // CancellationException is a RuntimeException: leaving the effect must not be
+            // reported as an unsupported source.
+            throw c
         } catch (failure: RuntimeException) {
             // An unsupported source type (for example a manifest whose module is not present)
             // returns control to the sheet instead of crashing the preview.

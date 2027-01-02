@@ -46,6 +46,7 @@ import com.hyperdm.browser.tabs.GeckoTabEngine
 import com.hyperdm.browser.tabs.TabManager
 import com.hyperdm.media.MediaCatalogRegistry
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -122,6 +123,8 @@ class ClearBrowsingDataViewModel @Inject constructor(
                         }
                     }
                     cleared += ClearKind.HISTORY
+                } catch (c: CancellationException) {
+                    throw c
                 } catch (e: Exception) {
                     error = e.message
                 }
@@ -149,6 +152,8 @@ class ClearBrowsingDataViewModel @Inject constructor(
                     cleared += geckoKinds
                     // Cached/site data can invalidate the media the catalogs still hold.
                     catalogs.prune(emptySet())
+                } catch (c: CancellationException) {
+                    throw c
                 } catch (e: Exception) {
                     error = e.message
                 }

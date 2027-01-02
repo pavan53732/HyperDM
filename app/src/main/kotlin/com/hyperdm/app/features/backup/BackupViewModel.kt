@@ -41,6 +41,7 @@ import com.hyperdm.storage.savedpages.SavedPage
 import com.hyperdm.storage.savedpages.SavedPageFilenamePolicy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -309,6 +310,8 @@ class BackupViewModel @Inject constructor(
             try {
                 val location = dest.write(fileName, result.bytes, isAutomatic = false)
                 setBackupResultStatus(result, location)
+            } catch (c: CancellationException) {
+                throw c
             } catch (_: Exception) {
                 _ui.value = _ui.value.copy(status = BackupUiStatus.Error(BackupErrorKind.IO_FAILED))
             }
@@ -399,6 +402,8 @@ class BackupViewModel @Inject constructor(
                     _ui.value = _ui.value.copy(status = BackupUiStatus.Error(BackupErrorKind.UNSUPPORTED_FILE))
                 }
             }
+        } catch (c: CancellationException) {
+            throw c
         } catch (_: Exception) {
             _ui.value = _ui.value.copy(status = BackupUiStatus.Error(BackupErrorKind.UNSUPPORTED_FILE))
         }
@@ -615,6 +620,8 @@ class BackupViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 block()
+            } catch (c: CancellationException) {
+                throw c
             } catch (_: Exception) {
                 _ui.value = _ui.value.copy(status = BackupUiStatus.Error(BackupErrorKind.IO_FAILED))
             } finally {

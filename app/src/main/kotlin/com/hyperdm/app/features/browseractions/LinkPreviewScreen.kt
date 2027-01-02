@@ -101,6 +101,7 @@ import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.core.network.HttpClient
 import com.hyperdm.core.network.RequestContext
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -132,6 +133,8 @@ class LinkPreviewViewModel @Inject constructor(
                 val bytes = readLimited(stream, MAX_IMAGE_BYTES)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             }
+        } catch (c: CancellationException) {
+            throw c
         } catch (_: Exception) {
             null
         }
@@ -159,6 +162,8 @@ class LinkPreviewViewModel @Inject constructor(
                     } ?: response.header("Content-Length")?.toLongOrNull(),
                 )
             }
+        } catch (c: CancellationException) {
+            throw c
         } catch (_: Exception) {
             LinkPreviewMetadata(fileName = LinkFileNameResolver.fromUrl(url))
         }
