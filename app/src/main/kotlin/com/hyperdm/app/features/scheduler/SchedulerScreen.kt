@@ -2,7 +2,6 @@ package com.hyperdm.app.features.scheduler
 
 import android.app.AlarmManager
 import android.os.Build
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +33,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -122,6 +123,7 @@ fun SchedulerScreen(
     val automation by viewModel.automationSettings.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var url by remember { mutableStateOf("") }
     var fileName by remember { mutableStateOf("") }
@@ -163,12 +165,17 @@ fun SchedulerScreen(
             if (kept) {
                 viewModel.setMoveTreeUri(uri.toString())
             } else {
-                Toast.makeText(context, R.string.scheduler2_folder_access_failed, Toast.LENGTH_SHORT).show()
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.scheduler2_folder_access_failed),
+                    )
+                }
             }
         }
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.scheduler_title)) },

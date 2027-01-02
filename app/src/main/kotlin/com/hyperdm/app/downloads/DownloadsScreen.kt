@@ -1,7 +1,6 @@
 package com.hyperdm.app.downloads
 
 import android.content.Intent
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -211,11 +210,11 @@ fun DownloadsScreen(
             if (persisted) {
                 viewModel.setDestination(uri.toString())
             } else {
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.downloads_folder_access_failed),
-                    Toast.LENGTH_SHORT,
-                ).show()
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.downloads_folder_access_failed),
+                    )
+                }
             }
         }
     }
@@ -328,11 +327,11 @@ fun DownloadsScreen(
                                         links.joinToString("\n"),
                                     ),
                                 )
-                                Toast.makeText(
-                                    context,
-                                    R.string.downloads_selection_copied,
-                                    Toast.LENGTH_SHORT,
-                                ).show()
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        context.getString(R.string.downloads_selection_copied),
+                                    )
+                                }
                             }
                             selectedIds = emptySet()
                         }
@@ -469,11 +468,11 @@ fun DownloadsScreen(
                             ?.trim()
                             .orEmpty()
                         if (text.isEmpty()) {
-                            Toast.makeText(
-                                context,
-                                R.string.downloads_clipboard_empty,
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    context.getString(R.string.downloads_clipboard_empty),
+                                )
+                            }
                         } else {
                             prefilledUrl = text
                             showAddLink = true
@@ -755,11 +754,11 @@ fun DownloadsScreen(
                     }
                     if (added > 0) {
                         if (urls.size > 1) {
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.downloads_batch_added, added),
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    context.getString(R.string.downloads_batch_added, added),
+                                )
+                            }
                         }
                         showAddLink = false
                         prefilledUrl = ""
@@ -768,11 +767,11 @@ fun DownloadsScreen(
                         editorDocumentId = null
                         moveAfterDownload = false
                     } else if (duplicatePrompt == null) {
-                        Toast.makeText(
-                            context,
-                            addError ?: context.getString(R.string.downloads_add_failed),
-                            Toast.LENGTH_LONG,
-                        ).show()
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                addError ?: context.getString(R.string.downloads_add_failed),
+                            )
+                        }
                     }
                     added > 0
                 }
@@ -787,11 +786,11 @@ fun DownloadsScreen(
             onImport = { links ->
                 val added = viewModel.addLinks(links, null, null, false, options)
                 if (added > 0) {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.downloads_batch_added, added),
-                        Toast.LENGTH_SHORT,
-                    ).show()
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            context.getString(R.string.downloads_batch_added, added),
+                        )
+                    }
                 }
                 added > 0
             },

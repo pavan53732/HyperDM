@@ -1,6 +1,5 @@
 package com.hyperdm.app.features.linkgrabber
 
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -48,6 +47,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -59,6 +60,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,6 +81,7 @@ import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /**
  * Link Grabber (2.6.14–2.6.18, 2.6.25, 2.6.29).
@@ -118,11 +121,13 @@ fun LinkGrabberScreen(
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var showSaveOptions by rememberSaveable { mutableStateOf(false) }
     var overflowOpen by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     val noticeMessage = notice?.let { stringResource(it) }
     LaunchedEffect(notice) {
         if (noticeMessage != null) {
-            Toast.makeText(context, noticeMessage, Toast.LENGTH_SHORT).show()
+            snackbarHostState.showSnackbar(noticeMessage)
             viewModel.consumeNotice()
         }
     }
@@ -138,11 +143,18 @@ fun LinkGrabberScreen(
                 stream.write(pendingExportText.toByteArray(Charsets.UTF_8))
             } ?: error("no stream")
         }.isSuccess
-        if (!ok) Toast.makeText(context, R.string.wave9_grabber_export_failed, Toast.LENGTH_SHORT).show()
+        if (!ok) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    context.getString(R.string.wave9_grabber_export_failed),
+                )
+            }
+        }
         pendingExportText = ""
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
@@ -189,7 +201,11 @@ fun LinkGrabberScreen(
                                 onClick = {
                                     overflowOpen = false
                                     clipboard.setText(AnnotatedString(viewModel.exportLinksText(onlySelected = selected.isNotEmpty())))
-                                    Toast.makeText(context, R.string.wave9_grabber_copied, Toast.LENGTH_SHORT).show()
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            context.getString(R.string.wave9_grabber_copied),
+                                        )
+                                    }
                                 },
                             )
                             DropdownMenuItem(

@@ -1,6 +1,5 @@
 package com.hyperdm.app.settings
 
-import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +30,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -109,6 +110,7 @@ fun AboutScreen(
     var copiedAbout by remember { mutableStateOf(false) }
     val themeStore = remember(context) { ThemeSettingsStore.of(context) }
     val themeState by themeStore.state.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     val resolvedVersion = versionLabel.ifBlank { stringResource(R.string.app_name) }
     val resolvedBuildType = buildTypeLabel.ifBlank {
@@ -118,6 +120,7 @@ fun AboutScreen(
         )
     }
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.about_title)) },
@@ -157,7 +160,7 @@ fun AboutScreen(
                 engineLabel = engineLabel,
             )
 
-            DiagnosticsCard()
+            DiagnosticsCard(snackbarHostState = snackbarHostState)
 
             LinksCard(
                 onOpenLicenses = {
@@ -501,7 +504,7 @@ private fun LinksCard(onOpenLicenses: (() -> Unit)?) {
  * ever uploaded.
  */
 @Composable
-private fun DiagnosticsCard() {
+private fun DiagnosticsCard(snackbarHostState: SnackbarHostState) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
@@ -552,11 +555,11 @@ private fun DiagnosticsCard() {
                     onClick = {
                         val report = crashReport ?: return@Button
                         clipboard.setText(AnnotatedString(report))
-                        Toast.makeText(
-                            context,
-                            R.string.diagnostics_crash_copied,
-                            Toast.LENGTH_SHORT,
-                        ).show()
+                        scope.launch {
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.diagnostics_crash_copied),
+                            )
+                        }
                     },
                     enabled = crashReport != null,
                     modifier = Modifier
@@ -570,11 +573,9 @@ private fun DiagnosticsCard() {
                         scope.launch {
                             withContext(Dispatchers.IO) { CrashReportStore.clearLastCrash(context) }
                             crashReport = null
-                            Toast.makeText(
-                                context,
-                                R.string.diagnostics_crash_cleared,
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                            snackbarHostState.showSnackbar(
+                                context.getString(R.string.diagnostics_crash_cleared),
+                            )
                         }
                     },
                     enabled = crashReport != null,
