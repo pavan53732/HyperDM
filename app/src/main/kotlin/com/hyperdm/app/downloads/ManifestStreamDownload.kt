@@ -111,10 +111,11 @@ internal suspend fun assembleManifestStream(
                     ),
                     maxBytes = 16,
                 )
-                if (response.code !in 200..299 || response.bytes?.size != 16) {
+                val keyBytes = response.bytes
+                if (response.code !in 200..299 || keyBytes == null || keyBytes.size != 16) {
                     throw java.io.IOException("Invalid AES-128 key response")
                 }
-                response.bytes!!
+                keyBytes
             }
             val decrypted = Aes128SegmentDecryptor.decrypt(
                 incoming.readBytes(),
@@ -241,10 +242,13 @@ private class WorkBuilder {
                 key,
                 SegmentRequest(init.uri, init.byteRange?.offset, init.byteRange?.length),
             )
-            plan.initSegment?.key?.takeIf { it.method == "AES-128" && it.uri != null }?.let { keyInfo ->
-                // An encrypted MAP has no independent media sequence: RFC 8216 uses the active
-                // IV, or the sequence of the init's own segment (normally the first segment).
-                decryption[key] = SegmentEncryption(keyInfo.uri!!, keyInfo.iv, plan.mediaSequence)
+            plan.initSegment?.key?.let { keyInfo ->
+                val keyUri = keyInfo.uri
+                if (keyInfo.method == "AES-128" && keyUri != null) {
+                    // An encrypted MAP has no independent media sequence: RFC 8216 uses the active
+                    // IV, or the sequence of the init's own segment (normally the first segment).
+                    decryption[key] = SegmentEncryption(keyUri, keyInfo.iv, plan.mediaSequence)
+                }
             }
             key
         }
@@ -255,12 +259,15 @@ private class WorkBuilder {
                 SegmentRequest(segment.uri, segment.byteRange?.offset, segment.byteRange?.length),
             )
             mediaKeys += key
-            segment.key?.takeIf { it.method == "AES-128" && it.uri != null }?.let { keyInfo ->
-                decryption[key] = SegmentEncryption(
-                    keyInfo.uri!!,
-                    keyInfo.iv,
-                    plan.mediaSequence + segment.index,
-                )
+            segment.key?.let { keyInfo ->
+                val keyUri = keyInfo.uri
+                if (keyInfo.method == "AES-128" && keyUri != null) {
+                    decryption[key] = SegmentEncryption(
+                        keyUri,
+                        keyInfo.iv,
+                        plan.mediaSequence + segment.index,
+                    )
+                }
             }
             key
         }

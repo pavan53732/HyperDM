@@ -334,8 +334,9 @@ class TabTranslationStateMachine(
         activeRequestId = null
         pendingProviderId = null
         activeBlocks = emptyList()
+        val previous = previousTranslated
         stateValue = when {
-            appliedOnPage && previousTranslated != null -> previousTranslated!!
+            appliedOnPage && previous != null -> previous
             appliedOnPage -> PageTranslationState.Failed(
                 requestId = null,
                 failure = translationFailure(TranslationFailureKind.PROVIDER_FAILED),

@@ -249,8 +249,10 @@ class MegaResolver(
 
         val finalTree = if (restrictedById.isEmpty()) tree else markRestricted(tree, restrictedById)
         val skipped = finalTree.flatten()
-            .filter { it.isFile && it.restriction != null }
-            .map { CloudSkippedItem(node = it, reason = it.restriction!!) }
+            .mapNotNull { node ->
+                val reason = node.restriction
+                if (node.isFile && reason != null) CloudSkippedItem(node = node, reason = reason) else null
+            }
             .sortedBy { it.node.id }
 
         val usedPaths = HashSet<String>()

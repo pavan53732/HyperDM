@@ -220,9 +220,7 @@ class VaultLockManager(
         refreshLocked(now)
         val current = config ?: return VaultLockResult.NotInitialized
         if (!current.pinEnabled) return VaultLockResult.PinNotConfigured
-        if (isLockedOutLocked(current, now)) {
-            return VaultLockResult.LockedOut(current.lockoutUntilEpochMillis!!)
-        }
+        activeLockoutUntil(current, now)?.let { return VaultLockResult.LockedOut(it) }
         if (!verifyPinLocked(currentPin, current)) {
             return registerFailedPinLocked(now, current)
         }
@@ -260,9 +258,7 @@ class VaultLockManager(
         refreshLocked(now)
         val current = config ?: return VaultLockResult.NotInitialized
         if (!current.pinEnabled) return VaultLockResult.PinNotConfigured
-        if (isLockedOutLocked(current, now)) {
-            return VaultLockResult.LockedOut(current.lockoutUntilEpochMillis!!)
-        }
+        activeLockoutUntil(current, now)?.let { return VaultLockResult.LockedOut(it) }
         if (!verifyPinLocked(currentPin, current)) {
             return registerFailedPinLocked(now, current)
         }
@@ -416,9 +412,7 @@ class VaultLockManager(
         val current = config ?: return VaultLockResult.NotInitialized
         if (!current.pinEnabled) return VaultLockResult.PinNotConfigured
         session?.let { return VaultLockResult.Unlocked(it.method, it.unlockedAtEpochMillis) }
-        if (isLockedOutLocked(current, now)) {
-            return VaultLockResult.LockedOut(current.lockoutUntilEpochMillis!!)
-        }
+        activeLockoutUntil(current, now)?.let { return VaultLockResult.LockedOut(it) }
         if (!verifyPinLocked(pin, current)) {
             return registerFailedPinLocked(now, current)
         }
@@ -444,9 +438,7 @@ class VaultLockManager(
             val current = config ?: return VaultLockResult.NotInitialized
             if (!current.biometricEnabled) return VaultLockResult.BiometricNotEnabled
             session?.let { return VaultLockResult.Unlocked(it.method, it.unlockedAtEpochMillis) }
-            if (isLockedOutLocked(current, now)) {
-                return VaultLockResult.LockedOut(current.lockoutUntilEpochMillis!!)
-            }
+            activeLockoutUntil(current, now)?.let { return VaultLockResult.LockedOut(it) }
             if (authenticator == null || !authenticator.isAvailable()) {
                 return VaultLockResult.BiometricUnavailable
             }
@@ -465,9 +457,7 @@ class VaultLockManager(
             val current = config ?: return VaultLockResult.NotInitialized
             if (!current.biometricEnabled) return VaultLockResult.BiometricNotEnabled
             session?.let { return VaultLockResult.Unlocked(it.method, it.unlockedAtEpochMillis) }
-            if (isLockedOutLocked(current, now)) {
-                return VaultLockResult.LockedOut(current.lockoutUntilEpochMillis!!)
-            }
+            activeLockoutUntil(current, now)?.let { return VaultLockResult.LockedOut(it) }
             val reset = current.copy(failedPinAttempts = 0, lockoutUntilEpochMillis = null, lockoutStage = 0)
             applyConfig(reset)
             session = Session(method = VaultUnlockMethod.BIOMETRIC, unlockedAtEpochMillis = now)
@@ -489,9 +479,8 @@ class VaultLockManager(
             val now = clock()
             refreshLocked(now)
             val current = config
-            if (current != null && isLockedOutLocked(current, now)) {
-                return VaultLockResult.LockedOut(current.lockoutUntilEpochMillis!!)
-            }
+            val lockoutUntil = current?.let { activeLockoutUntil(it, now) }
+            if (lockoutUntil != null) return VaultLockResult.LockedOut(lockoutUntil)
             if (authenticator == null || !authenticator.isAvailable()) {
                 return VaultLockResult.BiometricUnavailable
             }
@@ -502,9 +491,8 @@ class VaultLockManager(
                 val now = clock()
                 refreshLocked(now)
                 val current = config
-                if (current != null && isLockedOutLocked(current, now)) {
-                    return VaultLockResult.LockedOut(current.lockoutUntilEpochMillis!!)
-                }
+                val lockoutUntil = current?.let { activeLockoutUntil(it, now) }
+                if (lockoutUntil != null) return VaultLockResult.LockedOut(lockoutUntil)
                 if (current != null && session == null) {
                     val reset = current.copy(failedPinAttempts = 0, lockoutUntilEpochMillis = null, lockoutStage = 0)
                     applyConfig(reset)
@@ -525,9 +513,13 @@ class VaultLockManager(
         return pinHasher.verify(pin, salt, hash, current.pinHashIterations)
     }
 
-    private fun isLockedOutLocked(current: VaultLockConfig, now: Long): Boolean {
-        val until = current.lockoutUntilEpochMillis ?: return false
-        return now < until
+    /**
+     * Lockout end when the vault is still locked out at [now], or `null` when no lockout is active.
+     * Boundary: `null` at `now == lockoutUntilEpochMillis` (the lockout has expired).
+     */
+    private fun activeLockoutUntil(current: VaultLockConfig, now: Long): Long? {
+        val until = current.lockoutUntilEpochMillis ?: return null
+        return until.takeIf { now < it }
     }
 
     /**

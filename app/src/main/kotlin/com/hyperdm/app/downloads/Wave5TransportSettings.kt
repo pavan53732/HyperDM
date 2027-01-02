@@ -149,9 +149,10 @@ fun DailyDataBudgetSettings(
             TransferDisplayPolicy.formatBytes(decision.usedBytes),
             limitLabel,
         ))
-        if (decision.progress != null) {
+        val progress = decision.progress
+        if (progress != null) {
             LinearProgressIndicator(
-                progress = { decision.progress!!.toFloat() },
+                progress = { progress.toFloat() },
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(stringResource(

@@ -321,8 +321,10 @@ class DropboxResolver(
             is CloudResult.Success -> listed.value
         }
         val skipped = tree.flatten()
-            .filter { it.isFile && it.restriction != null }
-            .map { CloudSkippedItem(node = it, reason = it.restriction!!) }
+            .mapNotNull { node ->
+                val reason = node.restriction
+                if (node.isFile && reason != null) CloudSkippedItem(node = node, reason = reason) else null
+            }
             .sortedBy { it.node.id }
         val archiveFileName = archiveNameFor(tree.name)
         // Dropbox serves a shared folder link with `dl=1` as a ZIP of the whole folder, so the

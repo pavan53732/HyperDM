@@ -102,9 +102,9 @@ object ReaderSanitizer {
                 }
                 appendLimited(sb, "<$tag", maxChars)
                 if (tag == "a") {
-                    val href = node.attr("href")
-                    if (isSafeHref(href)) {
-                        appendLimited(sb, " href=\"${escapeAttribute(href!!.trim())}\"", maxChars)
+                    val href = node.attr("href")?.trim()
+                    if (href != null && isSafeHref(href)) {
+                        appendLimited(sb, " href=\"${escapeAttribute(href)}\"", maxChars)
                     }
                 }
                 appendLimited(sb, ">", maxChars)

@@ -87,9 +87,9 @@ class AiRankingViewModel @Inject constructor(
     private suspend fun load() {
         val saved = provider.current()
         savedCredential = saved.credential
-        val verified = saved.config.verifiedFingerprint != null && provider.savedIsVerified()
-        val verifiedRevision = if (verified) {
-            AiRankingRevision(saved.config.baseUrl, saved.config.modelId, saved.config.verifiedFingerprint!!)
+        val fingerprint = saved.config.verifiedFingerprint
+        val verifiedRevision = if (fingerprint != null && provider.savedIsVerified()) {
+            AiRankingRevision(saved.config.baseUrl, saved.config.modelId, fingerprint)
         } else null
         lastVerifiedRevision = verifiedRevision
         _ui.value = AiRankingUiState(

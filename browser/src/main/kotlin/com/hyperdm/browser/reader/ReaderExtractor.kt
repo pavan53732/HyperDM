@@ -168,10 +168,8 @@ object ReaderExtractor {
             }
         }
 
-        meta.title = ogTitle ?: twitterTitle ?: documentTitle
-        if (meta.title != null && meta.title!!.length > MAX_TITLE_CHARS) {
-            meta.title = meta.title!!.take(MAX_TITLE_CHARS)
-        }
+        val title = ogTitle ?: twitterTitle ?: documentTitle
+        meta.title = title?.let { if (it.length > MAX_TITLE_CHARS) it.take(MAX_TITLE_CHARS) else it }
         meta.byline = firstAuthorAttr ?: firstAuthorText
         meta.siteName = siteName ?: hostOf(baseUrl)
         meta.publishedTime = published ?: firstTimeAttr ?: firstTimeText
@@ -397,9 +395,9 @@ object ReaderExtractor {
                     val open = buildString {
                         append('<').append(tag)
                         if (tag == "a") {
-                            val href = child.attr("href")
-                            if (ReaderSanitizer.isSafeHref(href)) {
-                                append(" href=\"").append(ReaderSanitizer.escapeAttribute(href!!.trim())).append('"')
+                            val href = child.attr("href")?.trim()
+                            if (href != null && ReaderSanitizer.isSafeHref(href)) {
+                                append(" href=\"").append(ReaderSanitizer.escapeAttribute(href)).append('"')
                             }
                         }
                         append('>')
