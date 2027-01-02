@@ -259,7 +259,7 @@ class DownloadQueue(
             if (latest.state in pauseableStates && latest.state != DownloadState.FINALIZING) {
                 repo.upsert(
                     latest.transition(DownloadState.PAUSED).copy(
-                        downloadedBytes = transferBytes(id),
+                        downloadedBytes = transferBytes(latest),
                         errorReason = null,
                     ),
                 )
@@ -368,7 +368,7 @@ class DownloadQueue(
                     else -> {
                         repo.upsert(
                             job.transition(DownloadState.PAUSED).copy(
-                                downloadedBytes = transferBytes(job.id),
+                                downloadedBytes = transferBytes(job),
                                 publishedUri = null,
                             ),
                         )
@@ -377,7 +377,7 @@ class DownloadQueue(
             } else {
                 repo.upsert(
                     job.transition(DownloadState.PAUSED).copy(
-                        downloadedBytes = transferBytes(job.id),
+                        downloadedBytes = transferBytes(job),
                         publishedUri = null,
                     ),
                 )
@@ -405,7 +405,7 @@ class DownloadQueue(
         }
         attempts.remove(job.id)
         val queued = job.transition(DownloadState.QUEUED).copy(
-            downloadedBytes = transferBytes(job.id),
+            downloadedBytes = transferBytes(job),
             errorReason = null,
         )
         if (prefs.effective(job).wifiOnly && !networkStatus.isUnmetered()) {
@@ -413,7 +413,7 @@ class DownloadQueue(
             // a later network change find it again after a restart.
             repo.upsert(
                 queued.transition(DownloadState.HELD)
-                    .copy(downloadedBytes = transferBytes(job.id), errorReason = WAITING_FOR_WIFI),
+                    .copy(downloadedBytes = transferBytes(job), errorReason = WAITING_FOR_WIFI),
             )
             clearJobOptionsLocked(job.id)
             return
@@ -485,7 +485,7 @@ class DownloadQueue(
 
     private suspend fun execute(job: DownloadJob) {
         val file = partial(job.id)
-        var current = job.transition(DownloadState.RUNNING).copy(downloadedBytes = transferBytes(job.id))
+        var current = job.transition(DownloadState.RUNNING).copy(downloadedBytes = transferBytes(job))
         repo.upsert(current)
         if (manifestTransferHook != null) {
             val originalFileName = current.fileName
@@ -604,7 +604,7 @@ class DownloadQueue(
                         if (latest.state != DownloadState.RETRY_PENDING) return // paused/cancelled meanwhile
                         current = latest.transition(DownloadState.QUEUED).copy(
                             errorReason = null,
-                            downloadedBytes = file.length(),
+                            downloadedBytes = transferBytes(latest),
                         )
                         repo.upsert(current)
                         current = current.transition(DownloadState.RUNNING)
@@ -774,7 +774,7 @@ class DownloadQueue(
 
     private suspend fun fail(job: DownloadJob, file: File, state: DownloadState, reason: String) {
         diagnostics.record("queue", "job failed (${state.name}): $reason")
-        repo.upsert(job.transition(state).copy(downloadedBytes = transferBytes(job.id), errorReason = reason))
+        repo.upsert(job.transition(state).copy(downloadedBytes = transferBytes(job), errorReason = reason))
         clearJobOptionsLocked(job.id)
     }
 
@@ -799,15 +799,39 @@ class DownloadQueue(
 
     private fun partial(id: String) = File(tempDir, "$id.part")
 
-    private fun transferBytes(id: String): Long {
+    private fun transferBytes(job: DownloadJob): Long {
         // A byte-range transfer writes each part at its own offset, so the partial file reaches
         // its full length as soon as the highest part lands, even while earlier parts are still
         // missing. The live counter reported by the running transfer is the only accurate value.
-        liveProgressBytes[id]?.let { return it }
+        liveProgressBytes[job.id]?.let { return it }
+        // After a restart or a retry nothing is live: the checkpoint is the only record of which
+        // parts actually landed, so its completed segments are the honest byte count.
+        segmentedCompletedBytes(job)?.let { return it }
         return maxOf(
-            partial(id).length(),
-            File(tempDir, "$id.parts").walkBottomUp().filter { it.isFile }.sumOf { it.length() },
+            partial(job.id).length(),
+            File(tempDir, "${job.id}.parts").walkBottomUp().filter { it.isFile }.sumOf { it.length() },
         )
+    }
+
+    /**
+     * Bytes committed by a byte-range segmented transfer, read from its checkpoint, or null when
+     * the job is not segmented or the checkpoint belongs to a different plan.
+     *
+     * The partial file of a byte-range transfer is sparse: its length jumps to the full size as
+     * soon as the highest part lands, so it overstates progress while earlier parts are missing.
+     * Summing the lengths of the segments the checkpoint records is the only accurate value.
+     */
+    private fun segmentedCompletedBytes(job: DownloadJob): Long? {
+        val segments = prefs.effective(job).segments
+        if (segments <= 1 || job.totalBytes <= 0) return null
+        val plan = segmentedPlan(job, segments)
+        val checkpoint = SegmentCheckpoint(partial(job.id))
+        // Indices only describe the same bytes for the same plan; a checkpoint written for
+        // another plan (or by a manifest transfer) must not be read as byte-range progress.
+        if (checkpoint.planSignature() != "${job.totalBytes}/${plan.requests.size}") return null
+        val completed = checkpoint.completedSegments()
+        if (completed.isEmpty()) return null
+        return completed.sumOf { plan.requests.getOrNull(it)?.byteRangeLength ?: 0L }
     }
 
     private fun removePartial(id: String) {

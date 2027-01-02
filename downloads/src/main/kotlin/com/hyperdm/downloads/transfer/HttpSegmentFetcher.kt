@@ -84,6 +84,12 @@ class HttpSegmentFetcher(
         expectedLength: Long?,
         ranged: Boolean,
     ): SegmentFetchOutcome {
+        // A segment is stored verbatim, so a compressed body would corrupt the output, and an
+        // HTML login or error page must never be appended as media. Reject both before a single
+        // byte reaches the target file.
+        if (!response.isIdentityEncoded() || !response.isMedia()) {
+            return SegmentFetchOutcome(false, FailureClass.PERMANENT)
+        }
         val body = response.body ?: return SegmentFetchOutcome(false, FailureClass.PERMANENT)
         val range = if (ranged) ResumeValidator.parseContentRange(response.header("Content-Range")) else null
         // A ranged response must describe exactly the range that was asked for; otherwise the
@@ -119,6 +125,28 @@ class HttpSegmentFetcher(
             return SegmentFetchOutcome(false, FailureClass.PERMANENT)
         }
         return SegmentFetchOutcome(true, bytesTransferred = written)
+    }
+
+    /** True when the body is raw bytes: no Content-Encoding, or an explicit `identity`. */
+    private fun Response.isIdentityEncoded(): Boolean {
+        val encoding = header("Content-Encoding")?.trim().orEmpty()
+        return encoding.isEmpty() || encoding.equals("identity", ignoreCase = true)
+    }
+
+    /**
+     * True when the response looks like a downloadable payload rather than an HTML error or
+     * login page. Every non-HTML content type is accepted; a missing Content-Type is allowed
+     * because many CDNs omit it for direct file links.
+     */
+    private fun Response.isMedia(): Boolean {
+        val type = header("Content-Type")?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        if (type.isEmpty()) return true
+        return type !in HTML_CONTENT_TYPES
+    }
+
+    private companion object {
+        /** Content types that indicate an HTML error or login page rather than a file. */
+        val HTML_CONTENT_TYPES = setOf("text/html", "application/xhtml+xml")
     }
 }
 

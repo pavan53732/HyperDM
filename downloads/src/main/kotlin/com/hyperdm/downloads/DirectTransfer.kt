@@ -257,9 +257,6 @@ open class DirectTransfer(
         }
     }
 
-    private fun Response.isIdentityEncoded(): Boolean =
-        header("Content-Encoding")?.equals("identity", ignoreCase = true) ?: true
-
     /**
      * True when the response looks like a downloadable payload rather than an HTML error or
      * login page. Every non-HTML content type is accepted (video, audio, image, PDF, ZIP, APK,
