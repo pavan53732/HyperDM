@@ -4,7 +4,7 @@
       "skillId": "cate/cate-cli",
       "name": "cate-cli",
       "targetId": "claude-code",
-      "path": "C:\\Users\\pavan\\PROJECTS\\HyperDM\\.claude\\skills\\cate-cli\\SKILL.md",
+      "path": ".claude/skills/cate-cli/SKILL.md",
       "origin": "local",
       "managedFiles": {
         "references/agents.md": "2abc3b9feed99042323535f62fa7909d733eea6190ce18688eca490dea3f1d7f",
@@ -16,7 +16,7 @@
       "skillId": "cate/cate-cli",
       "name": "cate-cli",
       "targetId": "codex",
-      "path": "C:\\Users\\pavan\\PROJECTS\\HyperDM\\.codex\\skills\\cate-cli\\SKILL.md",
+      "path": ".codex/skills/cate-cli/SKILL.md",
       "origin": "local",
       "managedFiles": {
         "references/agents.md": "2abc3b9feed99042323535f62fa7909d733eea6190ce18688eca490dea3f1d7f",
@@ -28,7 +28,7 @@
       "skillId": "cate/cate-theme",
       "name": "cate-theme",
       "targetId": "claude-code",
-      "path": "C:\\Users\\pavan\\PROJECTS\\HyperDM\\.claude\\skills\\cate-theme\\SKILL.md",
+      "path": ".claude/skills/cate-theme/SKILL.md",
       "origin": "local",
       "managedFiles": {
         "examples/midnight-ember.cate-theme.json": "195afd61b0125072548bfc0248c5bc8bb4e821b8fad478a2e2fa9724705cb375",
@@ -41,7 +41,7 @@
       "skillId": "cate/cate-theme",
       "name": "cate-theme",
       "targetId": "codex",
-      "path": "C:\\Users\\pavan\\PROJECTS\\HyperDM\\.codex\\skills\\cate-theme\\SKILL.md",
+      "path": ".codex/skills/cate-theme/SKILL.md",
       "origin": "local",
       "managedFiles": {
         "examples/midnight-ember.cate-theme.json": "195afd61b0125072548bfc0248c5bc8bb4e821b8fad478a2e2fa9724705cb375",

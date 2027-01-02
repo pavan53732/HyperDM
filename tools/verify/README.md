@@ -6,8 +6,8 @@ produced APKs, and (optionally) drives the tab-stress gate on an emulator, then
 prints one PASS/FAIL line per check.
 
 It replaces the ad-hoc command list in
-[`docs/VERIFICATION_REPORT.md`](../../docs/VERIFICATION_REPORT.md) with a single
-script whose exit code is the gate.
+[`docs/WINDOWS_VERIFICATION_HANDOFF.md`](../../docs/WINDOWS_VERIFICATION_HANDOFF.md)
+with a single script whose exit code is the gate.
 
 ## Requirements
 

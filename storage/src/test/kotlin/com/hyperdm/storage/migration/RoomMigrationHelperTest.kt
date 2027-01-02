@@ -13,8 +13,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * [MigrationTestHelper] coverage for every [HyperDatabase] migration step (`1->2` through `7->8`
- * and full chain `1->8`).
+ * [MigrationTestHelper] coverage for every [HyperDatabase] migration step (`1->2` through `9->10`
+ * and full chain `1->10`).
  *
  * Each test loads the exported schema JSON from `storage/schemas/com.hyperdm.storage.database.HyperDatabase/`
  * (registered as a test asset directory in `storage/build.gradle.kts`). Tests skip via JUnit
@@ -33,10 +33,9 @@ class RoomMigrationHelperTest {
 
     private fun requireSchema(version: Int) {
         val path = "${HyperDatabase::class.java.canonicalName}/$version.json"
+        val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
         val stream = javaClass.classLoader?.getResourceAsStream(path)
-            ?: InstrumentationRegistry.getInstrumentation().targetContext.assets.runCatching {
-                open(path)
-            }.getOrNull()
+            ?: runCatching { assets.open(path) }.getOrNull()
         val present = stream != null
         stream?.close()
         assumeTrue("Exported Room schema missing: $path", present)
@@ -99,13 +98,29 @@ class RoomMigrationHelperTest {
     }
 
     @Test
-    fun migrate1To8FullChain() {
-        requireSchema(1)
+    fun migrate8To9() {
         requireSchema(8)
+        requireSchema(9)
+        helper.createDatabase(DB_NAME, 8).close()
+        helper.runMigrationsAndValidate(DB_NAME, 9, true, HyperDatabase.MIGRATION_8_9)
+    }
+
+    @Test
+    fun migrate9To10() {
+        requireSchema(9)
+        requireSchema(10)
+        helper.createDatabase(DB_NAME, 9).close()
+        helper.runMigrationsAndValidate(DB_NAME, 10, true, HyperDatabase.MIGRATION_9_10)
+    }
+
+    @Test
+    fun migrate1To10FullChain() {
+        requireSchema(1)
+        requireSchema(10)
         helper.createDatabase(DB_NAME, 1).close()
         helper.runMigrationsAndValidate(
             DB_NAME,
-            8,
+            10,
             true,
             HyperDatabase.MIGRATION_1_2,
             HyperDatabase.MIGRATION_2_3,
@@ -114,6 +129,8 @@ class RoomMigrationHelperTest {
             HyperDatabase.MIGRATION_5_6,
             HyperDatabase.MIGRATION_6_7,
             HyperDatabase.MIGRATION_7_8,
+            HyperDatabase.MIGRATION_8_9,
+            HyperDatabase.MIGRATION_9_10,
         )
     }
 

@@ -77,12 +77,19 @@ mkdir -p "$LOG_DIR"
 
 # --------------------------------------------------------------- gradle/builds
 echo; echo "== Gradle =="
-run_logged "gradlew.bat --version" "$LOG_DIR/gradle-version.log" ./gradlew.bat --version
+# Pick the wrapper for the host OS: gradlew.bat under Git Bash/MSYS/Cygwin (Windows),
+# the POSIX gradlew script on Linux/macOS.
+case "$(uname -s 2>/dev/null || echo unknown)" in
+    MINGW*|MSYS*|CYGWIN*) GRADLEW="./gradlew.bat" ;;
+    *) if [ -x "./gradlew" ]; then GRADLEW="./gradlew"; else GRADLEW="./gradlew.bat"; fi ;;
+esac
+echo "GRADLEW=$GRADLEW"
+run_logged "gradlew --version" "$LOG_DIR/gradle-version.log" "$GRADLEW" --version
 echo; echo "== Unit tests and builds =="
 run_logged "unit tests (testDebugUnitTest)" "$LOG_DIR/unit-tests.log" \
-    ./gradlew.bat testDebugUnitTest --offline --console=plain
+    "$GRADLEW" testDebugUnitTest --offline --console=plain
 run_logged "assembleDebug + assembleRelease" "$LOG_DIR/assemble.log" \
-    ./gradlew.bat :app:assembleDebug :app:assembleRelease --offline --console=plain
+    "$GRADLEW" :app:assembleDebug :app:assembleRelease --offline --console=plain
 
 # ---------------------------------------------------------- aggregate test XML
 echo; echo "== Unit test counts =="
