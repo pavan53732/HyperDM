@@ -198,4 +198,10 @@ interface TorrentEngine {
      * jobs disappear from the list. Ordering is by [TorrentJobState.addedAt] then id.
      */
     fun observeJobs(): Flow<List<TorrentJobState>>
+
+    /**
+     * Installs the IP filter rule set into the running session. Default no-op keeps pure unit
+     * fakes compatible; [TorrentEngineAdapter] overrides with the live libtorrent implementation.
+     */
+    suspend fun applyIpFilter(rules: List<IpFilterRule>): TorrentError? = null
 }

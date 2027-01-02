@@ -713,6 +713,7 @@ private val DETAIL_ROUTES =
         ROUTE_AI_RANKING,
         ROUTE_SITE_CONTROLS,
         ROUTE_TRANSFERS,
+        ROUTE_TORRENT_SETTINGS,
         ROUTE_SEARCH_ENGINE,
         ROUTE_BROWSER_SETTINGS,
         ROUTE_MEDIA_DETECTION,
@@ -880,6 +881,7 @@ private const val ROUTE_LINK_GRABBER = "feature/link-grabber"
 private const val ROUTE_HOMEPAGE = "feature/homepage"
 private const val ROUTE_LINK_PREVIEW = "feature/link-preview"
 private const val ROUTE_TORRENT = "feature/torrent"
+private const val ROUTE_TORRENT_SETTINGS = "settings/torrent"
 private const val ROUTE_READER = "reader/{tabId}"
 private const val ROUTE_VAULT = "feature/vault"
 private const val ROUTE_CLOUD_PICKER = "feature/cloud-picker"

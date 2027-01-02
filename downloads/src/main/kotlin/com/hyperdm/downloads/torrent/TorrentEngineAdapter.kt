@@ -520,7 +520,7 @@ class TorrentEngineAdapter(
      * Installs the 2.10.8 IP filter built by `IpFilterParser` (W11-03). Returns null on
      * success, or a typed error when the engine is unavailable or rejected the rule set.
      */
-    suspend fun applyIpFilter(rules: List<IpFilterRule>): TorrentError? = withContext(dispatcher) {
+    override suspend fun applyIpFilter(rules: List<IpFilterRule>): TorrentError? = withContext(dispatcher) {
         mutex.withLock {
             val session = runningSession() ?: return@withLock requireUnavailable()
             try {

@@ -13,7 +13,9 @@ import com.hyperdm.downloads.torrent.TrackerConfig
 import com.hyperdm.downloads.torrent.TrackerFetchResult
 import com.hyperdm.downloads.torrent.TrackerLineError
 import com.hyperdm.downloads.torrent.TrackerListFetcher
+import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -101,7 +103,8 @@ data class TorrentSettingsUiState(
  * [TorrentSettingsStore]. Every mutation saves automatically; an invalid move destination is
  * never persisted as enabled (see [TorrentSettingsSession.snapshot]).
  */
-class TorrentSettingsViewModel(
+@HiltViewModel
+class TorrentSettingsViewModel @Inject constructor(
     private val store: TorrentSettingsStore,
     private val fetcher: TrackerListFetcher,
     private val defaultTrackers: TorrentDefaultTrackers,

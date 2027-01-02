@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -150,7 +151,10 @@ class DownloadForegroundService : Service() {
         }
         scope.launch {
             queue.activeCount.collect { count ->
-                if (count == 0) {
+                if (count > 0) {
+                    acquireWakeLock()
+                } else {
+                    releaseWakeLock()
                     // Android 15+: leave no stale progress behind when nothing is active (2.20.5).
                     postedJobNotifications.keys.forEach { notifyManager().cancel(it) }
                     postedJobNotifications.clear()
@@ -228,6 +232,7 @@ class DownloadForegroundService : Service() {
      * to pause its runners on the queue's own scope, which outlives this service.
      */
     private fun handleSystemTimeout() {
+        releaseWakeLock()
         queue.pauseActiveAsync()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         inForeground = false
@@ -235,11 +240,32 @@ class DownloadForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        releaseWakeLock()
         postedJobNotifications.keys.forEach { notifyManager().cancel(it) }
         postedJobNotifications.clear()
         jobNotificationIds.clear()
         scope.cancel()
         super.onDestroy()
+    }
+
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    private fun acquireWakeLock() {
+        val lock = wakeLock ?: (getSystemService(Context.POWER_SERVICE) as? PowerManager)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hyperdm:downloads")
+            ?.apply { setReferenceCounted(false) }
+            ?.also { wakeLock = it }
+            ?: return
+        if (!lock.isHeld) {
+            runCatching { lock.acquire(WAKE_LOCK_TIMEOUT_MS) }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        val lock = wakeLock ?: return
+        if (lock.isHeld) {
+            runCatching { lock.release() }
+        }
     }
 
     private suspend fun resumeJob(id: String) {
@@ -422,6 +448,7 @@ class DownloadForegroundService : Service() {
         private const val NOTIFICATION_ID = 4201
         private const val GROUP_DOWNLOADS = NotificationChannels.DOWNLOAD_GROUP
         private const val JOB_NOTIFICATION_BASE = 5200
+        private const val WAKE_LOCK_TIMEOUT_MS = 30 * 60 * 1000L
         private const val ACTION_START = "com.hyperdm.app.downloads.START"
         private const val ACTION_PAUSE = "com.hyperdm.app.downloads.PAUSE"
         private const val ACTION_CANCEL = "com.hyperdm.app.downloads.CANCEL"

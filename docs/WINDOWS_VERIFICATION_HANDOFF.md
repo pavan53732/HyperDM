@@ -231,6 +231,15 @@ Confirm all native `.so` libraries report 16 KB alignment pass.
 3. **Unified `SnackbarHost` Feedback**:
    - Trigger feedback actions across `DownloadsScreen` (folder access failure, queue/batch notices), `LinkGrabberScreen` (export/copy), `PageResourcesScreen` (export/copy), `SchedulerScreen` (folder access failure), and `AboutScreen` (Diagnostics Copy/Clear): confirm every message appears in the screen's `SnackbarHost` rather than a system `Toast`.
 
+### P. Parallel Manifest Transfers, Torrent Settings Wiring & Transfer WakeLock (`8ff20e4`+)
+1. **Parallel HLS/DASH Manifest Downloads (`ManifestPartDownloader` + `ManifestStreamDownload`)**:
+   - Verify `ManifestPartDownloaderTest` passes with `ManifestPartStore` in-memory caching, batched `fd.sync()`, and `ManifestPartDownloader` concurrent worker execution.
+   - On `ZA223MZ5LX`, download an encrypted HLS stream (AES-128) and verify `ManifestStreamDownload`'s `Mutex`-guarded `keyCache` fetches the key cleanly without duplicate requests or corruption.
+2. **Torrent Settings Route & Engine IP Filter (`TorrentScreen`, `TorrentSettingsScreen`, `AppNavigation`)**:
+   - Open Torrents and tap the Settings gear icon in the top bar: confirm `TorrentSettingsScreen` opens via `ROUTE_TORRENT_SETTINGS`, saves trackers/IP filter/move-on-complete settings, and navigates back cleanly.
+3. **Transfer Partial `WakeLock` (`DownloadForegroundService`)**:
+   - Start a large download and turn the screen off on `ZA223MZ5LX`: confirm `DownloadForegroundService` holds the `"hyperdm:downloads"` partial `WakeLock` (`dumpsys power`) while `activeCount > 0` and releases it cleanly when paused/completed/stopped.
+
 ---
 
 ## 7. Required Evidence to Report

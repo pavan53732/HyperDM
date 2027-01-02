@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -94,6 +95,7 @@ private val TouchTarget = 48.dp
 @Composable
 fun TorrentScreen(
     onBack: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     viewModel: TorrentViewModel = hiltViewModel(),
 ) {
     val state by viewModel.ui.collectAsStateWithLifecycle()
@@ -132,6 +134,12 @@ fun TorrentScreen(
                         Icon(
                             Icons.Filled.Checklist,
                             contentDescription = stringResource(R.string.w11_select_mode),
+                        )
+                    }
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(
+                            Icons.Filled.Settings,
+                            contentDescription = stringResource(R.string.settings_title),
                         )
                     }
                 },
