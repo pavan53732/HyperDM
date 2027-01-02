@@ -12,6 +12,8 @@ import com.hyperdm.storage.database.RoomDownloadJobRepository
 import com.hyperdm.storage.database.RoomHistoryRepository
 import com.hyperdm.storage.database.RoomSiteControlRepository
 import com.hyperdm.storage.security.KeystoreSecretCipher
+import com.hyperdm.storage.torrent.RoomTorrentJobRepository
+import com.hyperdm.storage.torrent.TorrentJobRepository
 import com.hyperdm.storage.userscript.RoomUserscriptStore
 import com.hyperdm.storage.userscript.UserscriptStore
 import com.hyperdm.storage.vault.RoomPasswordVaultRepository
@@ -67,6 +69,15 @@ object DatabaseModule {
     @Singleton
     fun downloadJobRepository(db: HyperDatabase): DownloadJobRepository =
         RoomDownloadJobRepository(db.downloadJobDao())
+
+    /**
+     * Wave 11 torrent job persistence (W11-05). Backs [TorrentPersistenceCoordinator], which
+     * mirrors the live engine job list here and re-registers these rows after process death.
+     */
+    @Provides
+    @Singleton
+    fun torrentJobRepository(db: HyperDatabase): TorrentJobRepository =
+        RoomTorrentJobRepository(db.torrentDao())
 
     /** Wave 13 encrypted password vault (W13-02): dedicated Keystore alias, never shared. */
     @Provides

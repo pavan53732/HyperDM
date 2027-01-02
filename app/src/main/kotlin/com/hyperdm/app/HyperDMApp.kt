@@ -10,6 +10,7 @@ import android.os.Bundle
 import com.hyperdm.app.browser.TabMemoryPressure
 import com.hyperdm.app.diagnostics.CrashReportStore
 import com.hyperdm.app.downloads.DownloadForegroundService
+import com.hyperdm.app.downloads.torrent.TorrentPersistenceCoordinator
 import com.hyperdm.browser.manage.SiteControlStore
 import com.hyperdm.downloads.DownloadQueue
 import com.hyperdm.storage.preferences.DataStoreDetectionPreferences
@@ -40,6 +41,9 @@ class HyperDMApp : Application() {
     @Inject
     lateinit var siteControls: SiteControlStore
 
+    @Inject
+    lateinit var torrentPersistence: TorrentPersistenceCoordinator
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Resumed activities; a background app may not start a foreground service on Android 12+. */
@@ -61,6 +65,10 @@ class HyperDMApp : Application() {
             runCatching { detectionPreferences.load() }
             // Recovery still runs if hydration failed.
             runCatching { queue.recover() }
+            // Torrent jobs survive process death: re-register the persisted jobs with the
+            // engine first, then keep the database in sync with the engine's live job list.
+            runCatching { torrentPersistence.restore() }
+            torrentPersistence.startObserving(scope)
         }
         registerActivityLifecycleCallbacks(ResumeTracking())
         registerNetworkCallback()
