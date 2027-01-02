@@ -413,8 +413,9 @@ fun HomepageScreen(
                 editingShortcut = null
             },
             onSave = { title, kind, value, icon, bookmarkId ->
-                val ok = if (editingShortcut != null) {
-                    viewModel.updateShortcut(editingShortcut!!.id, title, value, icon)
+                val editing = editingShortcut
+                val ok = if (editing != null) {
+                    viewModel.updateShortcut(editing.id, title, value, icon)
                 } else {
                     viewModel.addShortcut(title, kind, value, icon, bookmarkId)
                 }

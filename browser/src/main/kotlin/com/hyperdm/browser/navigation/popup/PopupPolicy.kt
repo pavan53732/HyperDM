@@ -114,12 +114,14 @@ class PopupPolicy(
         return when {
             adMatch -> {
                 if (linkMatch) {
-                    _adNotice.value = AdNoticeState(
-                        destination = request.destination,
-                        destinationHost = Urls.hostOf(request.destination),
-                        disposition = request.disposition,
-                        activationId = activation.activationId!!,
-                    )
+                    activation.activationId?.let { activationId ->
+                        _adNotice.value = AdNoticeState(
+                            destination = request.destination,
+                            destinationHost = Urls.hostOf(request.destination),
+                            disposition = request.disposition,
+                            activationId = activationId,
+                        )
+                    }
                 }
                 record(BlockReason.AD_RULE, request)
                 PopupDecision.SILENT_BLOCK
@@ -195,7 +197,7 @@ class PopupPolicy(
     }
 
     private fun offerApproval(request: PopupRequest, activation: UserActivation): PopupDecision {
-        val activationId = activation.activationId!!
+        val activationId = activation.activationId ?: return PopupDecision.SILENT_BLOCK
         val existing = _approval.value
         if (existing != null && existing.activationId == activationId) {
             // Coalesce repeat requests from the same activation: keep the first chip.

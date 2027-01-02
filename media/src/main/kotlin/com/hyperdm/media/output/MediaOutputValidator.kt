@@ -28,12 +28,11 @@ object MediaOutputValidator {
         }
 
         val header = input.headerBytes
-        val hasHeader = header != null && header.isNotEmpty()
         val missing = mutableSetOf<ValidationCheck>()
         val notes = mutableListOf<String>()
         var container: ContainerKind? = null
 
-        if (!hasHeader) {
+        if (header == null || header.isEmpty()) {
             missing += ValidationCheck.CONTAINER
             notes += "no header bytes available to verify the container"
         } else {
@@ -42,7 +41,7 @@ object MediaOutputValidator {
                 missing += ValidationCheck.CONTAINER
                 notes += "header bytes did not match a known container signature"
             }
-            if (header!!.size < ContainerSignature.MIN_HEADER_BYTES) {
+            if (header.size < ContainerSignature.MIN_HEADER_BYTES) {
                 notes += "header shorter than ${ContainerSignature.MIN_HEADER_BYTES} bytes; " +
                     "deep container verification remains device-side"
             }
@@ -81,8 +80,14 @@ object MediaOutputValidator {
             return OutputValidationResult.NotVerifiable(missing.toSet(), detail = notes.joinToString("; "))
         }
 
+        val detected = container
+            ?: return OutputValidationResult.NotVerifiable(
+                setOf(ValidationCheck.CONTAINER),
+                detail = "container could not be determined",
+            )
+
         return OutputValidationResult.Valid(
-            container = container!!,
+            container = detected,
             sizeExpected = input.expectedSizeBytes,
             sizeActual = input.fileSize,
             sizeMatch = sizeMatch,

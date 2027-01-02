@@ -72,8 +72,9 @@ open class DirectTransfer(
                         response.code == 200 -> writeFull(response, file, checkpoint, onProgress, throttle)
                         response.code == 206 -> {
                             val total = validatePartial(response, offset, saved)
-                            if (total == null) null
-                            else copy(response.body!!.byteStream(), file, offset, total, onProgress, throttle)
+                            val body = response.body
+                            if (total == null || body == null) null
+                            else copy(body.byteStream(), file, offset, total, onProgress, throttle)
                         }
                         response.code == 416 -> null
                         else -> failure(response)

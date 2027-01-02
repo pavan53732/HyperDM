@@ -181,8 +181,8 @@ object HlsParser {
                     ?: throw reject(HlsRejectionReason.MALFORMED, "segment URI appears without a preceding EXTINF")
                 val range = pendingByteRange
                 val offset = range?.offset ?: if (range != null) lastRangeEnd else null
-                if (range != null) {
-                    lastRangeEnd = offset!! + range.length
+                if (range != null && offset != null) {
+                    lastRangeEnd = offset + range.length
                     if (offset < 0) throw reject(HlsRejectionReason.MALFORMED, "BYTERANGE has a negative offset")
                 }
                 segments += HlsSegment(
