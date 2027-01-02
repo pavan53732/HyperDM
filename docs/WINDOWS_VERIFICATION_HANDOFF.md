@@ -217,9 +217,10 @@ Confirm all native `.so` libraries report 16 KB alignment pass.
 2. **200+ Tab & Trim Memory Gates on `ZA223MZ5LX`**:
    - Open 200+ tabs (including private tabs and rapid tab switching) and confirm `GeckoTabEngineFactory` stays bounded by `maxOpenSessions` (evicting idle pooled / oldest non-pooled sessions without OOM) and `MediaCatalogRegistry(maxCatalogs = 64)` keeps media metadata bounded.
    - Confirm `BrowserViewModel` prunes `discoveries` and `probers` for suspended tabs and `HyperDMApp.onTrimMemory` drains idle pools cleanly on `TRIM_MEMORY_RUNNING_CRITICAL` without over-evicting on `TRIM_MEMORY_UI_HIDDEN`.
-3. **Download Engine Throughput & DB Pressure on `ZA223MZ5LX`**:
+3. **Download Engine Throughput & DB Pressure on `ZA223MZ5LX` (`6837dad`, `b262c7e`)**:
    - Download a small file (< 1 MB) with multi-segment enabled and confirm `segmentedPlan` keeps it to 1–2 segments (`MIN_SEGMENT_BYTES = 512 KB`) instead of spawning excessive tiny range requests.
    - Download a large multi-segment file (> 50 MB) and confirm live UI progress updates smoothly with EWMA-smoothed speed/ETA while Room persistence writes are throttled to ~1.2 s (`PROGRESS_DB_INTERVAL_NS`) and `ConnectionPool(32, 5, MINUTES)` reuses TLS sockets.
+   - Run multiple concurrent multi-part downloads and confirm `DownloadQueue` bounds simultaneous segment fetches via `GLOBAL_MAX_SEGMENTS = 16` without deadlocking, while `HttpClient.withTransferResponse` uses the 60 s `TRANSFER_READ_TIMEOUT_SECONDS` (probes remain at 20 s).
 
 ### O. MotionPolicy, StatePlaceholders, Theme Cleanup & SnackbarHost Unification (`da12611`..`1fa2810`)
 1. **Reduced-Motion Navigation (`MotionPolicy` + `AppNavigation`)**:
