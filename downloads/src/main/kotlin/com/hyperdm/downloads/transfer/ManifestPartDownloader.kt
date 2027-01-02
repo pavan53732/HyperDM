@@ -1,7 +1,14 @@
 package com.hyperdm.downloads.transfer
 
 import com.hyperdm.downloads.TransferResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -12,9 +19,18 @@ data class ManifestPartRequest(val key: String, val request: SegmentRequest)
 /**
  * A per-job part store. Completed parts are atomically renamed and recorded with their size;
  * interrupted `.download` files are never mistaken for complete media after process death.
+ *
+ * Completed keys and byte totals are cached in memory and `fd.sync()` on `completed.txt` is
+ * batched every [SYNC_EVERY_PARTS] marks or [SYNC_INTERVAL_MS], with [flush] sealing any
+ * trailing unsynced writes at the end of a transfer.
  */
 class ManifestPartStore(private val root: File, private val planSignature: String) {
     private val checkpoint: File get() = File(root, "completed.txt")
+    private val lock = Any()
+    private val cachedEntries = LinkedHashMap<String, File>()
+    private var cachedBytes = 0L
+    private var unsyncedMarks = 0
+    private var lastSyncAtMs = 0L
 
     init {
         require(planSignature.isNotBlank())
@@ -27,24 +43,50 @@ class ManifestPartStore(private val root: File, private val planSignature: Strin
 
     fun file(key: String): File = File(root, safeKey(key) + ".bin")
 
-    fun completedKeys(): Set<String> = entries().keys
+    fun completedKeys(): Set<String> = synchronized(lock) { cachedEntries.keys.toSet() }
 
-    fun missingKeys(requests: List<ManifestPartRequest>): List<String> =
-        requests.map { it.key }.filterNot(completedKeys()::contains)
+    fun missingKeys(requests: List<ManifestPartRequest>): List<String> {
+        val done = completedKeys()
+        return requests.map { it.key }.filterNot(done::contains)
+    }
 
-    fun bytesComplete(): Long = entries().values.sumOf { it.length() }
+    fun bytesComplete(): Long = synchronized(lock) { cachedBytes }
 
     internal fun markComplete(key: String, file: File) {
+        val safe = safeKey(key)
         val length = file.length()
-        FileOutputStream(checkpoint, true).use { output ->
-            output.write("${safeKey(key)}:$length\n".toByteArray(Charsets.UTF_8))
-            output.fd.sync()
+        synchronized(lock) {
+            FileOutputStream(checkpoint, true).use { output ->
+                output.write("$safe:$length\n".toByteArray(Charsets.UTF_8))
+                unsyncedMarks++
+                val now = System.nanoTime() / 1_000_000L
+                if (unsyncedMarks >= SYNC_EVERY_PARTS || now - lastSyncAtMs >= SYNC_INTERVAL_MS) {
+                    output.fd.sync()
+                    unsyncedMarks = 0
+                    lastSyncAtMs = now
+                }
+            }
+            val previous = cachedEntries.put(safe, file)
+            if (previous != null) {
+                cachedBytes = cachedEntries.values.sumOf { it.length() }
+            } else {
+                cachedBytes += length
+            }
+        }
+    }
+
+    internal fun flush() {
+        synchronized(lock) {
+            if (unsyncedMarks == 0 || !checkpoint.exists()) return
+            runCatching { FileOutputStream(checkpoint, true).use { it.fd.sync() } }
+            unsyncedMarks = 0
+            lastSyncAtMs = System.nanoTime() / 1_000_000L
         }
     }
 
     private val signatureLine: String get() = "plan:$planSignature"
 
-    private fun entries(): Map<String, File> = checkpoint.takeIf { it.isFile }?.readLines().orEmpty()
+    private fun readValidEntriesFromDisk(): Map<String, File> = checkpoint.takeIf { it.isFile }?.readLines().orEmpty()
         .dropWhile { it == signatureLine }
         .mapNotNull { line ->
             val key = line.substringBefore(':')
@@ -54,17 +96,24 @@ class ManifestPartStore(private val root: File, private val planSignature: Strin
         }.toMap()
 
     private fun reconcile() {
-        val valid = entries()
-        val names = valid.values.mapTo(HashSet()) { it.name }
-        root.listFiles()?.forEach { candidate ->
-            if (candidate.name.endsWith(".bin") && candidate.name !in names) candidate.delete()
-            if (candidate.name.endsWith(".download")) candidate.delete()
+        synchronized(lock) {
+            val valid = readValidEntriesFromDisk()
+            val names = valid.values.mapTo(HashSet()) { it.name }
+            root.listFiles()?.forEach { candidate ->
+                if (candidate.name.endsWith(".bin") && candidate.name !in names) candidate.delete()
+                if (candidate.name.endsWith(".download")) candidate.delete()
+            }
+            val text = buildString {
+                append(signatureLine).append('\n')
+                valid.forEach { (key, file) -> append(key).append(':').append(file.length()).append('\n') }
+            }
+            checkpoint.writeText(text)
+            cachedEntries.clear()
+            cachedEntries.putAll(valid)
+            cachedBytes = valid.values.sumOf { it.length() }
+            unsyncedMarks = 0
+            lastSyncAtMs = System.nanoTime() / 1_000_000L
         }
-        val text = buildString {
-            append(signatureLine).append('\n')
-            valid.forEach { (key, file) -> append(key).append(':').append(file.length()).append('\n') }
-        }
-        checkpoint.writeText(text)
     }
 
     private fun safeKey(key: String): String {
@@ -73,20 +122,34 @@ class ManifestPartStore(private val root: File, private val planSignature: Strin
     }
 
     fun cleanup() {
+        synchronized(lock) {
+            cachedEntries.clear()
+            cachedBytes = 0L
+            unsyncedMarks = 0
+        }
         root.deleteRecursively()
     }
 
     private companion object {
         val KEY = Regex("[a-z0-9-]+")
+        const val SYNC_EVERY_PARTS = 8
+        const val SYNC_INTERVAL_MS = 1_000L
     }
 }
 
-/** Ordered, retrying, independently checkpointed segment transfer. Media types stay out of `:downloads`. */
+/**
+ * Parallel, retrying, independently checkpointed segment transfer.
+ * Media types stay out of `:downloads`.
+ */
 class ManifestPartDownloader(
     private val fetcher: SegmentFetcher,
     private val retryPolicy: RetryPolicy = RetryPolicy(),
     private val scheduler: RetryScheduler = RetryScheduler(retryPolicy),
+    private val maxConcurrency: Int = DEFAULT_MAX_CONCURRENCY,
+    private val globalSemaphore: Semaphore? = null,
 ) {
+    private class PartFailure(val result: TransferResult) : Exception()
+
     suspend fun download(
         requests: List<ManifestPartRequest>,
         store: ManifestPartStore,
@@ -99,30 +162,62 @@ class ManifestPartDownloader(
             .mapNotNull { runCatching { store.file(it.key) }.getOrNull() }
             .filter { it.exists() }.sumOf { it.length() }
         onProgress(store.bytesComplete(), progressTotal())
-        for (part in requests) {
-            if (part.key in completed) continue
-            val destination = store.file(part.key)
-            val incoming = File(destination.path + ".download")
-            incoming.delete()
-            val attempt = fetchWithRetries(part, incoming)
-            if (attempt != null) return attempt
-            try {
-                onPartReady(part, incoming)
-                if (!incoming.isFile || incoming.length() <= 0L) {
-                    return TransferResult.Failed("The server delivered an empty media part")
+
+        val pending = requests.filterNot { it.key in completed }
+        if (pending.isEmpty()) return TransferResult.Completed(store.bytesComplete())
+
+        val localSemaphore = Semaphore(maxConcurrency.coerceAtLeast(1))
+        val progressMutex = Mutex()
+        return try {
+            coroutineScope {
+                pending.forEach { part ->
+                    async {
+                        val destination = store.file(part.key)
+                        val incoming = File(destination.path + ".download")
+                        incoming.delete()
+                        try {
+                            val attempt = withFetchPermit(localSemaphore) {
+                                fetchWithRetries(part, incoming)
+                            }
+                            if (attempt != null) throw PartFailure(attempt)
+                            onPartReady(part, incoming)
+                            if (!incoming.isFile || incoming.length() <= 0L) {
+                                throw PartFailure(TransferResult.Failed("The server delivered an empty media part"))
+                            }
+                            // Only complete bytes become visible to assembly and subsequent process recovery.
+                            if (!incoming.renameTo(destination)) {
+                                destination.delete()
+                                if (!incoming.renameTo(destination)) {
+                                    throw IOException("Could not checkpoint media part")
+                                }
+                            }
+                            store.markComplete(part.key, destination)
+                            progressMutex.withLock {
+                                onProgress(store.bytesComplete(), progressTotal())
+                            }
+                        } finally {
+                            incoming.delete()
+                        }
+                    }
                 }
-                // Only complete bytes become visible to assembly and subsequent process recovery.
-                if (!incoming.renameTo(destination)) {
-                    destination.delete()
-                    if (!incoming.renameTo(destination)) throw IOException("Could not checkpoint media part")
-                }
-                store.markComplete(part.key, destination)
-            } finally {
-                incoming.delete()
             }
-            onProgress(store.bytesComplete(), progressTotal())
+            TransferResult.Completed(store.bytesComplete())
+        } catch (failure: PartFailure) {
+            failure.result
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } finally {
+            runCatching { store.flush() }
         }
-        return TransferResult.Completed(store.bytesComplete())
+    }
+
+    private suspend fun <T> withFetchPermit(local: Semaphore, block: suspend () -> T): T {
+        val global = globalSemaphore
+        return if (global == null) {
+            local.withPermit { block() }
+        } else {
+            global.withPermit { local.withPermit { block() } }
+        }
     }
 
     private suspend fun fetchWithRetries(part: ManifestPartRequest, incoming: File): TransferResult? {
@@ -152,5 +247,9 @@ class ManifestPartDownloader(
             incoming.delete()
             delay(scheduler.delayMs(failures))
         }
+    }
+
+    companion object {
+        const val DEFAULT_MAX_CONCURRENCY = 8
     }
 }

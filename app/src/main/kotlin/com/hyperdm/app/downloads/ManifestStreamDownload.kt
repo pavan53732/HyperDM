@@ -2,6 +2,8 @@ package com.hyperdm.app.downloads
 
 import com.hyperdm.core.network.HttpClient
 import com.hyperdm.core.network.RequestContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.hyperdm.downloads.EffectiveTransferOptions
 import com.hyperdm.downloads.TransferPreferencesModel
 import com.hyperdm.downloads.CompletedCompanion
@@ -99,23 +101,27 @@ internal suspend fun assembleManifestStream(
         val fetcher = HttpSegmentFetcher(http, job, preferences)
         val downloader = ManifestPartDownloader(fetcher, RetryPolicy())
         val keyCache = mutableMapOf<String, ByteArray>()
+        val keyCacheMutex = Mutex()
         val transfer = downloader.download(work.requests, store, onPartReady = { part, incoming ->
             val encryption = work.decryption[part.key] ?: return@download
-            val key = manualKey?.key ?: keyCache.getOrPut(encryption.keyUri) {
-                val response = http.probe(
-                    RequestContext(
-                        encryption.keyUri,
-                        job.headers,
-                        referrer = job.referrer,
-                        useProxy = preferences.effective(job).useProxy,
-                    ),
-                    maxBytes = 16,
-                )
-                val keyBytes = response.bytes
-                if (response.code !in 200..299 || keyBytes == null || keyBytes.size != 16) {
-                    throw java.io.IOException("Invalid AES-128 key response")
+            val key = manualKey?.key ?: keyCacheMutex.withLock {
+                keyCache[encryption.keyUri] ?: run {
+                    val response = http.probe(
+                        RequestContext(
+                            encryption.keyUri,
+                            job.headers,
+                            referrer = job.referrer,
+                            useProxy = preferences.effective(job).useProxy,
+                        ),
+                        maxBytes = 16,
+                    )
+                    val keyBytes = response.bytes
+                    if (response.code !in 200..299 || keyBytes == null || keyBytes.size != 16) {
+                        throw java.io.IOException("Invalid AES-128 key response")
+                    }
+                    keyCache[encryption.keyUri] = keyBytes
+                    keyBytes
                 }
-                keyBytes
             }
             val decrypted = Aes128SegmentDecryptor.decrypt(
                 incoming.readBytes(),
