@@ -18,7 +18,20 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import javax.inject.Qualifier
 import javax.inject.Singleton
+import kotlin.annotation.AnnotationRetention
+import kotlin.annotation.Retention
+
+/**
+ * Marks the HTTP client that is allowed to reach loopback/private destinations.
+ *
+ * Only local AI endpoints (for example a local Ollama server on 127.0.0.1) may use it; every
+ * other outbound request keeps the fail-closed client.
+ */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class LocalAiHttpClient
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -31,6 +44,16 @@ object NetworkModule {
         // reaching the local FixtureServer on 127.0.0.1.
         blockPrivateAddresses = !com.hyperdm.app.BuildConfig.DEBUG,
     )
+
+    /**
+     * Client for local AI endpoints only. It is deliberately allowed to open loopback and
+     * private addresses so a local Ollama server stays reachable in release builds; it must
+     * never be used for general browsing or remote AI endpoints.
+     */
+    @Provides
+    @Singleton
+    @LocalAiHttpClient
+    fun localAiHttpClient(): HttpClient = HttpClient(blockPrivateAddresses = false)
 
     @Provides
     @Singleton
@@ -58,10 +81,11 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    fun aiRankingTester(http: HttpClient): AiRankingTester = AiRankingConnectionTester(
-        caller = DefaultAiEndpointCaller(
-            client = HttpClient(blockPrivateAddresses = true),
-            localAiClient = http,
-        ),
-    )
+    fun aiRankingTester(@LocalAiHttpClient localAiHttp: HttpClient): AiRankingTester =
+        AiRankingConnectionTester(
+            caller = DefaultAiEndpointCaller(
+                client = HttpClient(blockPrivateAddresses = true),
+                localAiClient = localAiHttp,
+            ),
+        )
 }

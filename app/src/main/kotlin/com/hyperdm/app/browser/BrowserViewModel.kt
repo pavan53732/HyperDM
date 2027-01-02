@@ -2270,6 +2270,21 @@ class BrowserViewModel @Inject constructor(
      * page text, cookies, or the API key in any status), and any failure leaves local ranking
      * in effect without surfacing an error to the browser.
      */
+    /**
+     * True when [baseUrl] points at the device itself (a local Ollama server and similar).
+     *
+     * Only these endpoints may use [localAiHttpClient]; every remote AI endpoint keeps the
+     * fail-closed client so a model URL can never be used to reach the local network.
+     */
+    private fun isLoopbackAiEndpoint(baseUrl: String): Boolean {
+        val host = baseUrl.toHttpUrlOrNull()?.host?.lowercase() ?: return false
+        return host == "localhost" ||
+            host == "127.0.0.1" ||
+            host == "::1" ||
+            host == "[::1]" ||
+            host.endsWith(".localhost")
+    }
+
     private suspend fun rankWithAi(candidates: List<MediaCandidate>) {
         if (candidates.isEmpty()) {
             _aiRankingStatus.value = null
@@ -2293,7 +2308,17 @@ class BrowserViewModel @Inject constructor(
         val credential = saved.credential
         val coordinator = LiveRankingCoordinator(
             transportFactory = RankingTransportFactory { cfg ->
-                OkHttpRankingTransport(cfg.baseUrl, credential)
+                val okClient = okhttp3.OkHttpClient.Builder()
+                    .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+                    .followRedirects(true)
+                    .apply {
+                        if (!isLoopbackAiEndpoint(cfg.baseUrl)) {
+                            dns(com.hyperdm.core.network.PublicOnlyDns)
+                        }
+                    }
+                    .build()
+                OkHttpRankingTransport(cfg.baseUrl, credential, okClient)
             },
         )
         val result = coordinator.rank(
