@@ -48,6 +48,7 @@ class HttpSegmentFetcherTest {
         code: Int,
         body: ByteArray,
         headers: Map<String, String> = emptyMap(),
+        contentType: String = "video/mp4",
     ): Response {
         val builder = Response.Builder()
             .request(request)
@@ -56,7 +57,7 @@ class HttpSegmentFetcherTest {
             .message("Status")
             .header("Content-Length", body.size.toString())
         headers.forEach { (k, v) -> builder.header(k, v) }
-        return builder.body(body.toResponseBody("video/mp4".toMediaType())).build()
+        return builder.body(body.toResponseBody(contentType.toMediaType())).build()
     }
 
     @Test
@@ -135,6 +136,77 @@ class HttpSegmentFetcherTest {
         assertThat(tooWide.success).isFalse()
         assertThat(tooWide.bytesTransferred).isEqualTo(0L)
         assertThat(oversized.success).isFalse()
+    }
+
+    @Test
+    fun `a gzip encoded full response is rejected without writing bytes`() = runTest {
+        // A segment is stored verbatim, so compressed bytes would corrupt the output.
+        val http = client { req ->
+            response(req, 200, ByteArray(20), mapOf("Content-Encoding" to "gzip"))
+        }
+        val target = File(tmp.newFolder(), "seg")
+
+        val outcome = HttpSegmentFetcher(http, job()).fetch(SegmentRequest(url), target)
+
+        assertThat(outcome.success).isFalse()
+        assertThat(outcome.failureClass).isEqualTo(FailureClass.PERMANENT)
+        assertThat(outcome.rangeUnsupported).isFalse()
+        assertThat(target.length()).isEqualTo(0L)
+    }
+
+    @Test
+    fun `a gzip encoded ranged response is rejected without writing bytes`() = runTest {
+        val http = client { req ->
+            response(
+                req,
+                206,
+                ByteArray(10),
+                mapOf("Content-Encoding" to "gzip", "Content-Range" to "bytes 10-19/20"),
+            )
+        }
+        val target = File(tmp.newFolder(), "seg")
+
+        val outcome = HttpSegmentFetcher(http, job())
+            .fetch(SegmentRequest(url, byteRangeOffset = 10, byteRangeLength = 10), target)
+
+        assertThat(outcome.success).isFalse()
+        assertThat(outcome.failureClass).isEqualTo(FailureClass.PERMANENT)
+        assertThat(target.length()).isEqualTo(0L)
+    }
+
+    @Test
+    fun `an html response is rejected without writing bytes`() = runTest {
+        // A login or error page must never be appended to the partial file as media.
+        val http = client { req ->
+            response(
+                req,
+                200,
+                "<html><body>Sign in</body></html>".toByteArray(),
+                contentType = "text/html; charset=utf-8",
+            )
+        }
+        val target = File(tmp.newFolder(), "seg")
+
+        val outcome = HttpSegmentFetcher(http, job()).fetch(SegmentRequest(url), target)
+
+        assertThat(outcome.success).isFalse()
+        assertThat(outcome.failureClass).isEqualTo(FailureClass.PERMANENT)
+        assertThat(target.length()).isEqualTo(0L)
+    }
+
+    @Test
+    fun `an identity encoded media response is still written`() = runTest {
+        // The safety check must not reject ordinary media payloads.
+        val http = client { req ->
+            response(req, 200, "ABCD".toByteArray(), mapOf("Content-Encoding" to "identity"))
+        }
+        val target = File(tmp.newFolder(), "seg")
+
+        val outcome = HttpSegmentFetcher(http, job()).fetch(SegmentRequest(url), target)
+
+        assertThat(outcome.success).isTrue()
+        assertThat(outcome.bytesTransferred).isEqualTo(4L)
+        assertThat(target.readText()).isEqualTo("ABCD")
     }
 
 }
