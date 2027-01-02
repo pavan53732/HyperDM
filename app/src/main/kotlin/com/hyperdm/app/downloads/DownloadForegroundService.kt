@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -63,6 +64,10 @@ class DownloadForegroundService : Service() {
 
     // Notification id -> job id currently posted as a per-job notification.
     private val postedJobNotifications = ConcurrentHashMap<Int, String>()
+
+    /** True once startForeground() succeeded; guards the startForegroundService() contract. */
+    @Volatile
+    private var inForeground = false
 
     private val commandRouter: DownloadNotificationCommandRouter by lazy {
         DownloadNotificationCommandRouter(
@@ -145,6 +150,7 @@ class DownloadForegroundService : Service() {
                         this@DownloadForegroundService,
                         ServiceCompat.STOP_FOREGROUND_REMOVE,
                     )
+                    inForeground = false
                     notifyManager().cancel(NOTIFICATION_ID)
                     stopSelf()
                 }
@@ -153,6 +159,12 @@ class DownloadForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // A service started via startForegroundService() must call startForeground() before
+        // returning from onStartCommand(); onCreate normally does this, but re-assert it so a
+        // failed or skipped onCreate path can never crash the process.
+        if (!inForeground) {
+            startInForeground(notification(getString(R.string.notification_starting), indeterminate = true))
+        }
         when (intent?.action) {
             ACTION_START -> scope.launch { queue.startAll() }
             ACTION_PAUSE -> scope.launch { queue.pauseAll() }
@@ -209,6 +221,7 @@ class DownloadForegroundService : Service() {
     private fun handleSystemTimeout() {
         queue.pauseActiveAsync()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        inForeground = false
         stopSelf()
     }
 
@@ -293,6 +306,7 @@ class DownloadForegroundService : Service() {
             0
         }
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+        inForeground = true
     }
 
     private fun notification(
@@ -385,6 +399,7 @@ class DownloadForegroundService : Service() {
         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
     companion object {
+        private const val TAG = "DownloadService"
         private const val CHANNEL_ID = NotificationChannels.DOWNLOADS
         private const val NOTIFICATION_ID = 4201
         private const val GROUP_DOWNLOADS = NotificationChannels.DOWNLOAD_GROUP
@@ -428,7 +443,16 @@ class DownloadForegroundService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context, DownloadForegroundService::class.java)
-            ContextCompat.startForegroundService(context, intent)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (e: IllegalStateException) {
+                // API 31+ ForegroundServiceStartNotAllowedException: the app is backgrounded and
+                // may not start a foreground service. Log without URL/PII and do not crash;
+                // queued transfers resume when the app is next visible.
+                Log.w(TAG, "foreground service start not allowed; transfers will resume when the app is visible", e)
+            } catch (e: SecurityException) {
+                Log.w(TAG, "foreground service start denied by the platform", e)
+            }
         }
 
         /**

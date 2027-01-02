@@ -203,6 +203,9 @@ object DashAnalyzer {
 
     // ------------------------------------------------------------------ segment resolution
 
+    /** Upper bound on enumerated segments; malformed manifests must not exhaust memory. */
+    private const val MAX_DASH_SEGMENTS = 100_000L
+
     /** The effective base URL for a representation's references. */
     private fun effectiveBase(mpd: DashMpd, candidate: DashRepCandidate): String? =
         candidate.representation.baseUrl
@@ -253,8 +256,9 @@ object DashAnalyzer {
             ?: return null
         if (periodDurationMs <= 0L) return null
 
-        val durationMs = info.durationMs!!
+        val durationMs = info.durationMs?.takeIf { it > 0L } ?: return null
         val count = (periodDurationMs + durationMs - 1L) / durationMs
+        if (count <= 0L || count > MAX_DASH_SEGMENTS) return null
         val base = effectiveBase(mpd, candidate) ?: return null
 
         return List(count.toInt()) { index ->
