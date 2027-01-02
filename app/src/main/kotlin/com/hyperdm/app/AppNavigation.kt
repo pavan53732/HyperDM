@@ -73,7 +73,15 @@ import com.hyperdm.app.browser.PendingOpenUrl
 import com.hyperdm.app.browser.PendingPlayerUrl
 import com.hyperdm.app.downloads.DownloadsScreen
 import com.hyperdm.app.downloads.DownloadsViewModel
+import com.hyperdm.app.downloads.PendingEditorRequest
 import com.hyperdm.app.features.browserdata.ClearBrowsingDataScreen
+import com.hyperdm.app.features.cloud.CloudPickerDependencies
+import com.hyperdm.app.features.cloud.CloudPickerRoute
+import com.hyperdm.app.features.cloud.CloudSubmission
+import com.hyperdm.app.features.cloud.PendingCloudLink
+import com.hyperdm.app.features.cloud.cloudPickerMessageRes
+import com.hyperdm.app.features.cloud.submitCloudSelection
+import com.hyperdm.app.features.downloadeditor.DownloadEditorOrigin
 import com.hyperdm.app.features.mediaplayer.OverlayVideoPlayer
 import com.hyperdm.app.features.mediaplayer.VideoPlaybackController
 import com.hyperdm.app.features.onboarding.OnboardingLaunchPolicy
@@ -139,6 +147,7 @@ internal fun AppNav(
     passwordVaultRepository: PasswordVaultRepository,
     vaultLockManager: VaultLockManager,
     vaultKeyHealthPort: com.hyperdm.app.features.vault.VaultKeyHealthPort = object : com.hyperdm.app.features.vault.VaultKeyHealthPort {},
+    cloudPickerDependencies: CloudPickerDependencies,
     showOnboarding: Boolean,
     secureWindowPort: SecureWindowPort,
     onExitBoundaryChanged: (() -> Boolean) -> Unit,
@@ -334,6 +343,57 @@ internal fun AppNav(
                         onOpenBrowser = { go(ROUTE_BROWSER) },
                         onOpenDrawer = { scope.launch { drawerState.open() } },
                         onOpenTorrents = { go(ROUTE_TORRENT) },
+                    )
+                }
+            }
+            composable(ROUTE_CLOUD_PICKER) {
+                // The classified CloudLink is sensitive and not Parcelable, so it travels through
+                // PendingCloudLink instead of a route argument. No pending link means the route was
+                // reached without a handoff: leave immediately rather than showing an empty picker.
+                val pendingLink by PendingCloudLink.link.collectAsStateWithLifecycle()
+                val link = pendingLink
+                if (link == null) {
+                    LaunchedEffect(Unit) { navController.popBackStack() }
+                } else {
+                    val context = LocalContext.current
+                    val scope = rememberCoroutineScope()
+                    CloudPickerRoute(
+                        link = link,
+                        dependencies = cloudPickerDependencies,
+                        onBack = {
+                            PendingCloudLink.clear()
+                            navController.popBackStack()
+                        },
+                        onSelectionConfirmed = { selection ->
+                            scope.launch {
+                                when (val submission = submitCloudSelection(cloudPickerDependencies, selection)) {
+                                    is CloudSubmission.Enqueued -> {
+                                        val url = submission.urls.firstOrNull()
+                                        if (url == null) {
+                                            Toast.makeText(
+                                                context,
+                                                R.string.cloud_picker_nothing_selected,
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        } else {
+                                            PendingCloudLink.clear()
+                                            PendingEditorRequest.accept(url, DownloadEditorOrigin.CLOUD_PICKER)
+                                            go(ROUTE_DOWNLOADS)
+                                        }
+                                    }
+                                    is CloudSubmission.Failed -> Toast.makeText(
+                                        context,
+                                        cloudPickerMessageRes(submission.error),
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                    CloudSubmission.NotSupported -> Toast.makeText(
+                                        context,
+                                        R.string.cloud_picker_notice_unsupported_link,
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                            }
+                        },
                     )
                 }
             }
@@ -674,6 +734,7 @@ private val FULLSCREEN_ROUTES = setOf(
     ROUTE_TORRENT,
     ROUTE_READER,
     ROUTE_VAULT,
+    ROUTE_CLOUD_PICKER,
 )
 
 private fun String?.isDetailRoute(): Boolean = this != null && this in DETAIL_ROUTES
@@ -786,6 +847,7 @@ private const val ROUTE_LINK_PREVIEW = "feature/link-preview"
 private const val ROUTE_TORRENT = "feature/torrent"
 private const val ROUTE_READER = "reader/{tabId}"
 private const val ROUTE_VAULT = "feature/vault"
+private const val ROUTE_CLOUD_PICKER = "feature/cloud-picker"
 
 // Material motion timings, in milliseconds.
 private const val MOTION_QUICK_MS = 90

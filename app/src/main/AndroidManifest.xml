@@ -69,20 +69,6 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
 
-            <!--
-                Google Drive OAuth redirect (2.11.3, W12-04, H4): custom-scheme callback
-                com.hyperdm.app:/oauth2redirect. Matches DriveAuthConfig.redirectUri; live OAuth
-                registration and the helper call site stay open (H4 mock-only).
-            -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="com.hyperdm.app"
-                    android:path="/oauth2redirect" />
-            </intent-filter>
-
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />

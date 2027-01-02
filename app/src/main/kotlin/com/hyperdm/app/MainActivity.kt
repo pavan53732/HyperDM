@@ -75,6 +75,7 @@ import com.hyperdm.app.browser.PendingPlayerUrl
 import com.hyperdm.app.downloads.DownloadsScreen
 import com.hyperdm.app.downloads.DownloadsViewModel
 import com.hyperdm.app.features.browserdata.ClearBrowsingDataScreen
+import com.hyperdm.app.features.cloud.CloudPickerDependencies
 import com.hyperdm.app.features.mediaplayer.OverlayVideoPlayer
 import com.hyperdm.app.features.mediaplayer.VideoPlaybackController
 import com.hyperdm.app.features.onboarding.OnboardingLaunchPolicy
@@ -168,6 +169,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var onboardingStore: OnboardingStore
 
+    @Inject
+    lateinit var cloudPickerDependencies: CloudPickerDependencies
+
     private val browserViewModel: BrowserViewModel by viewModels()
     private var canFinishOnBack: () -> Boolean = { true }
 
@@ -237,6 +241,7 @@ class MainActivity : ComponentActivity() {
                     passwordVaultRepository = passwordVaultRepository,
                     vaultLockManager = vaultLockManager,
                     vaultKeyHealthPort = vaultKeyHealthPort,
+                    cloudPickerDependencies = cloudPickerDependencies,
                     showOnboarding = showOnboarding,
                     secureWindowPort = SecureWindowPort { secure ->
                         if (secure) {

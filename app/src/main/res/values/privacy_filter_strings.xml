@@ -83,7 +83,6 @@
     <string name="dns_quad9">Quad9 DNS-over-HTTPS</string>
     <string name="privacy_clear_exit_description">This selected category is cleared before the browser finishes. Existing sessions and tabs then close.</string>
     <string name="clear_on_exit_failed">Could not clear the selected browser data. HyperDM remains open and your tabs were not closed.</string>
-    <string name="privacy_clear_on_exit_unavailable">Clear-on-exit is not yet implemented. No automatic wipe is enabled.</string>
     <string name="protection_blocked_count">%1$d blocked events on this page</string>
     <string name="webrtc_unavailable">WebRTC blocking is not supported by the inspected GeckoView public API. No block is currently applied.</string>
     <string name="filter_settings_title">Filter settings</string>
