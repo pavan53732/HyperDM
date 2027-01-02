@@ -34,6 +34,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 
 /**
@@ -64,6 +65,12 @@ class DownloadForegroundService : Service() {
 
     // Notification id -> job id currently posted as a per-job notification.
     private val postedJobNotifications = ConcurrentHashMap<Int, String>()
+
+    // Job id -> allocated notification id. Ids are handed out monotonically so two jobs can never
+    // collide on the same notification id (a hash-based id could), and the entry is released as
+    // soon as the job's notification is cancelled.
+    private val jobNotificationIds = ConcurrentHashMap<String, Int>()
+    private val nextJobNotificationId = AtomicInteger(JOB_NOTIFICATION_BASE)
 
     /** True once startForeground() succeeded; guards the startForegroundService() contract. */
     @Volatile
@@ -99,9 +106,10 @@ class DownloadForegroundService : Service() {
                 // Drop per-job notifications for jobs that finished or were removed.
                 postedJobNotifications.entries
                     .filter { it.value !in notifiableIds }
-                    .forEach { (notificationId, _) ->
+                    .forEach { (notificationId, jobId) ->
                         notifyManager().cancel(notificationId)
                         postedJobNotifications.remove(notificationId)
+                        releaseJobNotificationId(jobId)
                     }
                 notifiable.forEach { job -> postJobNotification(job) }
                 if (active.isEmpty()) return@collectLatest
@@ -146,6 +154,7 @@ class DownloadForegroundService : Service() {
                     // Android 15+: leave no stale progress behind when nothing is active (2.20.5).
                     postedJobNotifications.keys.forEach { notifyManager().cancel(it) }
                     postedJobNotifications.clear()
+                    jobNotificationIds.clear()
                     ServiceCompat.stopForeground(
                         this@DownloadForegroundService,
                         ServiceCompat.STOP_FOREGROUND_REMOVE,
@@ -228,6 +237,7 @@ class DownloadForegroundService : Service() {
     override fun onDestroy() {
         postedJobNotifications.keys.forEach { notifyManager().cancel(it) }
         postedJobNotifications.clear()
+        jobNotificationIds.clear()
         scope.cancel()
         super.onDestroy()
     }
@@ -239,6 +249,14 @@ class DownloadForegroundService : Service() {
         } else {
             queue.retry(id)
         }
+    }
+
+    /** Stable per-job notification id, allocated once per job and released on cancel. */
+    private fun jobNotificationId(jobId: String): Int =
+        jobNotificationIds.computeIfAbsent(jobId) { nextJobNotificationId.getAndIncrement() }
+
+    private fun releaseJobNotificationId(jobId: String) {
+        jobNotificationIds.remove(jobId)
     }
 
     private fun jobPercent(job: DownloadJob): Int? =
@@ -437,9 +455,6 @@ class DownloadForegroundService : Service() {
             DownloadState.ACTION_REQUIRED,
         )
         private val NOTIFIABLE_STATES = ACTIVE_STATES + DownloadState.PAUSED
-
-        private fun jobNotificationId(jobId: String): Int =
-            JOB_NOTIFICATION_BASE + (jobId.hashCode() and 0x7FFF)
 
         fun start(context: Context) {
             val intent = Intent(context, DownloadForegroundService::class.java)

@@ -25,7 +25,9 @@ import com.hyperdm.core.security.SecretKeyInvalidatedException
 import com.hyperdm.storage.vault.VaultCryptoException
 import com.hyperdm.storage.vault.VaultCryptoFailureReason
 import com.hyperdm.storage.vault.VaultCsvFormat
+import com.hyperdm.storage.vault.VaultKeyRotationResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -36,6 +38,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
@@ -214,6 +217,7 @@ class VaultViewModel(
             is VaultLockResult.Unlocked -> {
                 unlockFeedback.value = null
                 applyLockState(lockSession.state.value)
+                rotateVaultKeyIfUnbound()
             }
             is VaultLockResult.IncorrectPin ->
                 unlockFeedback.value = VaultUnlockFeedback.IncorrectPin(result.remainingAttempts)
@@ -242,6 +246,30 @@ class VaultViewModel(
         } else {
             lockUi.value = mapLockState(state)
             rebuildState()
+        }
+    }
+
+    /**
+     * Runs the one-time legacy -> auth-bound key rotation after a successful unlock.
+     *
+     * The migration re-encrypts every vault row, so it runs on [Dispatchers.IO] and never blocks
+     * or fails the unlock itself: any non-cancellation failure is swallowed (the rotation is
+     * resumable and retried on the next unlock). When the active alias actually switched, the
+     * device-binding flag is refreshed so the UI stops offering the legacy fallback.
+     */
+    private fun rotateVaultKeyIfUnbound() {
+        viewModelScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) { keyHealth.rotateIfUnbound() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@launch
+            }
+            if (result != VaultKeyRotationResult.NotNeeded) {
+                isDeviceBound.value = keyHealth.isDeviceAuthBound()
+                rebuildState()
+            }
         }
     }
 

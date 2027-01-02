@@ -33,7 +33,7 @@ class AndroidVaultKeyHealthPort(
      * auth-bound keys. If so, transactionally re-encrypts all rows under [ROTATED_ALIAS] and only
      * switches [KEY_ACTIVE_ALIAS] after the Room transaction commits. Safe to retry after a crash.
      */
-    suspend fun rotateIfUnbound(): VaultKeyRotationResult {
+    override suspend fun rotateIfUnbound(): VaultKeyRotationResult {
         if (activeAlias == ROTATED_ALIAS) return VaultKeyRotationResult.NotNeeded
         val legacyCipher = KeystoreSecretCipher(alias = LEGACY_ALIAS, requireUserAuth = true)
         if (!legacyCipher.hasKey() || legacyCipher.isDeviceAuthBound()) {

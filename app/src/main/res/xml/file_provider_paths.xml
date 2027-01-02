@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Expose only the directory HyperDM actually shares. MediaStorePublisher.publishPrivate()
-    writes files/completed_downloads/<jobId>/<name> and returns its FileProvider URI;
-    MediaStorePublisher.recover() reads that URI back. The root name "files" is kept because
+    Expose only the directories HyperDM actually shares.
+
+    files/completed_downloads/<jobId>/<name> is written by MediaStorePublisher.publishPrivate()
+    and read back by MediaStorePublisher.recover(). The root name "files" is kept because
     content:// URIs already persisted in download rows encode it - renaming the root would
-    break recovery of existing downloads. Do not add cache/, external-files/ or
-    external-cache/: nothing shares from them, and files/open_tabs.txt and files/downloads_tmp/
-    live under files/ and must stay unexposed.
+    break recovery of existing downloads.
+
+    cache/shared_source/ is written by BrowserPageTools.openSourceWith() before handing a
+    content:// URI to an external viewer, and is the only cache directory that is shared.
+
+    Do not add external-files/ or external-cache/: nothing shares from them. files/open_tabs.txt
+    and files/downloads_tmp/ live under files/ and must stay unexposed.
 -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <files-path name="files" path="completed_downloads/" />

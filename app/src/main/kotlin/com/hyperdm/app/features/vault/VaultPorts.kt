@@ -10,6 +10,7 @@ import com.hyperdm.storage.vault.VaultCsvError
 import com.hyperdm.storage.vault.VaultCsvExportResult
 import com.hyperdm.storage.vault.VaultCsvFormat
 import com.hyperdm.storage.vault.VaultCsvImportResult
+import com.hyperdm.storage.vault.VaultKeyRotationResult
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -52,6 +53,13 @@ interface VaultLockSession {
 interface VaultKeyHealthPort {
     /** True when the active vault key requires device authentication (false on no-lockscreen fallback). */
     fun isDeviceAuthBound(): Boolean = true
+
+    /**
+     * One-time resumable rotation from the legacy unbound vault key to the auth-bound key.
+     * Defaults to [VaultKeyRotationResult.NotNeeded] so test fakes and no-op ports keep compiling;
+     * the production port overrides it with the real Keystore + Room migration.
+     */
+    suspend fun rotateIfUnbound(): VaultKeyRotationResult = VaultKeyRotationResult.NotNeeded
 
     /**
      * Permanently deletes all unreadable vault rows and the invalidated Keystore alias so a new
