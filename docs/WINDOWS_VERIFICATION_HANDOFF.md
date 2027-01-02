@@ -196,6 +196,20 @@ Confirm all native `.so` libraries report 16 KB alignment pass.
    - Tap Remove/Cancel on a download row: confirm the 5-second **Undo** snackbar restores the job if tapped and commits removal on timeout; verify the actionable `EmptyState` (**Add link** + **Paste**) when filtered/empty.
    - On a page with multi-quality video media, confirm quick-select quality chips on `VideoGroup` headers, the sticky `BatchSummaryBar` (`N selected` + total size + haptic **Download selected**), and the **Capture paused** banner + **Enable & Reload** action when `Capture audio/video` is toggled off.
 
+### M. Stability, Crash-Proofing, Torrent Persistence & Integration (`4801705`..`2ffd594`)
+1. **Room Schema v10 Export & Migration Tests**:
+   - After running `:storage:testDebugUnitTest` or `:app:assembleDebug`, commit the newly generated `storage/schemas/com.hyperdm.storage.database.HyperDatabase/10.json` (plus `1.json`..`9.json` if not yet committed) and re-run `RoomMigrationHelperTest` (`migrate8To9`, `migrate9To10`, `migrate1To10FullChain`) confirming `skipped=0`.
+2. **New Unit Test Suites**:
+   - Confirm `SegmentedExecutorTest` (append-mode ordering, short-206 rejection, `planSignature` discard, tail-splitting), `HttpSegmentFetcherTest` (gzip/HTML rejection), `PublicOnlyDnsTest` (CGNAT/NAT64/reserved ranges), `FilterRuleParserTest` (`~domain` label boundary, last-block-wins), `CrashReportStoreTest`, `TorrentPersistenceCoordinatorTest`, and `VaultViewModelTest` / `VaultKeystoreErrorRoutingTest` all pass.
+3. **Engine, PiP/Rotation, Notifications & Crash Diagnostics on `ZA223MZ5LX`**:
+   - **PiP & Rotation:** Enter fullscreen video or PiP (`PlayerPip.enter()`) and rotate `ZA223MZ5LX` — confirm `MainActivity` does not recreate or detach GeckoView (`android:supportsPictureInPicture="true"` + `configChanges`).
+   - **Segmented & Torrent Restore:** Start an HLS/DASH transfer and a multi-part byte-range transfer, pause/kill/relaunch, and confirm `SegmentCheckpoint` progress is restored accurately (not `0` or sparse file length). Add a torrent, force-stop and relaunch, and confirm `TorrentPersistenceCoordinator.restore()` repopulates it idempotently without duplicates.
+   - **Collision-Free Job Notifications:** Run ≥2 simultaneous downloads and cancel/pause one from its notification — confirm only the targeted job is affected.
+   - **Crash Diagnostics & Local Ollama:** Open **About** → **Diagnostics / Last Crash** and verify Copy/Clear works cleanly. In release builds, verify AI Ranking connection test + live ranking reach `http://localhost:11434` / `127.0.0.1` while non-loopback AI endpoints enforce `PublicOnlyDns`.
+   - **CloudPickerRoute:** Verify `ROUTE_CLOUD_PICKER` opens cleanly when handed a cloud link and returns/hands off to Downloads without crashing when no link is pending.
+4. **Cross-Platform Tooling**:
+   - Confirm `tools/verify/run_all_checks.sh` runs cleanly (including the automated `sixteen_kb_check.py` gate after `:app:assembleDebug`).
+
 ---
 
 ## 7. Required Evidence to Report
