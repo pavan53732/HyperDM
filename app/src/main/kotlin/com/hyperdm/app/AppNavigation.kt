@@ -377,7 +377,7 @@ internal fun AppNav(
                                             ).show()
                                         } else {
                                             PendingCloudLink.clear()
-                                            PendingEditorRequest.accept(url, DownloadEditorOrigin.CLOUD_PICKER)
+                                            PendingEditorRequest.accept(url, DownloadEditorOrigin.MANUAL)
                                             go(ROUTE_DOWNLOADS)
                                         }
                                     }

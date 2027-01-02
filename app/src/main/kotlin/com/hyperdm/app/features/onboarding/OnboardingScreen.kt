@@ -80,8 +80,8 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hyperdm.app.R
-import com.hyperdm.app.features.settings.SearchEngineCatalog
-import com.hyperdm.app.features.settings.ThemeMode
+import com.hyperdm.browser.search.SearchEngineCatalog
+import com.hyperdm.core.preferences.ThemeMode
 
 /** Test tags used by UI tests to drive the onboarding flow. */
 object OnboardingTestTags {

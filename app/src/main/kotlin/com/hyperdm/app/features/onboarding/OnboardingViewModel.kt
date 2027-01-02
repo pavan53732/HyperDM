@@ -3,11 +3,11 @@ package com.hyperdm.app.features.onboarding
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.hyperdm.app.features.downloads.DownloadDestinationStore
-import com.hyperdm.app.features.search.SearchPreferencesEditor
-import com.hyperdm.app.features.search.SearchPreferencesProvider
-import com.hyperdm.app.features.search.SearchProfile
-import com.hyperdm.app.features.settings.ThemeMode
+import com.hyperdm.app.downloads.DownloadDestinationStore
+import com.hyperdm.browser.search.SearchPreferencesEditor
+import com.hyperdm.browser.search.SearchPreferencesProvider
+import com.hyperdm.browser.search.SearchProfile
+import com.hyperdm.core.preferences.ThemeMode
 import com.hyperdm.app.settings.site.FilterManagementController
 import com.hyperdm.app.ui.theme.ThemeSettingsStoreImpl
 import dagger.hilt.android.lifecycle.HiltViewModel

@@ -1,7 +1,7 @@
 package com.hyperdm.app.features.onboarding
 
-import com.hyperdm.app.features.settings.SearchEngineCatalog
-import com.hyperdm.app.features.settings.ThemeMode
+import com.hyperdm.browser.search.SearchEngineCatalog
+import com.hyperdm.core.preferences.ThemeMode
 
 /** Ordered steps of the first-run onboarding flow. */
 enum class OnboardingStep {
