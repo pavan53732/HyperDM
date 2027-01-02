@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -76,6 +75,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hyperdm.app.R
+import com.hyperdm.app.ui.components.HyperEmptyState
+import com.hyperdm.app.ui.components.HyperLoadingState
 import com.hyperdm.app.ui.resolve
 import com.hyperdm.downloads.torrent.TorrentJobStatus
 import com.hyperdm.downloads.torrent.TorrentRemovalMode
@@ -169,17 +170,36 @@ fun TorrentScreen(
             }
             Box(modifier = Modifier.fillMaxSize()) {
                 when (state.listState) {
-                    TorrentListState.LOADING -> LoadingState()
+                    TorrentListState.LOADING -> HyperLoadingState(
+                        message = stringResource(R.string.w11_loading),
+                        showSkeleton = true,
+                    )
                     TorrentListState.ERROR -> ErrorState(
                         message = state.loadError?.toUiText()?.resolve()
                             ?: stringResource(R.string.w11_error_engine),
                         canRetry = state.canRetryLoad,
                         onRetry = viewModel::retryLoad,
                     )
-                    TorrentListState.EMPTY -> EmptyState(
-                        canAdd = !state.engineUnavailable,
-                        onAdd = { showAddDialog = true },
-                    )
+                    TorrentListState.EMPTY -> {
+                        // The add action is only offered when the engine can accept a torrent;
+                        // HyperEmptyState renders the button only when both label and handler exist.
+                        val canAdd = !state.engineUnavailable
+                        HyperEmptyState(
+                            icon = Icons.Filled.Add,
+                            title = stringResource(R.string.w11_empty_title),
+                            body = stringResource(R.string.w11_empty_hint),
+                            primaryActionLabel = if (canAdd) {
+                                stringResource(R.string.w11_add_torrent)
+                            } else {
+                                null
+                            },
+                            onPrimaryAction = if (canAdd) {
+                                { showAddDialog = true }
+                            } else {
+                                null
+                            },
+                        )
+                    }
                     TorrentListState.NO_MATCHES -> NoMatchesState(onClearFilters = viewModel::clearFilters)
                     TorrentListState.CONTENT -> TorrentList(
                         state = state,
@@ -387,22 +407,6 @@ private fun SelectionBar(
     }
 }
 
-@Composable
-private fun LoadingState() {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        CircularProgressIndicator()
-        Text(
-            text = stringResource(R.string.w11_loading),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-    }
-}
 
 @Composable
 private fun ErrorState(message: String, canRetry: Boolean, onRetry: () -> Unit) {
@@ -438,33 +442,6 @@ private fun ErrorState(message: String, canRetry: Boolean, onRetry: () -> Unit) 
     }
 }
 
-@Composable
-private fun EmptyState(canAdd: Boolean, onAdd: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = stringResource(R.string.w11_empty_title),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Text(
-            text = stringResource(R.string.w11_empty_hint),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 6.dp, bottom = 12.dp),
-        )
-        Button(
-            onClick = onAdd,
-            enabled = canAdd,
-            modifier = Modifier.heightIn(min = TouchTarget),
-        ) {
-            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(stringResource(R.string.w11_add_torrent), modifier = Modifier.padding(start = 6.dp))
-        }
-    }
-}
 
 @Composable
 private fun NoMatchesState(onClearFilters: () -> Unit) {

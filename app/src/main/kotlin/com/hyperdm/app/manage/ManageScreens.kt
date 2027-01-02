@@ -77,11 +77,11 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hyperdm.app.R
+import com.hyperdm.app.ui.components.HyperEmptyState
 import com.hyperdm.app.ui.theme.HyperDMSemanticColors
 import com.hyperdm.browser.manage.BatchSelection
 import com.hyperdm.browser.manage.Bookmark
@@ -362,40 +362,6 @@ private fun SectionHeader(title: String, subtitle: String? = null) {
     }
 }
 
-/** Section-specific empty state, kept inside the same card language as the rest of the screen. */
-@Composable
-private fun EmptyState(icon: ImageVector, title: String, body: String? = null) {
-    Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(32.dp),
-            )
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall,
-                textAlign = TextAlign.Center,
-            )
-            if (body != null) {
-                Text(
-                    body,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
-    }
-}
 
 /**
  * One row of a grouped list. The first and last rows get the outer corners of the group; middle
@@ -554,7 +520,7 @@ private fun BookmarksSection(viewModel: ManageViewModel, bookmarks: List<Bookmar
         }
         if (bookmarks.isEmpty()) {
             item {
-                EmptyState(
+                HyperEmptyState(
                     icon = Icons.Filled.Bookmark,
                     title = if (query.isBlank()) {
                         stringResource(R.string.manage_bookmarks_empty_title)
@@ -628,7 +594,7 @@ private fun HistorySection(viewModel: ManageViewModel, history: List<HistoryEntr
             }
             if (history.isEmpty()) {
                 item {
-                    EmptyState(
+                    HyperEmptyState(
                         icon = Icons.Filled.History,
                         title = if (query.isBlank()) {
                             stringResource(R.string.manage_history_empty_title)
@@ -1043,7 +1009,7 @@ private fun BatchSection(
             }
             if (candidates.isEmpty()) {
                 item {
-                    EmptyState(
+                    HyperEmptyState(
                         icon = Icons.Filled.Checklist,
                         title = if (needle.isBlank()) {
                             stringResource(R.string.manage_batch_empty_title)
@@ -1116,7 +1082,7 @@ private fun SitesSection(viewModel: ManageViewModel, controls: List<SiteControlS
         }
         if (controls.isEmpty()) {
             item {
-                EmptyState(
+                HyperEmptyState(
                     icon = Icons.Filled.Shield,
                     title = stringResource(R.string.manage_sites_empty_title),
                     body = stringResource(R.string.manage_sites_empty_body),

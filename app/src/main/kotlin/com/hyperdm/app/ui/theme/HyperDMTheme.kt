@@ -3,15 +3,12 @@ package com.hyperdm.app.ui.theme
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -48,8 +45,8 @@ val LocalIsDarkTheme = staticCompositionLocalOf { false }
  * speeds, ETAs, counts - in the platform monospace through [data] and [dataLabel], whose digits
  * are tabular so columns line up.
  *
- * Dynamic color stays available as an explicit opt-in (`dynamicColor = true`) but is off by
- * default: the app keeps its own purple identity instead of taking the wallpaper's tint.
+ * The palette is fixed: the app keeps its own purple identity instead of taking the wallpaper's
+ * tint, so there is no dynamic-color path to keep in sync with the brand.
  */
 private val LightColorScheme = lightColorScheme(
     primary = Color(0xFF6E38E0),
@@ -214,10 +211,30 @@ val Typography.dataLabel: TextStyle
         fontFeatureSettings = "tnum",
     )
 
+/**
+ * The one big number on a screen - live speed, remaining time, a headline total. Monospace with
+ * tabular digits so the value does not jitter as it ticks, and semibold so it reads as the hero.
+ */
+val Typography.speedHero: TextStyle
+    get() = headlineSmall.copy(
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.sp,
+        fontFeatureSettings = "tnum",
+    )
+
+/** A metric inside a card or row: size, percentage, peer count. Tabular so columns line up. */
+val Typography.metricValue: TextStyle
+    get() = titleMedium.copy(
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 0.sp,
+        fontFeatureSettings = "tnum",
+    )
+
 @Composable
 fun HyperDMTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -233,14 +250,7 @@ fun HyperDMTheme(
     }
     val customTokens = themeState.tokens.takeIf { themeState.customThemeEnabled }
 
-    val baseScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (effectiveDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        effectiveDark -> DarkColorScheme
-        else -> LightColorScheme
-    }
+    val baseScheme = if (effectiveDark) DarkColorScheme else LightColorScheme
     val colorScheme = if (customTokens != null) {
         baseScheme.copy(
             primary = Color(customTokens.fab),
