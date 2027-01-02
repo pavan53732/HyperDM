@@ -11,6 +11,7 @@ These instructions apply throughout the repository. Read [CLAUDE.md](CLAUDE.md),
 - **No `pm clear`, no device wipe, no deleting user files.** The per-build uninstall resets app-private data only. Public files such as `/sdcard/Download` are not app-private and are not removed by uninstalling the app.
 - **Commit only when the user asks.** Never commit or push on your own. Keep machine-local paths, `local.properties`, private chat transcripts, secrets, signed media URLs, generated build files, machine-specific IDE metadata, `.spannercg/`, `.verify/`, `reports/`, and `spannercg.json` out of commits. Avoid `git add -A`; stage only the intended files.
 - **Privacy in logs.** Never log or report raw media URLs, signed parameters, credentials, cookies, or page contents. Redact logcat before sharing it.
+- **No GitHub Actions workflows.** Do not create or re-add `.github/workflows/*.yml` files; the repository's GitHub account has a billing restriction that fails Actions runs on push/PR. Run builds and tests locally (e.g., on the Windows workstation + `ZA223MZ5LX`) instead.
 
 ## Start here
 
