@@ -88,18 +88,23 @@ data class TabLimits(
          * The tab cap scales with RAM too, but only as a metadata bound: a suspended entry costs
          * its strings, so flagship devices can hold a very large strip without resident cost.
          * The load deadline and queue slack keep their defaults.
+         *
+         * The resident caps are deliberately conservative: one live GeckoSession costs roughly
+         * 80-150 MB, so a 4 GB device can only afford the selected tab plus one neighbour and
+         * even a 16 GB+ device stays at ten sessions. Opening hundreds of tabs therefore queues
+         * metadata only; it can never lease hundreds of renderers.
          */
         fun forDeviceRamMb(totalRamMb: Long, isLowRam: Boolean = false): TabLimits = when {
             isLowRam || totalRamMb <= 4096L ->
                 TabLimits(maxTabs = 1000, maxLiveSessions = 2, maxLoading = 2)
             totalRamMb <= 8192L ->
-                TabLimits(maxTabs = 2500, maxLiveSessions = 6, maxLoading = 4)
+                TabLimits(maxTabs = 2500, maxLiveSessions = 4, maxLoading = 3)
             totalRamMb <= 12288L ->
-                TabLimits(maxTabs = 3500, maxLiveSessions = 10, maxLoading = 6)
+                TabLimits(maxTabs = 3500, maxLiveSessions = 6, maxLoading = 4)
             totalRamMb <= 16384L ->
-                TabLimits(maxTabs = 5000, maxLiveSessions = 16, maxLoading = 8)
+                TabLimits(maxTabs = 5000, maxLiveSessions = 8, maxLoading = 4)
             else ->
-                TabLimits(maxTabs = 5000, maxLiveSessions = 24, maxLoading = 10)
+                TabLimits(maxTabs = 5000, maxLiveSessions = 10, maxLoading = 5)
         }
     }
 }

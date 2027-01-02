@@ -50,40 +50,54 @@ class TabLimitsAndPoolTest {
     fun sixGigabyteDeviceGetsTheSecondTier() {
         val limits = TabLimits.forDeviceRamMb(totalRamMb = 6_144L)
         assertEquals(2500, limits.maxTabs)
-        assertEquals(6, limits.maxLiveSessions)
-        assertEquals(4, limits.maxLoading)
+        assertEquals(4, limits.maxLiveSessions)
+        assertEquals(3, limits.maxLoading)
     }
 
     @Test
     fun eightGigabyteDeviceStaysInTheSecondTier() {
         val limits = TabLimits.forDeviceRamMb(totalRamMb = 8_192L)
         assertEquals(2500, limits.maxTabs)
-        assertEquals(6, limits.maxLiveSessions)
-        assertEquals(4, limits.maxLoading)
+        assertEquals(4, limits.maxLiveSessions)
+        assertEquals(3, limits.maxLoading)
     }
 
     @Test
     fun twelveGigabyteDeviceGetsTheThirdTier() {
         val limits = TabLimits.forDeviceRamMb(totalRamMb = 12_288L)
         assertEquals(3500, limits.maxTabs)
-        assertEquals(10, limits.maxLiveSessions)
-        assertEquals(6, limits.maxLoading)
+        assertEquals(6, limits.maxLiveSessions)
+        assertEquals(4, limits.maxLoading)
     }
 
     @Test
     fun sixteenGigabyteDeviceGetsTheFourthTier() {
         val limits = TabLimits.forDeviceRamMb(totalRamMb = 16_384L)
         assertEquals(5000, limits.maxTabs)
-        assertEquals(16, limits.maxLiveSessions)
-        assertEquals(8, limits.maxLoading)
+        assertEquals(8, limits.maxLiveSessions)
+        assertEquals(4, limits.maxLoading)
     }
 
     @Test
     fun twentyFourGigabyteDeviceGetsTheLargestTier() {
         val limits = TabLimits.forDeviceRamMb(totalRamMb = 24_576L)
         assertEquals(5000, limits.maxTabs)
-        assertEquals(24, limits.maxLiveSessions)
-        assertEquals(10, limits.maxLoading)
+        assertEquals(10, limits.maxLiveSessions)
+        assertEquals(5, limits.maxLoading)
+    }
+
+    @Test
+    fun everyRamTierStaysWithinTheGeckoSessionBudget() {
+        val samples = listOf(2_048L, 3_072L, 4_096L, 6_144L, 8_192L, 12_288L, 16_384L, 24_576L, 32_768L)
+        for (ram in samples) {
+            val limits = TabLimits.forDeviceRamMb(totalRamMb = ram)
+            assertTrue(limits.maxLiveSessions <= 10, "live sessions at ${ram}MB")
+            assertTrue(limits.maxLoading <= 5, "loading slots at ${ram}MB")
+            assertTrue(
+                limits.maxLoading <= limits.maxLiveSessions,
+                "loading slots must fit the renderer pool at ${ram}MB",
+            )
+        }
     }
 
     @Test

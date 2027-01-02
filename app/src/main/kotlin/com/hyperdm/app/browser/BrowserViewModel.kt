@@ -652,9 +652,12 @@ class BrowserViewModel @Inject constructor(
             // Bounded catalogs: drop media and job state of tabs that no longer exist.
             var previous = emptySet<String>()
             tabManager.entries
-                .map { list -> list.map { it.tabId }.toSet() }
+                // The live flag is part of the key: a tab that is suspended must re-run this
+                // collector so its in-memory state can be dropped.
+                .map { list -> list.map { it.tabId to it.live } }
                 .distinctUntilChanged()
-                .collect { ids ->
+                .collect { snapshot ->
+                    val ids = snapshot.map { it.first }.toSet()
                     (previous - ids).forEach { gone ->
                         probeJobs.remove(gone)?.cancel()
                         enrichJobs.remove(gone)?.cancel()
@@ -664,6 +667,19 @@ class BrowserViewModel @Inject constructor(
                         // Per-tab discovery state dies with the tab.
                         discoveries.remove(gone)
                         probers.remove(gone)
+                    }
+                    // A suspended tab keeps only its metadata: its MediaProber and DiscoveryStore
+                    // are dropped so a 200+ tab strip cannot hold one of each per tab. Both are
+                    // recreated lazily by proberFor()/discoveryFor() when the tab is selected
+                    // again, and the Room-backed media cache is left untouched.
+                    val selectedId = tabManager.selected.value?.tabId
+                    snapshot.forEach { (tabId, live) ->
+                        if (live || tabId == selectedId) return@forEach
+                        probeJobs.remove(tabId)?.cancel()
+                        enrichJobs.remove(tabId)?.cancel()
+                        enrichingTabs.remove(tabId)
+                        discoveries.remove(tabId)
+                        probers.remove(tabId)
                     }
                     previous = ids
                     catalogs.prune(ids)

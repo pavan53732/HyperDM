@@ -707,9 +707,14 @@ class TabManager(
      */
     private fun ensureEngineLocked(tabId: String): Boolean {
         if (engines.containsKey(tabId)) return true
+        // A Background Play / PiP tab must keep its renderer: evicting it would stop the media
+        // the user explicitly asked to keep playing.
+        val protected = backgroundPlaySnapshotLocked()
         while (engines.size >= limits.maxLiveSessions) {
             val loaded = engines.keys
-                .filter { it != selectedId && records[it]?.state == TabLoadState.LOADED }
+                .filter {
+                    it != selectedId && it !in protected && records[it]?.state == TabLoadState.LOADED
+                }
                 .minByOrNull { records[it]?.lastActivityAtEpochMs ?: Long.MIN_VALUE }
             if (loaded != null) {
                 suspendLocked(loaded)
